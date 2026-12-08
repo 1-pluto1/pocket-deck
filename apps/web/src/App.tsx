@@ -28,6 +28,7 @@ import {
   getServerDisplayName,
   isMachineIpLike,
   loadActiveServerId,
+  loadLocalNotifyPrefs,
   loadSelectedCwd,
   loadServers,
   removeServer,
@@ -134,6 +135,20 @@ export function App() {
     const onSwUpdated = () => setSwUpdateReady(true);
     window.addEventListener('pocketdeck:sw-updated', onSwUpdated);
     return () => window.removeEventListener('pocketdeck:sw-updated', onSwUpdated);
+  }, []);
+
+  // Clicking an Edge PWA system notification focuses the app and deep-links straight to the agent
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; agentTarget?: string } | null;
+      if (data?.type === 'pocketdeck:open-agent' && data.agentTarget) {
+        setPendingAgentTarget(data.agentTarget);
+        setActiveTab('chat');
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
   }, []);
 
   const [terminalMounted, setTerminalMounted] = useState(false);
@@ -277,6 +292,12 @@ export function App() {
         setOfflineDiag(null);
         setServerInfo(info);
         setHerdrStatus(info.herdr);
+        const prevMap = prevHerdrStatesRef.current;
+        for (const agent of info.herdr.agents) {
+          if (!prevMap.has(agent.paneId)) {
+            prevMap.set(agent.paneId, agent.agentStatus);
+          }
+        }
         // Measure true network RTT via lightweight /api/health over the warm connection
         void measureLatency();
         if (
@@ -326,14 +347,16 @@ export function App() {
           if (agent.agentStatus === 'blocked') {
             void notifyAgentEvent({
               title: `等待审批 · ${agent.workspaceLabel || agent.paneId}`,
-              body: `${agent.agent} 在 ${agent.cwd} 等待确认操作`,
+              body: agent.lastPreview || `${agent.agent} 正在等待你的确认操作`,
               kind: 'blocked',
+              agentTarget: agent.paneId,
             });
           } else if (prev === 'working' && (agent.agentStatus === 'done' || agent.agentStatus === 'idle')) {
             void notifyAgentEvent({
-              title: `Agent 已完成 · ${agent.workspaceLabel || agent.paneId}`,
-              body: `${agent.agent} 已完成当前任务`,
+              title: `已完成 · ${agent.workspaceLabel || agent.paneId}`,
+              body: agent.lastPreview || `${agent.agent} 已完成当前任务`,
               kind: 'done',
+              agentTarget: agent.paneId,
             });
           }
         }
@@ -350,8 +373,22 @@ export function App() {
     setOnlineState('checking');
     void refreshServerInfo();
 
+    let lastBgPollTs = 0;
     const herdrTimer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        // When backgrounded, only do gentle 15s checks if the user explicitly enabled & granted
+        // browser/PWA system notifications so background status transitions can fire alerts.
+        const prefs = loadLocalNotifyPrefs();
+        const canNotifyBg =
+          prefs.enabled &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted';
+        if (!canNotifyBg) return;
+        const now = Date.now();
+        if (now - lastBgPollTs < 15_000) return;
+        lastBgPollTs = now;
+      }
       void refreshHerdr();
     }, 5000);
 

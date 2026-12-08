@@ -28,7 +28,7 @@ import type {
 import { useAndroidBack } from '../lib/android-bridge';
 import { type PocketDeckApi, probeHealth } from '../lib/api';
 import { forceReloadWebApp } from '../lib/pwa-update';
-import { ensureLocalNotificationPermission, getLocalNotificationStatus } from '../lib/notifications';
+import { getLocalNotificationStatus, sendTestLocalNotification } from '../lib/notifications';
 import {
   getServerDisplayName,
   isMachineIpLike,
@@ -148,6 +148,7 @@ export function ServersTab({
   const [notifyBanner, setNotifyBanner] = useState<{ ok: boolean; text: string } | null>(null);
   const [localPrefs, setLocalPrefs] = useState<LocalNotifyPrefs>(() => loadLocalNotifyPrefs());
   const [localPerm, setLocalPerm] = useState<'granted' | 'denied' | 'prompt' | 'unsupported'>('prompt');
+  const [localNotifyBanner, setLocalNotifyBanner] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Remote SSH GPU monitor cache + unified GPU machine selector
   const [remoteGpuMap, setRemoteGpuMap] = useState<Record<string, RemoteGpuResponse>>({});
@@ -795,12 +796,57 @@ export function ServersTab({
                   </label>
                   <button
                     type="button"
-                    onClick={() => void ensureLocalNotificationPermission().then(setLocalPerm)}
-                    className="h-10 rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3 text-xs text-[var(--accent)]"
+                    onClick={() => {
+                      void (async () => {
+                        const res = await sendTestLocalNotification();
+                        setLocalPerm(res.permission);
+                        setLocalNotifyBanner({ ok: res.ok, text: res.message });
+                      })();
+                    }}
+                    className="h-10 rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3 text-xs font-medium text-[var(--accent)] active:bg-[var(--accent-soft)]"
                   >
-                    {localPerm === 'granted' ? '系统通知已开启' : '开启系统通知'}
+                    {localPerm === 'granted'
+                      ? '测试系统通知'
+                      : localPerm === 'denied'
+                        ? '权限已拒绝'
+                        : '开启并测试通知'}
                   </button>
                 </div>
+
+                {localPrefs.enabled && (
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <label className="flex h-9 items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3">
+                      <span className="text-[var(--secondary)]">审批提醒</span>
+                      <input
+                        type="checkbox"
+                        checked={localPrefs.notifyOnBlocked}
+                        onChange={(e) => updateLocalPref({ notifyOnBlocked: e.target.checked })}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                    </label>
+                    <label className="flex h-9 items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3">
+                      <span className="text-[var(--secondary)]">完成提醒</span>
+                      <input
+                        type="checkbox"
+                        checked={localPrefs.notifyOnDone}
+                        onChange={(e) => updateLocalPref({ notifyOnDone: e.target.checked })}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {localNotifyBanner && (
+                  <div
+                    className="rounded-xl px-3 py-1.5 text-xs"
+                    style={{
+                      backgroundColor: localNotifyBanner.ok ? 'var(--ok-soft)' : 'var(--danger-soft)',
+                      color: localNotifyBanner.ok ? 'var(--ok)' : 'var(--danger)',
+                    }}
+                  >
+                    {localNotifyBanner.text}
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <input

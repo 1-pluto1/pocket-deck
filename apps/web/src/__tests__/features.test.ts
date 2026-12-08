@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TimelineItem } from '../lib/chat-reducer';
 import {
   isTimelineOverflowing,
@@ -54,6 +54,7 @@ import {
   shortenPathForDisplay,
 } from '../lib/workspace-picker';
 import { diagnoseConnectionError } from '../lib/connection-help';
+import { notifyAgentEvent } from '../lib/notifications';
 import { renderMarkdownToHtml } from '../lib/markdown';
 import type { ChatSession, HerdrAgentInfo } from '@pocket-deck/shared';
 import type { AssistantStep } from '../lib/chat-reducer';
@@ -698,5 +699,58 @@ describe('chat-scroll: stick-to-bottom pill hysteresis and touch-end re-stick', 
         userDragging: true,
       }),
     ).toBeNull();
+  });
+});
+
+describe('notifications: Android Edge PWA ServiceWorkerRegistration.showNotification', () => {
+  it('uses ServiceWorkerRegistration.showNotification with PNG icon and agentTarget deep-link data', async () => {
+    const showNotification = vi.fn().mockResolvedValue(undefined);
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevNotif = (globalThis as { Notification?: unknown }).Notification;
+    const prevNav = (globalThis as { navigator?: unknown }).navigator;
+
+    const fakeNotif = Object.assign(vi.fn(), { permission: 'granted' as NotificationPermission });
+    (globalThis as { window: unknown }).window = {
+      Notification: fakeNotif,
+      localStorage: { getItem: () => null, setItem: () => {} },
+    };
+    (globalThis as { Notification: unknown }).Notification = fakeNotif;
+    (globalThis as { document: unknown }).document = { hidden: true };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        serviceWorker: {
+          getRegistration: vi.fn().mockResolvedValue({ showNotification }),
+          ready: Promise.resolve({ showNotification }),
+        },
+      },
+    });
+
+    try {
+      await notifyAgentEvent({
+        title: '等待审批 · pocket-deck',
+        body: '需要确认命令',
+        kind: 'blocked',
+        agentTarget: 'w1:p1',
+      });
+
+      expect(showNotification).toHaveBeenCalledTimes(1);
+      expect(showNotification).toHaveBeenCalledWith(
+        '等待审批 · pocket-deck',
+        expect.objectContaining({
+          body: '需要确认命令',
+          icon: '/icon-192.png',
+          requireInteraction: true,
+          data: { url: '/?agent=w1%3Ap1', agentTarget: 'w1:p1' },
+        }),
+      );
+      expect(fakeNotif).not.toHaveBeenCalled();
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWin;
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { Notification?: unknown }).Notification = prevNotif;
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+    }
   });
 });

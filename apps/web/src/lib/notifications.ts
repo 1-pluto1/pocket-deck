@@ -113,10 +113,120 @@ export async function triggerHaptic(
   }
 }
 
+async function showWebSystemNotification(params: {
+  title: string;
+  body: string;
+  kind: 'done' | 'blocked' | 'error';
+  agentTarget?: string;
+}): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window) || Notification.permission !== 'granted') {
+    return false;
+  }
+
+  const targetUrl = params.agentTarget ? `/?agent=${encodeURIComponent(params.agentTarget)}` : '/';
+  const tag = `pocketdeck-${params.kind}-${params.agentTarget || 'general'}`;
+
+  // Android Chromium / Edge PWA requires ServiceWorkerRegistration.showNotification()
+  // (calling `new Notification()` directly throws Illegal constructor on Android).
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    try {
+      const reg =
+        (await navigator.serviceWorker.getRegistration()) ||
+        (await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
+        ]));
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(params.title, {
+          body: params.body,
+          icon: '/icon-192.png',
+          badge: '/icon-192.png',
+          tag,
+          renotify: true,
+          vibrate: params.kind === 'done' ? [120, 60, 120] : [180, 80, 180, 80, 220],
+          requireInteraction: params.kind === 'blocked',
+          data: {
+            url: targetUrl,
+            agentTarget: params.agentTarget || '',
+          },
+        } as NotificationOptions);
+        return true;
+      }
+    } catch {
+      // Fall through to desktop Notification constructor fallback
+    }
+  }
+
+  try {
+    new Notification(params.title, {
+      body: params.body,
+      icon: '/icon-192.png',
+      tag,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function sendTestLocalNotification(): Promise<{
+  ok: boolean;
+  permission: 'granted' | 'denied' | 'prompt' | 'unsupported';
+  message: string;
+}> {
+  const perm = await ensureLocalNotificationPermission();
+  if (perm === 'denied') {
+    return {
+      ok: false,
+      permission: perm,
+      message: '通知权限已被拒绝，请在手机「设置 → 应用 → Edge → 通知」里开启',
+    };
+  }
+  if (perm !== 'granted') {
+    return {
+      ok: false,
+      permission: perm,
+      message: perm === 'unsupported' ? '当前浏览器不支持系统通知' : '尚未授予通知权限',
+    };
+  }
+
+  await triggerHaptic('success');
+
+  if (isNativePlatform()) {
+    try {
+      notifCounter = (notifCounter + 1) % 100000;
+      await LocalNotifications.schedule({
+        notifications: [
+          {
+            id: notifCounter,
+            title: 'PocketDeck 通知测试',
+            body: '系统通知已就绪，Agent 需要审批或完成时会及时提醒你。',
+            channelId: CHANNEL_ID,
+            schedule: { at: new Date(Date.now() + 80) },
+          },
+        ],
+      });
+      return { ok: true, permission: perm, message: '已发送系统通知' };
+    } catch {
+      return { ok: false, permission: perm, message: '发送本地通知失败' };
+    }
+  }
+
+  const shown = await showWebSystemNotification({
+    title: 'PocketDeck 通知测试',
+    body: 'Edge 系统通知已就绪，点击横幅可直接返回对话。',
+    kind: 'done',
+  });
+  return shown
+    ? { ok: true, permission: perm, message: '已发送系统通知，请查看顶部通知栏' }
+    : { ok: false, permission: perm, message: '无法弹起系统通知，请确认已在 Edge 中允许本站通知' };
+}
+
 export async function notifyAgentEvent(params: {
   title: string;
   body: string;
   kind: 'done' | 'blocked' | 'error';
+  agentTarget?: string;
   forceWhenVisible?: boolean;
 }): Promise<void> {
   const prefs = loadLocalNotifyPrefs();
@@ -161,13 +271,11 @@ export async function notifyAgentEvent(params: {
     if (!params.forceWhenVisible && typeof document !== 'undefined' && !document.hidden) {
       return;
     }
-    try {
-      new Notification(params.title, {
-        body: params.body,
-        icon: '/icon.svg',
-      });
-    } catch {
-      // ignore browser notification errors
-    }
+    await showWebSystemNotification({
+      title: params.title,
+      body: params.body,
+      kind: params.kind,
+      agentTarget: params.agentTarget,
+    });
   }
 }

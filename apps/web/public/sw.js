@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketdeck-shell-v82';
+const CACHE_NAME = 'pocketdeck-shell-v83';
 const FONT_CACHE_NAME = 'pocketdeck-fonts-v1';
 const SHELL_URLS = [
   '/',
@@ -117,4 +117,28 @@ self.addEventListener('fetch', (event) => {
       }),
     );
   }
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const targetUrl = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/';
+  const agentTarget = typeof data.agentTarget === 'string' ? data.agentTarget : '';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          if (agentTarget) {
+            client.postMessage({ type: 'pocketdeck:open-agent', agentTarget });
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    }),
+  );
 });
