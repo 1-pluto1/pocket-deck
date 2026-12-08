@@ -31,11 +31,11 @@ export function ConversationNoticePills({ notices }: { notices: LocalConversatio
 export function ScrollToBottomPill({ visible, onClick }: { visible: boolean; onClick: () => void }) {
   if (!visible) return null;
   return (
-    <div className="pointer-events-none sticky bottom-2 flex justify-center">
+    <div className="pointer-events-none absolute right-0 bottom-3 left-0 z-10 flex justify-center">
       <button
         type="button"
         onClick={onClick}
-        className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--entry)] px-3 py-1.5 text-xs text-[var(--accent)] shadow-md"
+        className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--entry)] px-3 py-1.5 text-xs text-[var(--accent)] shadow-md active:opacity-80"
       >
         <ArrowDown className="h-3.5 w-3.5" />
         <span>回到底部</span>

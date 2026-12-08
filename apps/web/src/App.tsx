@@ -88,8 +88,8 @@ export function App() {
   useAndroidBack(activeTab !== 'chat', () => setActiveTab('chat'));
   const [focusAliasSeq, setFocusAliasSeq] = useState(0);
 
-  // Hide bottom tab bar when virtual keyboard opens in mobile web browsers
-  // (Android APK drives data-ime-open directly from native WindowInsetsCompat.Type.ime()).
+  // Hide bottom tab bar and sync #root height to visualViewport when virtual keyboard opens
+  // in mobile web browsers / standalone PWAs (Android APK drives data-ime-open natively).
   useEffect(() => {
     if (typeof window === 'undefined' || window.PocketDeckAndroid || !window.visualViewport) return;
     const vv = window.visualViewport;
@@ -98,11 +98,24 @@ export function App() {
       maxHeight = Math.max(maxHeight, window.innerHeight);
       const imeOpen = maxHeight - vv.height > 150;
       document.documentElement.dataset.imeOpen = imeOpen ? '1' : '0';
+      const rootEl = document.getElementById('root');
+      if (rootEl) {
+        if (imeOpen && vv.height < window.innerHeight - 20) {
+          rootEl.style.height = `${Math.round(vv.height)}px`;
+        } else {
+          rootEl.style.height = '';
+        }
+      }
+      if (window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
     };
     vv.addEventListener('resize', onResize);
     return () => {
       vv.removeEventListener('resize', onResize);
       delete document.documentElement.dataset.imeOpen;
+      const rootEl = document.getElementById('root');
+      if (rootEl) rootEl.style.height = '';
     };
   }, []);
   const [terminalMounted, setTerminalMounted] = useState(false);

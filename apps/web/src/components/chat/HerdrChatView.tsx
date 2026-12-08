@@ -125,7 +125,7 @@ export function HerdrChatView({
   return (
     <div className="flex h-full w-full min-w-0 max-w-full flex-col overflow-hidden bg-transparent">
       {/* Pluto Minimal 1-Line Chat Header */}
-      <div className="pd-bar border-b px-3 py-2 md:px-6">
+      <div className="pd-bar shrink-0 border-b px-3 py-2 md:px-6">
         <div className="mx-auto w-full max-w-3xl">
           <div className="flex items-center justify-between gap-2">
             <button
@@ -200,59 +200,60 @@ export function HerdrChatView({
       </div>
 
       {/* Transcript Timeline */}
-      <div
-        ref={scrollContainerRef}
-        onScroll={onScroll}
-        onTouchStart={onTouchStart}
-        onTouchMove={onTouchMove}
-        onTouchEnd={onTouchEnd}
-        onTouchCancel={onTouchEnd}
-        onWheel={onWheel}
-        className="pd-chat-scroll scrollbar-thin relative min-h-0 w-full min-w-0 max-w-full flex-1 px-4 py-4 md:px-6 md:py-6"
-      >
-        <div className="mx-auto w-full min-w-0 max-w-3xl">
-          {loading && items.length === 0 ? (
-            <div className="flex items-center justify-center py-12 text-xs text-[var(--secondary)]">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent)]" />
-              加载对话中…
-            </div>
-          ) : items.length > 0 ? (
-            <TimelineView items={items} isActiveStream={Boolean(isWorking)} />
-          ) : (
-            <TimelineView
-              items={[]}
-              isActiveStream={false}
-              emptyTitle="暂无记录"
-              emptySubtitle="输入指令或点右上角终端接管"
-            />
-          )}
-
-          <ConversationNoticePills notices={notices} />
-
-          {isWorking && (
-            <div className="mt-3 flex items-center justify-between gap-2 py-1 text-xs text-[var(--secondary)]">
-              <div className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
-                <span>正在执行…</span>
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div
+          ref={scrollContainerRef}
+          onScroll={onScroll}
+          onTouchStart={onTouchStart}
+          onTouchMove={onTouchMove}
+          onTouchEnd={onTouchEnd}
+          onTouchCancel={onTouchEnd}
+          onWheel={onWheel}
+          className="pd-chat-scroll scrollbar-thin min-h-0 w-full min-w-0 max-w-full flex-1 px-4 py-4 md:px-6 md:py-6"
+        >
+          <div className="mx-auto w-full min-w-0 max-w-3xl">
+            {loading && items.length === 0 ? (
+              <div className="flex items-center justify-center py-12 text-xs text-[var(--secondary)]">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent)]" />
+                加载对话中…
               </div>
-              <button
-                type="button"
-                onClick={onInterrupt}
-                className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium"
-                style={{ backgroundColor: 'var(--warn-soft)', color: 'var(--warn)' }}
-              >
-                中断
-              </button>
-            </div>
-          )}
-        </div>
+            ) : items.length > 0 ? (
+              <TimelineView items={items} isActiveStream={Boolean(isWorking)} />
+            ) : (
+              <TimelineView
+                items={[]}
+                isActiveStream={false}
+                emptyTitle="暂无记录"
+                emptySubtitle="输入指令或点右上角终端接管"
+              />
+            )}
 
+            <ConversationNoticePills notices={notices} />
+
+            {isWorking && (
+              <div className="mt-3 flex items-center justify-between gap-2 py-1 text-xs text-[var(--secondary)]">
+                <div className="flex items-center gap-2">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+                  <span>正在执行…</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onInterrupt}
+                  className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium"
+                  style={{ backgroundColor: 'var(--warn-soft)', color: 'var(--warn)' }}
+                >
+                  中断
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
         <ScrollToBottomPill visible={!stickToBottom} onClick={onScrollToBottom} />
       </div>
 
       {/* Compact Pending Choice Re-open Bar (when choice modal was temporarily dismissed) */}
       {activeChoicePrompt && !choiceModalOpen && (
-        <div className="border-t border-[var(--border)] bg-[var(--entry)] px-3 py-2 md:px-6">
+        <div className="shrink-0 border-t border-[var(--border)] bg-[var(--entry)] px-3 py-2 md:px-6">
           <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2">
             <button
               type="button"

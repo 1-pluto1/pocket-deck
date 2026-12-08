@@ -269,6 +269,11 @@ export function ChatTab({
   // Scroll tracking
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [stickToBottom, setStickToBottom] = useState(true);
+  const stickToBottomRef = useRef(true);
+  const setStick = useCallback((next: boolean) => {
+    stickToBottomRef.current = next;
+    setStickToBottom(next);
+  }, []);
   const prevScrollSigRef = useRef('');
   const lastScrollTopRef = useRef(0);
   const lastUpwardIntentAtRef = useRef(0);
@@ -474,7 +479,7 @@ export function ChatTab({
     setDismissedChoiceSig(null);
     clearInteractiveMenuWindow();
     setComposerError(null);
-    setStickToBottom(true);
+    setStick(true);
     prevScrollSigRef.current = '';
     lastScrollTopRef.current = 0;
     herdrLastSeqRef.current = 0;
@@ -486,7 +491,7 @@ export function ChatTab({
     setActiveHerdrTarget(null);
     setActiveSessionId(sessionId);
     setPromptTextState(draftMapRef.current[draftKey] ?? '');
-    setStickToBottom(true);
+    setStick(true);
     prevScrollSigRef.current = '';
     lastScrollTopRef.current = 0;
   }, []);
@@ -696,12 +701,12 @@ export function ChatTab({
   useEffect(() => {
     if (prevScrollSigRef.current === scrollSig) return;
     prevScrollSigRef.current = scrollSig;
-    if (!stickToBottom || userDraggingScrollRef.current) return;
+    if (!stickToBottomRef.current || userDraggingScrollRef.current) return;
     const el = scrollContainerRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     lastScrollTopRef.current = el.scrollTop;
-  }, [scrollSig, stickToBottom]);
+  }, [scrollSig]);
 
   const handleTimelineTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     userDraggingScrollRef.current = true;
@@ -711,22 +716,26 @@ export function ChatTab({
   const handleTimelineTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
     const startY = touchStartYRef.current;
     const curY = e.touches[0]?.clientY;
-    // Finger moving downward means scrolling UP toward earlier history -> release auto-stick immediately
+    // Finger moving downward means scrolling UP toward earlier history -> release auto-stick via ref
+    // (avoid triggering a synchronous React re-render mid-touch drag!)
     if (startY !== null && curY !== undefined && curY - startY > 6) {
       lastUpwardIntentAtRef.current = Date.now();
-      setStickToBottom(false);
+      stickToBottomRef.current = false;
     }
   };
 
   const handleTimelineTouchEnd = () => {
     userDraggingScrollRef.current = false;
     touchStartYRef.current = null;
+    if (!stickToBottomRef.current && stickToBottom) {
+      setStickToBottom(false);
+    }
   };
 
   const handleTimelineWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (e.deltaY < 0) {
       lastUpwardIntentAtRef.current = Date.now();
-      setStickToBottom(false);
+      if (stickToBottomRef.current) setStick(false);
     }
   };
 
@@ -740,7 +749,7 @@ export function ChatTab({
     const distFromBottom = el.scrollHeight - currentTop - el.clientHeight;
     if (scrollingUp && distFromBottom > 8) {
       lastUpwardIntentAtRef.current = Date.now();
-      setStickToBottom(false);
+      if (stickToBottomRef.current) setStick(false);
       return;
     }
     if (
@@ -749,12 +758,12 @@ export function ChatTab({
       distFromBottom < 12 &&
       Date.now() - lastUpwardIntentAtRef.current > 700
     ) {
-      setStickToBottom(true);
+      if (!stickToBottomRef.current) setStick(true);
     }
   };
 
   const handleScrollToBottom = () => {
-    setStickToBottom(true);
+    setStick(true);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
       lastScrollTopRef.current = scrollContainerRef.current.scrollTop;
@@ -890,7 +899,7 @@ export function ChatTab({
       setActiveSession(res.session);
       setPromptText('');
       clearAttachmentsWithUrls();
-      setStickToBottom(true);
+      setStick(true);
       await triggerHaptic('light');
     } catch (err) {
       setComposerError(err instanceof Error ? err.message : '发送失败');
@@ -920,7 +929,7 @@ export function ChatTab({
         clearInteractiveMenuWindow();
         setModelPickerOpen(false);
         setCustomModelInput('');
-        setStickToBottom(true);
+        setStick(true);
         onToast?.(`已切换模型：${resolvedLabel}`, 'ok');
         setTimeout(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, false);
@@ -948,7 +957,7 @@ export function ChatTab({
         clearInteractiveMenuWindow();
         const convKey = buildConversationDraftKey('herdr', activeHerdrAgent.paneId);
         pushLocalNotice(convKey, 'compact', '已在后台执行上下文压缩 (/compact)');
-        setStickToBottom(true);
+        setStick(true);
         onToast?.('已在后台触发上下文压缩 (/compact)', 'ok');
         setTimeout(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, false);
@@ -995,7 +1004,7 @@ export function ChatTab({
       } else {
         setPromptText('');
         clearAttachmentsWithUrls();
-        setStickToBottom(true);
+        setStick(true);
         await triggerHaptic('light');
         if (expectsInteractiveMenu) {
           const cmdName = text.split(/\s+/)[0] || '/settings';

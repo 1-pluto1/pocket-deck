@@ -112,7 +112,7 @@ export function ComposerBar({
 
   return (
     <div
-      className="pd-bar border-t px-2.5 py-2 md:border-t-0 md:bg-transparent md:px-6 md:pt-1 md:pb-3"
+      className="pd-bar shrink-0 border-t px-2.5 py-2 md:border-t-0 md:bg-transparent md:px-6 md:pt-1 md:pb-3"
       onDragOver={(e) => {
         if (onUploadFiles && e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();

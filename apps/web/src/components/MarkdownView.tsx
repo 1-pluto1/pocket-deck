@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Columns2, Maximize2, X } from 'lucide-react';
 import 'katex/dist/katex.min.css';
@@ -49,7 +49,7 @@ function extractTableAsMarkdown(tableEl: HTMLTableElement): string {
   return lines.join('\n');
 }
 
-export function MarkdownView({ text, className = '' }: MarkdownViewProps) {
+export const MarkdownView = memo(function MarkdownView({ text, className = '' }: MarkdownViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [expandedTable, setExpandedTable] = useState<ExpandedTableState | null>(null);
   const [density, setDensity] = useState<TableDensity>('normal');
@@ -244,4 +244,4 @@ export function MarkdownView({ text, className = '' }: MarkdownViewProps) {
         )}
     </>
   );
-}
+});

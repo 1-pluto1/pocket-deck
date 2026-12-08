@@ -94,7 +94,7 @@ export function ManagedChatView({
   return (
     <div className="flex h-full w-full min-w-0 max-w-full flex-col overflow-hidden bg-transparent">
       {/* Moshi-style 1-Line Chat Header */}
-      <div className="pd-bar border-b px-3 py-2 md:px-6">
+      <div className="pd-bar shrink-0 border-b px-3 py-2 md:px-6">
         <div className="mx-auto w-full max-w-3xl">
           <div className="flex items-center justify-between gap-2">
             <button
@@ -147,19 +147,21 @@ export function ManagedChatView({
       </div>
 
       {/* Timeline */}
-      <div
-        ref={scrollContainerRef}
-        onScroll={onScroll}
-        onTouchStart={onTouchStart}
-        onTouchMove={onTouchMove}
-        onTouchEnd={onTouchEnd}
-        onTouchCancel={onTouchEnd}
-        onWheel={onWheel}
-        className="pd-chat-scroll scrollbar-thin relative min-h-0 w-full min-w-0 max-w-full flex-1 px-4 py-4 md:px-6 md:py-6"
-      >
-        <div className="mx-auto w-full min-w-0 max-w-3xl">
-          <TimelineView items={timelineItems} isActiveStream={Boolean(isRunning)} />
-          <ConversationNoticePills notices={notices} />
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div
+          ref={scrollContainerRef}
+          onScroll={onScroll}
+          onTouchStart={onTouchStart}
+          onTouchMove={onTouchMove}
+          onTouchEnd={onTouchEnd}
+          onTouchCancel={onTouchEnd}
+          onWheel={onWheel}
+          className="pd-chat-scroll scrollbar-thin min-h-0 w-full min-w-0 max-w-full flex-1 px-4 py-4 md:px-6 md:py-6"
+        >
+          <div className="mx-auto w-full min-w-0 max-w-3xl">
+            <TimelineView items={timelineItems} isActiveStream={Boolean(isRunning)} />
+            <ConversationNoticePills notices={notices} />
+          </div>
         </div>
         <ScrollToBottomPill visible={!stickToBottom} onClick={onScrollToBottom} />
       </div>

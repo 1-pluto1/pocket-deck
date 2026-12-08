@@ -523,17 +523,56 @@ function ActivityTraceBlock({
   );
 }
 
-const TurnCard = memo(function TurnCard({
-  turn,
-  isLatestTurn,
-  thinkingMode,
-  isActiveStream,
-}: {
+interface TurnCardProps {
   turn: TurnTimelineItem;
   isLatestTurn: boolean;
   thinkingMode: ThinkingDisplayMode;
   isActiveStream: boolean;
-}) {
+}
+
+function areTurnCardPropsEqual(prev: TurnCardProps, next: TurnCardProps): boolean {
+  if (
+    prev.isLatestTurn !== next.isLatestTurn ||
+    prev.isActiveStream !== next.isActiveStream ||
+    prev.thinkingMode !== next.thinkingMode
+  ) {
+    return false;
+  }
+  const a = prev.turn;
+  const b = next.turn;
+  if (a === b) return true;
+  if (
+    a.turnId !== b.turnId ||
+    a.status !== b.status ||
+    a.durationMs !== b.durationMs ||
+    a.error !== b.error ||
+    a.model !== b.model ||
+    a.steps.length !== b.steps.length ||
+    a.usage?.totalTokens !== b.usage?.totalTokens
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.steps.length; i += 1) {
+    const sa = a.steps[i]!;
+    const sb = b.steps[i]!;
+    if (sa.kind !== sb.kind || sa.id !== sb.id) return false;
+    if (sa.kind === 'tool' && sb.kind === 'tool') {
+      if (
+        sa.tool.status !== sb.tool.status ||
+        sa.tool.isError !== sb.tool.isError ||
+        sa.tool.output?.length !== sb.tool.output?.length ||
+        sa.tool.input.length !== sb.tool.input.length
+      ) {
+        return false;
+      }
+    } else if (sa.kind !== 'tool' && sb.kind !== 'tool') {
+      if (sa.text.length !== sb.text.length || sa.text !== sb.text) return false;
+    }
+  }
+  return true;
+}
+
+const TurnCard = memo(function TurnCard({ turn, isLatestTurn, thinkingMode, isActiveStream }: TurnCardProps) {
   const [copiedTurn, setCopiedTurn] = useState(false);
   const isStreaming = turn.status === 'streaming' && isActiveStream;
   const copyableText = turn.steps
@@ -662,7 +701,7 @@ const TurnCard = memo(function TurnCard({
       )}
     </div>
   );
-});
+}, areTurnCardPropsEqual);
 
 const INITIAL_VISIBLE_ITEMS = 28;
 
