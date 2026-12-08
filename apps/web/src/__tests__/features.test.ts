@@ -322,7 +322,7 @@ describe('agent-groups: status-based conversation triage grouping', () => {
     expect(countUnreadDoneAgents([...agents, staleDone], viewed, nowMs)).toBe(1);
   });
 
-  it('routes viewed done agents into the reviewed group and auto-resurfaces on new activity', () => {
+  it('merges viewed done agents into the default-collapsed idle group and auto-resurfaces on new activity', () => {
     const agents: HerdrAgentInfo[] = [
       { ...mkAgent('w1:p1', 'done', '2026-12-04T08:00:00Z'), cwd: '/workspace/alpha' },
       { ...mkAgent('w1:p2', 'done', '2026-12-04T08:10:00Z'), cwd: '/workspace/alpha' },
@@ -331,37 +331,33 @@ describe('agent-groups: status-based conversation triage grouping', () => {
     ];
 
     const viewed: Record<string, number> = {
-      'herdr:w1:p1': Date.parse('2026-12-04T08:01:00Z'), // seen after activity -> reviewed
+      'herdr:w1:p1': Date.parse('2026-12-04T08:01:00Z'), // seen after activity -> merges into idle (待命)
       'herdr:w1:p2': Date.parse('2026-12-04T08:05:00Z'), // newer activity arrived -> stays done
-      'herdr:w1:p3': Date.parse('2026-12-04T08:20:00Z'), // working never becomes reviewed
+      'herdr:w1:p3': Date.parse('2026-12-04T08:20:00Z'), // working never becomes idle
     };
 
     expect(isAgentReviewedDone(agents[0]!, viewed['herdr:w1:p1'])).toBe(true);
     expect(isAgentReviewedDone(agents[1]!, viewed['herdr:w1:p2'])).toBe(false);
     expect(isAgentReviewedDone(agents[2]!, viewed['herdr:w1:p3'])).toBe(false);
-    expect(classifyHerdrAgentGroup(agents[0]!, viewed['herdr:w1:p1'])).toBe('reviewed');
+    expect(classifyHerdrAgentGroup(agents[0]!, viewed['herdr:w1:p1'])).toBe('idle');
     expect(classifyHerdrAgentGroup(agents[1]!, viewed['herdr:w1:p2'])).toBe('done');
     expect(classifyHerdrAgentGroup(agents[2]!, viewed['herdr:w1:p3'])).toBe('working');
 
     const grouped = groupHerdrAgents(agents, 'all', viewed);
-    expect(grouped.map((g) => g.meta.id)).toEqual(['working', 'done', 'reviewed', 'idle']);
+    expect(grouped.map((g) => g.meta.id)).toEqual(['working', 'done', 'idle']);
     expect(grouped[1]!.items.map((a) => a.paneId)).toEqual(['w1:p2']);
-    expect(grouped[2]!.items.map((a) => a.paneId)).toEqual(['w1:p1']);
+    // Idle group merges reviewed done (w1:p1, newer) + truly idle (w1:p4)
+    expect(grouped[2]!.items.map((a) => a.paneId)).toEqual(['w1:p1', 'w1:p4']);
 
     const counts = countHerdrAgentGroups(agents, viewed);
-    expect(counts.map((c) => `${c.meta.id}:${c.count}`)).toEqual([
-      'working:1',
-      'done:1',
-      'reviewed:1',
-      'idle:1',
-    ]);
+    expect(counts.map((c) => `${c.meta.id}:${c.count}`)).toEqual(['working:1', 'done:1', 'idle:2']);
 
-    // Project grouping sorts unreviewed done ahead of reviewed inside the same repo
+    // Project grouping sorts unreviewed done ahead of reviewed/idle inside the same repo
     const byProject = groupHerdrAgentsByProject(agents, 'all', viewed);
     const alpha = byProject.find((b) => b.label === 'alpha');
     expect(alpha?.items.map((a) => a.paneId)).toEqual(['w1:p2', 'w1:p1']);
-    const onlyReviewedByProject = groupHerdrAgentsByProject(agents, 'reviewed', viewed);
-    expect(onlyReviewedByProject.map((b) => b.items.map((a) => a.paneId))).toEqual([['w1:p1']]);
+    const onlyIdleByProject = groupHerdrAgentsByProject(agents, 'idle', viewed);
+    expect(onlyIdleByProject.map((b) => b.items.map((a) => a.paneId))).toEqual([['w1:p1'], ['w1:p4']]);
 
     // Clock-skew safe timestamp ensures lagging client clock still marks done agent as reviewed
     const laggingClientNow = Date.parse('2026-12-04T07:59:00Z');
@@ -369,8 +365,8 @@ describe('agent-groups: status-based conversation triage grouping', () => {
     expect(safeTs).toBe(Date.parse('2026-12-04T08:00:00Z'));
     expect(isAgentReviewedDone(agents[0]!, safeTs)).toBe(true);
 
-    // Reviewed group defaults to collapsed; other groups default to expanded
-    expect(isGroupCollapsedByDefault('herdr:reviewed')).toBe(true);
+    // Idle (待命) group defaults to collapsed; active groups default to expanded
+    expect(isGroupCollapsedByDefault('herdr:idle')).toBe(true);
     expect(isGroupCollapsedByDefault('herdr:done')).toBe(false);
     expect(isGroupCollapsedByDefault('herdr:working')).toBe(false);
   });

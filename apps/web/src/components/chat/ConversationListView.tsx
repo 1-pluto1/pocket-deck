@@ -135,7 +135,7 @@ export function ConversationListView({
                   <span className="font-head truncate text-[17px] font-bold text-[var(--primary)]">
                     {agent.workspaceLabel || agent.paneId}
                   </span>
-                  {unreadDone && (
+                  {agentGroupBy === 'project' && unreadDone && (
                     <span
                       className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold"
                       style={{ backgroundColor: 'var(--ok-soft)', color: 'var(--ok)' }}
@@ -186,8 +186,8 @@ export function ConversationListView({
               type="button"
               onClick={() => onMarkAgentRead(agent)}
               className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--entry)] px-2.5 text-[11px] font-medium text-[var(--secondary)] transition active:border-[var(--ok)] active:bg-[var(--ok-soft)] active:text-[var(--ok)]"
-              title="移至已阅"
-              aria-label={`将 ${agent.workspaceLabel || agent.paneId} 标为已阅`}
+              title="移至待命"
+              aria-label={`将 ${agent.workspaceLabel || agent.paneId} 标为已阅并移至待命`}
             >
               <Check className="h-3 w-3" />
               <span>已阅</span>

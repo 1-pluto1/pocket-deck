@@ -1,6 +1,6 @@
 import type { ChatSession, HerdrAgentInfo, HerdrAgentStatus } from '@pocket-deck/shared';
 
-export type ConversationGroupId = 'blocked' | 'error' | 'working' | 'done' | 'reviewed' | 'idle';
+export type ConversationGroupId = 'blocked' | 'error' | 'working' | 'done' | 'idle';
 
 export interface ConversationGroupMeta {
   id: ConversationGroupId;
@@ -16,7 +16,6 @@ export const CONVERSATION_GROUP_ORDER: ConversationGroupId[] = [
   'error',
   'working',
   'done',
-  'reviewed',
   'idle',
 ];
 
@@ -51,13 +50,6 @@ export const CONVERSATION_GROUP_META: Record<ConversationGroupId, ConversationGr
     colorVar: 'var(--ok)',
     softBgVar: 'var(--ok-soft)',
   },
-  reviewed: {
-    id: 'reviewed',
-    label: '已阅',
-    shortLabel: '已阅',
-    colorVar: 'var(--secondary)',
-    softBgVar: 'var(--code-bg)',
-  },
   idle: {
     id: 'idle',
     label: '待命',
@@ -68,7 +60,7 @@ export const CONVERSATION_GROUP_META: Record<ConversationGroupId, ConversationGr
 };
 
 export function isGroupCollapsedByDefault(groupKey: string): boolean {
-  return groupKey === 'herdr:reviewed';
+  return groupKey === 'herdr:idle';
 }
 
 export function computeViewedTimestamp(agent?: HerdrAgentInfo, nowMs = Date.now()): number {
@@ -78,9 +70,9 @@ export function computeViewedTimestamp(agent?: HerdrAgentInfo, nowMs = Date.now(
 }
 
 /**
- * A completed (`done`) agent is classified as `reviewed` (已阅) once the user
- * has explicitly opened it or tapped `已阅`, and no newer transcript activity
- * has arrived since that timestamp.
+ * A completed (`done`) agent is considered reviewed once the user has opened it
+ * or tapped `已阅`, and no newer transcript activity has arrived since.
+ * Reviewed completions merge into the quiet default-collapsed `idle` (待命) group.
  */
 export function isAgentReviewedDone(agent: HerdrAgentInfo, viewedAtMs: number | undefined): boolean {
   if (agent.agentStatus !== 'done') return false;
@@ -93,7 +85,7 @@ export function isAgentReviewedDone(agent: HerdrAgentInfo, viewedAtMs: number | 
 
 export function classifyHerdrAgentGroup(agent: HerdrAgentInfo, viewedAtMs?: number): ConversationGroupId {
   if (isAgentReviewedDone(agent, viewedAtMs)) {
-    return 'reviewed';
+    return 'idle';
   }
   return classifyHerdrStatus(agent.agentStatus);
 }
@@ -144,7 +136,7 @@ function compareHerdrAgents(a: HerdrAgentInfo, b: HerdrAgentInfo): number {
 
 /**
  * Group live Herdr agents by operational priority:
- * blocked (需要审批) -> working (正在工作) -> done (已完成) -> reviewed (已阅) -> idle (待命 / 空闲).
+ * blocked (需要审批) -> working (正在工作) -> done (已完成，未看) -> idle (待命，含已阅与空闲).
  * Only non-empty groups are returned.
  */
 export function groupHerdrAgents(
@@ -235,8 +227,7 @@ const STATUS_URGENCY: Record<ConversationGroupId, number> = {
   error: 1,
   working: 2,
   done: 3,
-  reviewed: 4,
-  idle: 5,
+  idle: 4,
 };
 
 /**
