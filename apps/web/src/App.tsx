@@ -620,16 +620,16 @@ export function App() {
   const blockedAgentsCount = herdrStatus?.agents.filter((a) => a.agentStatus === 'blocked').length ?? 0;
   const firstBlockedPaneId = herdrStatus?.agents.find((a) => a.agentStatus === 'blocked')?.paneId ?? null;
   const workingAgentsCount = herdrStatus?.agents.filter((a) => a.agentStatus === 'working').length ?? 0;
-  const firstWorkingPaneId = herdrStatus?.agents.find((a) => a.agentStatus === 'working')?.paneId ?? null;
-  const immersiveMode =
+  const showGlobalTopBar = activeTab === 'chat' && !chatInDetail;
+  const hideBottomNav =
     activeTab === 'terminal' ||
     (activeTab === 'chat' && chatInDetail) ||
     (activeTab === 'workspace' && workspaceInDetail);
 
   return (
     <div className="pt-safe pb-safe flex h-full w-full max-w-full flex-col overflow-hidden bg-transparent text-[var(--primary)]">
-      {/* Pluto Sketch-Paper Minimalist Top Bar (auto-hidden in immersive chat, terminal, and reader views) */}
-      {!immersiveMode && (
+      {/* Pluto Sketch-Paper Minimalist Top Bar (shown only on Home Conversation List to eliminate double headers) */}
+      {showGlobalTopBar && (
         <header className="pd-bar shrink-0 border-b px-4">
           <div className="mx-auto flex h-12 w-full max-w-5xl items-center justify-between gap-2">
             <button
@@ -697,22 +697,6 @@ export function App() {
                 >
                   <AlertTriangle className="h-3 w-3" />
                   <span>{blockedAgentsCount} 待审批</span>
-                </button>
-              )}
-              {workingAgentsCount > 0 && blockedAgentsCount === 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (firstWorkingPaneId) {
-                      setPendingAgentTarget(firstWorkingPaneId);
-                    }
-                    setActiveTab('chat');
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
-                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                >
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
-                  <span>{workingAgentsCount} 运行</span>
                 </button>
               )}
               {fullscreenSupported && (
@@ -965,7 +949,7 @@ export function App() {
       </main>
 
       {/* Pluto Clean Bottom 5-Tab Bar (auto-hidden in immersive chat, terminal, and file/diff reader views) */}
-      {!immersiveMode && (
+      {!hideBottomNav && (
         <nav className="pd-bar pd-bottom-nav shrink-0 border-t px-2 py-1">
           <div className="mx-auto grid w-full max-w-xl grid-cols-5">
             {[
