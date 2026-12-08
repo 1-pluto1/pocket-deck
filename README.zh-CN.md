@@ -5,6 +5,10 @@
   <p><a href="README.md">English</a> | <strong>简体中文</strong></p>
 
   <p>
+    <a href="https://1-pluto1.github.io/pocket-deck/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%20Demo-%E5%85%8D%E9%83%A8%E7%BD%B2%E7%AB%8B%E5%8D%B3%E4%BD%93%E9%AA%8C-4d669e?style=for-the-badge" alt="在线 Demo" /></a>
+  </p>
+
+  <p>
     <a href="https://github.com/1-pluto1/pocket-deck/actions/workflows/ci.yml"><img src="https://github.com/1-pluto1/pocket-deck/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://github.com/1-pluto1/pocket-deck/actions/workflows/android-apk.yml"><img src="https://github.com/1-pluto1/pocket-deck/actions/workflows/android-apk.yml/badge.svg" alt="Android APK" /></a>
     <img src="https://img.shields.io/badge/License-MIT-4d669e" alt="License: MIT" />
@@ -17,6 +21,8 @@
 ---
 
 PocketDeck 把任意一台 Linux / macOS 开发机变成手机可随时遥控的 AI 编程中控台。单个轻量 Node.js 守护进程同时提供 HTTP/WebSocket API 与「素描纸」极简风 PWA（以及可选的无 GMS 安卓 APK）—— 无需云账号、无需中间协议封装、无需 C++ 编译环境。
+
+> **想先体验手感？** 直接打开 **[免部署在线互动 Demo](https://1-pluto1.github.io/pocket-deck/)**（零后端、手机浏览器即开即玩），亲手试用交互式选项弹窗、`/` 斜杠命令、一键切模型、全屏 Markdown 表格、三页签手机电脑键盘和 Git Diff 阅读器。
 
 ## 为什么选择 PocketDeck？
 
@@ -51,7 +57,21 @@ PocketDeck 把任意一台 Linux / macOS 开发机变成手机可随时遥控的
 
 ## 快速开始（被控服务器）
 
-环境要求：**Node.js >= 20**、`pnpm`、**Python 3**（标准库用于 PTY）；可选 `herdr`、`tmux`、`tailscale`、`cloudflared`。
+环境要求：**Node.js >= 20**、**Python 3**（标准库用于 PTY）；可选 `herdr`、`tmux`、`tailscale`、`cloudflared`。
+
+### 方式 A：一行命令直接运行（免 `git clone`、免装 `pnpm`）
+
+内置已编译好的守护进程与 PWA 前端，直接通过 `npx` 即可起服出二维码：
+
+```bash
+# 直接通过 GitHub Release 最新独立包启动（开箱即用）：
+npx --yes https://github.com/1-pluto1/pocket-deck/releases/latest/download/pocket-deck-cli.tgz start --cwd ~/code
+
+# 或发布到 npm 后直接：
+npx pocket-deck start --cwd ~/code
+```
+
+### 方式 B：从源码构建
 
 ```bash
 git clone https://github.com/1-pluto1/pocket-deck.git
@@ -67,6 +87,9 @@ pnpm build
 
 # 启动守护进程（默认监听 0.0.0.0:8787）并输出配对二维码
 node packages/daemon/dist/cli.js start --cwd /path/to/your/workspace --name 主力机
+
+# 本地打包独立的 npx CLI 压缩包（dist-npm/pocket-deck-cli.tgz）
+pnpm pack:npm
 ```
 
 ### 常用管理子命令

@@ -5,6 +5,10 @@
   <p><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
 
   <p>
+    <a href="https://1-pluto1.github.io/pocket-deck/"><img src="https://img.shields.io/badge/Live%20Demo-Try%20in%20Browser-4d669e?style=for-the-badge" alt="Live Demo" /></a>
+  </p>
+
+  <p>
     <a href="https://github.com/1-pluto1/pocket-deck/actions/workflows/ci.yml"><img src="https://github.com/1-pluto1/pocket-deck/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://github.com/1-pluto1/pocket-deck/actions/workflows/android-apk.yml"><img src="https://github.com/1-pluto1/pocket-deck/actions/workflows/android-apk.yml/badge.svg" alt="Android APK" /></a>
     <img src="https://img.shields.io/badge/License-MIT-4d669e" alt="License: MIT" />
@@ -17,6 +21,8 @@
 ---
 
 PocketDeck turns any Linux or macOS dev box into a mobile-friendly remote control deck for your AI coding agents. One lightweight Node.js daemon serves the HTTP/WebSocket API and a minimalist **sketch-paper** PWA (and optional Zero-GMS Android APK) — no cloud account, no protocol middleware, and no native C++ build chain.
+
+> **Want to feel the mobile UX first?** Open the **[Live Interactive Demo](https://1-pluto1.github.io/pocket-deck/)** directly on your phone or desktop — zero server required. Test the interactive choice modal, `/` slash commands, 1-tap `/model` switching, fullscreen Markdown tables, 3-tab PC terminal keyboard, and Git Diff viewer.
 
 ## Why PocketDeck?
 
@@ -51,7 +57,21 @@ Built around the **Three-Zero Rule** to stay simple, reliable, and hackable:
 
 ## Quick Start (Host Server)
 
-**Requirements:** Node.js >= 20, `pnpm`, Python 3 (stdlib for PTY). Optional: `herdr`, `tmux`, `tailscale`, `cloudflared`.
+**Requirements:** Node.js >= 20 and Python 3 (stdlib for PTY). Optional: `herdr`, `tmux`, `tailscale`, `cloudflared`.
+
+### Option A: One-Command Launch (No Git Clone, No `pnpm`)
+
+Run the self-contained CLI package (bundles the daemon + built PWA) directly via `npx`:
+
+```bash
+# Directly from the latest GitHub Release tarball (works immediately):
+npx --yes https://github.com/1-pluto1/pocket-deck/releases/latest/download/pocket-deck-cli.tgz start --cwd ~/code
+
+# Or via npm once published:
+npx pocket-deck start --cwd ~/code
+```
+
+### Option B: Build from Source
 
 ```bash
 git clone https://github.com/1-pluto1/pocket-deck.git
@@ -67,6 +87,9 @@ pnpm build
 
 # Start the daemon (default 0.0.0.0:8787) and print a pairing QR code
 node packages/daemon/dist/cli.js start --cwd /path/to/your/workspace --name dev-box
+
+# Build a self-contained npm tarball locally (dist-npm/pocket-deck-cli.tgz)
+pnpm pack:npm
 ```
 
 ### Daemon CLI

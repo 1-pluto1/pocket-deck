@@ -32,6 +32,8 @@ export function resolveWebDistDir(): string | null {
   }
   const here = path.dirname(fileURLToPath(import.meta.url));
   candidates.push(
+    path.resolve(here, '../../web-dist'),
+    path.resolve(here, '../web-dist'),
     path.resolve(here, '../../../../apps/web/dist'),
     path.resolve(here, '../../../apps/web/dist'),
     path.resolve(here, '../../apps/web/dist'),

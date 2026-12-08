@@ -1,10 +1,16 @@
+import { Capacitor } from '@capacitor/core';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Capacitor } from '@capacitor/core';
 import App from './App';
+import { installDemoRuntime, isDemoMode } from './lib/demo-mode';
 import './index.css';
 
-if (!Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
+const demoMode = isDemoMode();
+if (demoMode) {
+  installDemoRuntime();
+}
+
+if (!demoMode && !Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/sw.js', { updateViaCache: 'none' })

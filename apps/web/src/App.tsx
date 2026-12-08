@@ -3,6 +3,7 @@ import { Network } from '@capacitor/network';
 import {
   AlertTriangle,
   BarChart3,
+  ExternalLink,
   FolderGit2,
   Loader2,
   Maximize2,
@@ -12,10 +13,12 @@ import {
   Server,
   Sun,
   Terminal as TerminalIcon,
+  X,
 } from 'lucide-react';
 import type { HerdrAgentStatus, HerdrStatus, ServerInfo, ServerProfile } from '@pocket-deck/shared';
 import { useAndroidBack } from './lib/android-bridge';
 import { useBrowserFullscreen } from './lib/fullscreen';
+import { DEMO_SERVER_PROFILE, isDemoMode } from './lib/demo-mode';
 import { PocketDeckApi, detectSameOriginBaseUrl, parsePairingUri, probeHealth } from './lib/api';
 import { notifyAgentEvent } from './lib/notifications';
 import { diagnoseConnectionError, type ConnectionDiagnosis } from './lib/connection-help';
@@ -46,8 +49,18 @@ const LazyTerminalTab = lazy(() =>
 type MainTab = 'chat' | 'terminal' | 'workspace' | 'usage' | 'servers';
 
 export function App() {
-  const [servers, setServers] = useState<ServerProfile[]>(() => loadServers());
-  const [activeServerId, setActiveServerId] = useState<string | null>(() => loadActiveServerId());
+  const demoMode = useMemo(() => isDemoMode(), []);
+  const [demoBannerDismissed, setDemoBannerDismissed] = useState(false);
+  const [servers, setServers] = useState<ServerProfile[]>(() => {
+    const loaded = loadServers();
+    if (!demoMode) return loaded;
+    if (loaded.some((s) => s.id === DEMO_SERVER_PROFILE.id)) return loaded;
+    return [DEMO_SERVER_PROFILE, ...loaded];
+  });
+  const [activeServerId, setActiveServerId] = useState<string | null>(() => {
+    if (demoMode) return DEMO_SERVER_PROFILE.id;
+    return loadActiveServerId();
+  });
   const [sameOriginUrl, setSameOriginUrl] = useState<string | null>(() => detectSameOriginBaseUrl());
   const [queryPair, setQueryPair] = useState<{ baseUrl: string; token: string; name?: string } | null>(null);
   const [themePref, setThemePref] = useState<ThemePref>(() => loadThemePref());
@@ -145,6 +158,8 @@ export function App() {
       }
     }
 
+    if (demoMode) return;
+
     const origin = detectSameOriginBaseUrl();
     if (origin) {
       void probeHealth(origin, 2500).then((h) => {
@@ -158,7 +173,7 @@ export function App() {
         }
       });
     }
-  }, []);
+  }, [demoMode]);
 
   const activeServer = useMemo(() => {
     if (servers.length === 0) return null;
@@ -358,7 +373,11 @@ export function App() {
     async (id: string, nextAlias: string) => {
       const clean = nextAlias.trim();
       if (!clean) return;
-      setServers(renameServer(id, clean));
+      if (demoMode && id === DEMO_SERVER_PROFILE.id) {
+        setServers((prev) => prev.map((srv) => (srv.id === id ? { ...srv, name: clean } : srv)));
+      } else {
+        setServers(renameServer(id, clean));
+      }
       const target = servers.find((s) => s.id === id);
       try {
         if (id === activeServer?.id && api) {
@@ -372,7 +391,7 @@ export function App() {
       }
       showToast(`已设别名「${clean}」`, 'ok');
     },
-    [activeServer?.id, api, servers, showToast],
+    [activeServer?.id, api, demoMode, servers, showToast],
   );
 
   const handleSelectServer = (id: string) => {
@@ -544,6 +563,40 @@ export function App() {
           </div>
         </div>
       </header>
+
+      {/* Subtle Dismissible Live Demo Banner */}
+      {demoMode && !demoBannerDismissed && (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-1.5 text-[11px] sm:px-4"
+          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+        >
+          <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span className="truncate font-medium">
+                Live Interactive Demo · Try choice prompts, /model, PC keyboard &amp; Git Diff
+              </span>
+              <a
+                href="https://github.com/1-pluto1/pocket-deck"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex shrink-0 items-center gap-0.5 font-semibold underline decoration-current/40 underline-offset-2 active:opacity-75"
+              >
+                <span>GitHub</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDemoBannerDismissed(true)}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full active:bg-current/10"
+              aria-label="Dismiss demo banner"
+              title="Dismiss"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Actionable Offline / Auth Diagnostic Banner */}
       {onlineState === 'offline' && (

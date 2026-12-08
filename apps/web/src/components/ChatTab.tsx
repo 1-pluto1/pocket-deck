@@ -258,6 +258,7 @@ export function ChatTab({
   const [stickToBottom, setStickToBottom] = useState(true);
   const prevScrollSigRef = useRef('');
   const lastScrollTopRef = useRef(0);
+  const lastUpwardIntentAtRef = useRef(0);
   const userDraggingScrollRef = useRef(false);
   const touchStartYRef = useRef<number | null>(null);
 
@@ -698,7 +699,8 @@ export function ChatTab({
     const startY = touchStartYRef.current;
     const curY = e.touches[0]?.clientY;
     // Finger moving downward means scrolling UP toward earlier history -> release auto-stick immediately
-    if (startY !== null && curY !== undefined && curY - startY > 8) {
+    if (startY !== null && curY !== undefined && curY - startY > 6) {
+      lastUpwardIntentAtRef.current = Date.now();
       setStickToBottom(false);
     }
   };
@@ -710,6 +712,7 @@ export function ChatTab({
 
   const handleTimelineWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (e.deltaY < 0) {
+      lastUpwardIntentAtRef.current = Date.now();
       setStickToBottom(false);
     }
   };
@@ -719,13 +722,20 @@ export function ChatTab({
     if (!el) return;
     const currentTop = el.scrollTop;
     const scrollingUp = currentTop < lastScrollTopRef.current - 2;
+    const scrollingDown = currentTop > lastScrollTopRef.current + 2;
     lastScrollTopRef.current = currentTop;
     const distFromBottom = el.scrollHeight - currentTop - el.clientHeight;
-    if (scrollingUp && distFromBottom > 12) {
+    if (scrollingUp && distFromBottom > 8) {
+      lastUpwardIntentAtRef.current = Date.now();
       setStickToBottom(false);
       return;
     }
-    if (!userDraggingScrollRef.current && distFromBottom < 20) {
+    if (
+      !userDraggingScrollRef.current &&
+      scrollingDown &&
+      distFromBottom < 12 &&
+      Date.now() - lastUpwardIntentAtRef.current > 700
+    ) {
       setStickToBottom(true);
     }
   };

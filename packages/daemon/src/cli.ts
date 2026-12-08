@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import QRCode from 'qrcode';
 import { getConfigPath, loadConfig, saveConfig } from './config.js';
 import { buildPairingInfo, createPocketDeckServer } from './server.js';
+import { resolveWebDistDir } from './server/static.js';
 import { getServerInfo } from './system.js';
+import { DAEMON_VERSION } from './version.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -20,14 +19,15 @@ interface CliFlags {
   token?: string;
   stdin?: boolean;
   positional?: string;
+  version?: boolean;
   help?: boolean;
 }
 
 function printHelp(): void {
-  console.log(`PocketDeck Daemon CLI
+  console.log(`PocketDeck Daemon CLI v${DAEMON_VERSION}
 
 Usage:
-  pocket-deck start [options]          Start HTTP/WS daemon and print pairing QR
+  pocket-deck [start] [options]        Start HTTP/WS daemon and print pairing QR
   pocket-deck token                    Print Bearer auth token / password
   pocket-deck set-password [password]  Set custom login password (min 8 chars, or --stdin)
   pocket-deck set-name <alias>         Set custom machine alias (shown in app instead of IP)
@@ -42,6 +42,7 @@ Options:
   --allowed-root <dir>          Root directory allowed for workspace browsing/API
   --token <token>               Override Bearer auth token
   --stdin                       Read password from stdin (for set-password)
+  --version, -v                 Show PocketDeck version
   --help, -h                    Show this help message
 `);
 }
@@ -67,6 +68,8 @@ function parseArgs(argv: string[]): { command: string; flags: CliFlags } {
 
     if (arg === '--help' || arg === '-h') {
       flags.help = true;
+    } else if (arg === '--version' || arg === '-v') {
+      flags.version = true;
     } else if (arg === '--port' || arg === '-p') {
       const parsed = Number(next());
       if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65535) {
@@ -150,15 +153,9 @@ async function runDoctor(flags: CliFlags): Promise<void> {
     checkCommand('tmux', ['-V']),
   ]);
 
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const webDistCandidates = [
-    process.env.POCKET_DECK_WEB_DIR ? path.resolve(process.env.POCKET_DECK_WEB_DIR) : '',
-    path.resolve(here, '../../../apps/web/dist'),
-    path.resolve(here, '../../apps/web/dist'),
-  ].filter(Boolean);
-  const webDist = webDistCandidates.find((d) => fs.existsSync(path.join(d, 'index.html')));
+  const webDist = resolveWebDistDir();
 
-  console.log('=== PocketDeck Doctor ===');
+  console.log(`=== PocketDeck Doctor (v${DAEMON_VERSION}) ===`);
   console.log(`Node.js:      ${process.version} (${info.platform}/${info.arch})`);
   console.log(`Config File:  ${getConfigPath()}`);
   console.log(`Data Dir:     ${config.dataDir}`);
@@ -201,6 +198,10 @@ async function runDoctor(flags: CliFlags): Promise<void> {
 
 async function main(): Promise<void> {
   const { command, flags } = parseArgs(process.argv.slice(2));
+  if (flags.version || command === 'version') {
+    console.log(DAEMON_VERSION);
+    return;
+  }
   if (flags.help || command === 'help') {
     printHelp();
     return;

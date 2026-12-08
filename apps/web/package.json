@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",
+    "build:demo": "VITE_DEMO_MODE=1 tsc --noEmit && VITE_DEMO_MODE=1 vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "android:add": "npx cap add android",

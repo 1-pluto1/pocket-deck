@@ -33,8 +33,10 @@ jobs:
           pnpm lint
           pnpm format:check
 
-      - name: Verify Android patcher syntax
-        run: node --check scripts/patch-android-project.mjs
+      - name: Verify build & packaging scripts syntax
+        run: |
+          node --check scripts/patch-android-project.mjs
+          node --check scripts/pack-npm.mjs
 
       - name: Build packages & web
         run: pnpm build

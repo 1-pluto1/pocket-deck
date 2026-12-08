@@ -20,6 +20,7 @@
     "check": "biome check .",
     "test": "pnpm --filter @pocket-deck/daemon test && pnpm --filter @pocket-deck/web test",
     "start": "node packages/daemon/dist/cli.js start",
+    "pack:npm": "node scripts/pack-npm.mjs",
     "android:sync": "pnpm --filter @pocket-deck/web android:sync"
   },
   "devDependencies": {

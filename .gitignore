@@ -14,5 +14,6 @@ apps/web/android/local.properties
 *.keystore
 *.jks
 dist-apk/
+dist-npm/
 *.apk
 coverage/
