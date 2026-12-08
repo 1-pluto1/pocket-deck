@@ -254,7 +254,7 @@ function ToolTraceRow({ tool, defaultOpen = false }: { tool: ToolCallBlock; defa
           }}
         />
         <span
-          className="shrink-0 text-[11.5px] font-medium"
+          className="shrink-0 whitespace-nowrap text-[11.5px] font-medium"
           style={{
             color: isError ? 'var(--danger)' : isRunning ? 'var(--accent)' : 'var(--secondary)',
           }}
@@ -319,7 +319,7 @@ function ThinkingTraceRow({
           style={{ backgroundColor: streaming ? 'var(--warm)' : 'var(--tertiary)' }}
         />
         <span
-          className="shrink-0 text-[11.5px] font-medium"
+          className="shrink-0 whitespace-nowrap text-[11.5px] font-medium"
           style={{ color: streaming ? 'var(--warm)' : 'var(--secondary)' }}
         >
           {streaming ? '思考中' : '思考'}
@@ -338,7 +338,7 @@ function ThinkingTraceRow({
       {(open || streaming) && (
         <div className="min-w-0">
           <div
-            className={`pt-0.5 pb-1.5 text-[12px] leading-relaxed whitespace-pre-wrap break-words text-[var(--secondary)] ${
+            className={`pt-0.5 pb-1.5 text-[12px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-[var(--secondary)] ${
               open ? '' : 'overflow-hidden line-clamp-2 opacity-80'
             }`}
           >
@@ -412,7 +412,7 @@ function ActivityTraceBlock({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="inline-flex max-w-full items-center gap-1.5 py-0.5 text-left text-[12px] text-[var(--secondary)] active:opacity-70"
+          className="flex min-h-[26px] w-full min-w-0 items-center gap-1.5 py-0.5 text-left text-[12px] text-[var(--secondary)] active:opacity-70"
         >
           {expanded ? (
             <ChevronDown className="h-3 w-3 shrink-0 opacity-65" />
@@ -420,15 +420,15 @@ function ActivityTraceBlock({
             <ChevronRight className="h-3 w-3 shrink-0 opacity-65" />
           )}
           <span
-            className="shrink-0 font-medium"
+            className="shrink-0 whitespace-nowrap font-medium"
             style={{ color: isStreamingBlock ? 'var(--warm)' : 'var(--secondary)' }}
           >
             {isStreamingBlock ? '思考中…' : '已思考'}
           </span>
-          {!expanded && preview && <span className="truncate opacity-70">{preview}</span>}
+          {!expanded && preview && <span className="min-w-0 flex-1 truncate opacity-70">{preview}</span>}
         </button>
         {expanded && (
-          <div className="pd-trace-rail mt-1 min-w-0 py-0.5 text-[12px] leading-relaxed whitespace-pre-wrap break-words text-[var(--secondary)]">
+          <div className="pd-trace-rail mt-1 min-w-0 py-0.5 text-[12px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-[var(--secondary)]">
             {pureClamp.display}
             {(pureClamp.truncated || (showFullPureThinking && pureClamp.totalLines > MAX_INLINE_LINES)) && (
               <div className="mt-1">
@@ -469,12 +469,14 @@ function ActivityTraceBlock({
             setExpanded(true);
           }
         }}
-        className="flex min-h-[28px] w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-[12px] text-[var(--secondary)] active:opacity-70"
+        className="flex min-h-[28px] w-full min-w-0 cursor-pointer items-center gap-1.5 py-0.5 text-left text-[12px] text-[var(--secondary)] active:opacity-70"
       >
         <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-65" />
-        <span className="shrink-0 font-medium text-[var(--secondary)]">{summary.headline}</span>
+        <span className="max-w-[calc(100%-20px)] shrink-0 truncate font-medium text-[var(--secondary)]">
+          {summary.headline}
+        </span>
         {summary.targetsPreview && (
-          <span className="min-w-0 truncate font-mono text-[11.5px] opacity-80">
+          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] opacity-80">
             {summary.targetsPreview}
           </span>
         )}
@@ -500,10 +502,10 @@ function ActivityTraceBlock({
             setExpanded(false);
           }
         }}
-        className="mb-1 inline-flex max-w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-[12px] text-[var(--secondary)] active:opacity-70"
+        className="mb-1 flex min-h-[28px] w-full min-w-0 cursor-pointer items-center gap-1.5 py-0.5 text-left text-[12px] text-[var(--secondary)] active:opacity-70"
       >
         <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-65" />
-        <span className="font-medium">
+        <span className="max-w-[calc(100%-20px)] shrink-0 truncate font-medium">
           {isStreamingBlock
             ? `执行中 · ${summary.headline}`
             : summary.hasError
@@ -511,7 +513,9 @@ function ActivityTraceBlock({
               : summary.headline}
         </span>
         {summary.targetsPreview && (
-          <span className="truncate font-mono text-[11px] opacity-75">{summary.targetsPreview}</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11px] opacity-75">
+            {summary.targetsPreview}
+          </span>
         )}
       </div>
       <div className="pd-trace-rail min-w-0 space-y-0.5">

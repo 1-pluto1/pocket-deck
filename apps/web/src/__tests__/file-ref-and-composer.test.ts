@@ -350,3 +350,71 @@ describe('Herdr /clear & /new instant reset guard', () => {
     });
   });
 });
+
+describe('ActivityTraceBlock expanded header flex layout', () => {
+  it('keeps expanded multi-step headline non-shrinking on one line while truncating long target previews', () => {
+    const host = mount(
+      createElement(TimelineView, {
+        items: [
+          {
+            kind: 'turn',
+            turnId: 't_flex',
+            startSeq: 1,
+            timestamp: '2026-12-08T00:00:00Z',
+            engine: 'agy',
+            mode: 'accept-edits',
+            status: 'completed',
+            steps: [
+              { kind: 'thinking', id: 'th_1', text: 'Checking files and running commands.' },
+              {
+                kind: 'tool',
+                id: 'tl_1',
+                tool: {
+                  toolId: 'tl_1',
+                  toolName: 'read_file',
+                  input: JSON.stringify({ Path: '/workspace/very/long/path/ChatTab.tsx' }),
+                  output: 'ok',
+                  status: 'done',
+                },
+              },
+              {
+                kind: 'tool',
+                id: 'tl_2',
+                tool: {
+                  toolId: 'tl_2',
+                  toolName: 'run_command',
+                  input: JSON.stringify({
+                    CommandLine:
+                      'pnpm format && pnpm lint && pnpm -r typecheck && VITEST_MAX_THREADS=2 pnpm test',
+                  }),
+                  output: 'ok',
+                  status: 'done',
+                },
+              },
+              { kind: 'text', id: 'txt_1', text: 'Done.' },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const collapsedHeader = host.querySelector<HTMLDivElement>('div[role="button"]');
+    expect(collapsedHeader).not.toBeNull();
+    act(() => {
+      collapsedHeader!.click();
+    });
+
+    const expandedHeader = host.querySelector<HTMLDivElement>('div[role="button"]');
+    expect(expandedHeader).not.toBeNull();
+    expect(expandedHeader!.className).toContain('flex');
+    expect(expandedHeader!.className).toContain('w-full');
+    expect(expandedHeader!.className).toContain('min-w-0');
+    const spans = expandedHeader!.querySelectorAll('span');
+    expect(spans.length).toBeGreaterThanOrEqual(2);
+    expect(spans[0]!.className).toContain('shrink-0');
+    expect(spans[0]!.className).toContain('truncate');
+    expect(spans[1]!.className).toContain('min-w-0');
+    expect(spans[1]!.className).toContain('flex-1');
+    expect(spans[1]!.className).toContain('truncate');
+  });
+});
