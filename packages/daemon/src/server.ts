@@ -53,7 +53,7 @@ export function createPocketDeckServer(
   const usageAnalytics = new UsageAnalyticsService({
     homeDir: options?.usageHomeDir,
     dataDir: config.dataDir,
-    machineName: getNodeLabel(config),
+    machineName: () => getNodeLabel(config),
     getFeedUrl: () => config.usage?.feedUrl ?? '',
     fetchImpl: options?.usageFetch,
   });

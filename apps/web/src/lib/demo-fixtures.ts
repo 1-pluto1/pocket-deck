@@ -3,6 +3,7 @@ import type {
   ChatEvent,
   ChatSession,
   DailyTpsPoint,
+  ExternalNotifyEvent,
   FileEntry,
   GitFileStatus,
   GitStatusResponse,
@@ -97,6 +98,8 @@ export interface DemoState {
   nativeSessions: NativeSessionEntry[];
   snippets: Snippet[];
   notifyConfig: NotifyConfig;
+  notifyEvents: ExternalNotifyEvent[];
+  notifyEventSeq: number;
   usageFeedUrl: string;
   workspaces: Map<string, DemoWorkspaceFixture>;
 }
@@ -106,7 +109,7 @@ const RELEASE_CHOICE_OPTIONS: DemoChoiceOption[] = [
     label: '金丝雀灰度发布 (Canary 10%)',
     description: '先切流 10% 观察 15 分钟 P99 延迟与错误率，确认稳定后全量放量',
     recommended: true,
-    previewSummary: '已启动 v0.3.0 金丝雀灰度发布（10% 流量观察中）',
+    previewSummary: '已启动 v0.3.1 金丝雀灰度发布（10% 流量观察中）',
     replyMarkdown: [
       '已确认选择 **金丝雀灰度发布 (Canary 10%)**，部署流水线已执行完成：',
       '',
@@ -122,11 +125,11 @@ const RELEASE_CHOICE_OPTIONS: DemoChoiceOption[] = [
   {
     label: '蓝绿全量发布 (Blue-Green)',
     description: '构建新版本并一次性切流，保留旧版本实例 30 分钟支持秒级回滚',
-    previewSummary: '已完成 Blue-Green 切流至 v0.3.0（保留回滚槽位）',
+    previewSummary: '已完成 Blue-Green 切流至 v0.3.1（保留回滚槽位）',
     replyMarkdown: [
       '已确认选择 **蓝绿全量发布 (Blue-Green)**，流量已平滑切换至 `green` 集群：',
       '',
-      '- **当前激活槽位**: `green (v0.3.0)`',
+      '- **当前激活槽位**: `green (v0.3.1)`',
       '- **热备回滚槽位**: `blue (v0.2.9)`（保留 30 分钟）',
       '- **健康检查**: `/api/health` 连续 10 次探测通过，平均 RTT `17 ms`',
     ].join('\n'),
@@ -139,8 +142,8 @@ const RELEASE_CHOICE_OPTIONS: DemoChoiceOption[] = [
       '已按 **仅发布 GitHub Release & APK** 策略完成打包，未触碰在线服务：',
       '',
       '```bash',
-      'dist-apk/pocketdeck-v0.3.0-zero-gms.apk  (4.6 MB · SHA256 verified)',
-      'packages/daemon/pocket-deck-0.3.0.tgz    (118 KB · ESM)',
+      'dist-apk/pocketdeck-v0.3.1-zero-gms.apk  (4.6 MB · SHA256 verified)',
+      'packages/daemon/pocket-deck-0.3.1.tgz    (118 KB · ESM)',
       '```',
       '',
       'Release Draft 已准备就绪，随时可在 GitHub Releases 页面点击 Publish。',
@@ -201,7 +204,7 @@ function createInitialAgentStates(): {
   const pendingChoice: DemoPendingChoice = {
     toolId: 'tool-w1-choice',
     turnId: 'turn-w1-1',
-    question: '请选择 PocketDeck v0.3.0 的部署策略？',
+    question: '请选择 PocketDeck v0.3.1 的部署策略？',
     header: '发布策略确认',
     cursorIndex: 0,
     options: RELEASE_CHOICE_OPTIONS,
@@ -223,7 +226,7 @@ function createInitialAgentStates(): {
     sessionSource: 'herdr',
     stateChangeSeq: 7,
     activeTool: 'ask_question',
-    lastPreview: '请选择 PocketDeck v0.3.0 的部署策略？',
+    lastPreview: '请选择 PocketDeck v0.3.1 的部署策略？',
     lastActivityAt: isoMinutesAgo(1),
   };
 
@@ -234,7 +237,7 @@ function createInitialAgentStates(): {
       timestamp: isoMinutesAgo(3),
       payload: {
         type: 'user_message',
-        text: '请检查 release/v0.3.0 分支的测试与构建状态，准备执行发布流程。',
+        text: '请检查 release/v0.3.1 分支的测试与构建状态，准备执行发布流程。',
       },
     },
     {
@@ -671,6 +674,7 @@ function createInitialAgentStates(): {
     workspaces,
     agents: [w1Info, w2Info, w3Info],
     panes,
+    notifyEventSeq: 0,
   };
 
   const agentStates = new Map<string, DemoHerdrAgentState>([
@@ -774,7 +778,7 @@ function createInitialWorkspaces(): Map<string, DemoWorkspaceFixture> {
     "      const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;",
     "      if (pathname === '/api/health') {",
     "        res.writeHead(200, { 'Content-Type': 'application/json' });",
-    "        res.end(JSON.stringify({ ok: true, version: '0.3.0' }));",
+    "        res.end(JSON.stringify({ ok: true, version: '0.3.1' }));",
     '        return;',
     '      }',
     '      let node: RadixNode | undefined = root;',
@@ -891,7 +895,7 @@ function createInitialWorkspaces(): Map<string, DemoWorkspaceFixture> {
         content: JSON.stringify(
           {
             name: 'pocket-deck',
-            version: '0.3.0',
+            version: '0.3.1',
             private: true,
             scripts: { build: 'pnpm -r build', test: 'vitest run' },
           },
@@ -1141,7 +1145,7 @@ export function createInitialDemoState(): DemoState {
   return {
     alias: 'Dev Box (Demo)',
     hostname: 'tokyo-demo-box',
-    version: '0.3.0',
+    version: '0.3.1',
     herdr,
     agentStates,
     nextPaneNum: 4,
@@ -1159,6 +1163,8 @@ export function createInitialDemoState(): DemoState {
       notifyOnBlocked: true,
       notifyOnError: true,
     },
+    notifyEvents: [],
+    notifyEventSeq: 0,
     usageFeedUrl: '',
     workspaces: createInitialWorkspaces(),
   };
@@ -1252,7 +1258,7 @@ export function buildDemoServerInfo(state: DemoState): ServerInfo {
   return {
     version: state.version,
     hostname: state.hostname,
-    alias: state.alias,
+    alias: state.alias || undefined,
     platform: 'linux',
     arch: 'x64',
     defaultCwd: '/workspace/pocket-deck',
@@ -1260,7 +1266,7 @@ export function buildDemoServerInfo(state: DemoState): ServerInfo {
     workspaces: Array.from(state.workspaces.keys()),
     engines,
     sshHosts,
-    herdr: state.herdr,
+    herdr: { ...state.herdr, notifyEventSeq: state.notifyEventSeq },
     tailscale,
     system: {
       cpuCount: 16,
@@ -1289,7 +1295,8 @@ export function buildDemoServerInfo(state: DemoState): ServerInfo {
 }
 
 export function buildDemoPairingInfo(state: DemoState): PairingInfo {
-  const pairingUri = `pocketdeck://pair?url=${encodeURIComponent(DEMO_BASE_URL)}&token=${DEMO_TOKEN}&name=${encodeURIComponent(state.alias)}`;
+  const displayLabel = state.alias || state.hostname;
+  const pairingUri = `pocketdeck://pair?url=${encodeURIComponent(DEMO_BASE_URL)}&token=${DEMO_TOKEN}&name=${encodeURIComponent(displayLabel)}`;
   const qrSvg = [
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">',
     '<rect width="120" height="120" fill="#ffffff"/>',
@@ -1313,7 +1320,7 @@ export function buildDemoPairingInfo(state: DemoState): PairingInfo {
 
   return {
     hostname: state.hostname,
-    alias: state.alias,
+    alias: state.alias || undefined,
     token: DEMO_TOKEN,
     localUrl: 'http://198.51.100.10:8787',
     tailscaleIpUrl: 'http://100.64.0.10:8787',
@@ -1537,8 +1544,9 @@ export function buildDemoUsageDashboard(state: DemoState): UsageDashboardRespons
   }
 
   const allRows = [...tokyoRows, ...gpuRows];
+  const machineLabel = state.alias || state.hostname;
   const machines: UsageMachineFeed[] = [
-    { id: 'tokyo-demo-box', label: state.alias, updatedAt: nowIso, rows: tokyoRows },
+    { id: 'tokyo-demo-box', label: machineLabel, updatedAt: nowIso, rows: tokyoRows },
     { id: 'gpu-node-a100', label: 'A100 Trainer', updatedAt: nowIso, rows: gpuRows },
   ];
 
@@ -1753,7 +1761,7 @@ export function buildDemoUsageDashboard(state: DemoState): UsageDashboardRespons
     speed: {
       scannedAt: nowIso,
       scanDurationMs: 14,
-      machineName: state.alias,
+      machineName: machineLabel,
       totalSamples: 336,
       managedStreamSamples: 42,
       recent1hSamples: 14,

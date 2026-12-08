@@ -111,12 +111,18 @@ export function ChatTab({
   onActivePaneChange,
 }: ChatTabProps) {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Active view: either managed session, live Herdr agent, or list
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [activeHerdrTarget, setActiveHerdrTarget] = useState<string | null>(null);
+  const activeHerdrTargetRef = useRef<string | null>(activeHerdrTarget);
+  activeHerdrTargetRef.current = activeHerdrTarget;
 
   // Managed session chat state
   const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
@@ -171,6 +177,26 @@ export function ChatTab({
   }, []);
   const herdrLastSeqRef = useRef(0);
   const herdrLoadedKeyRef = useRef('');
+  const herdrLoadReqSeqRef = useRef(0);
+  const herdrNonQuietSeqRef = useRef(0);
+  const delayedRefreshTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  const clearDelayedRefreshTimers = useCallback(() => {
+    for (const timer of delayedRefreshTimersRef.current) {
+      clearTimeout(timer);
+    }
+    delayedRefreshTimersRef.current.clear();
+  }, []);
+
+  const scheduleDelayedRefresh = useCallback((fn: () => void, delayMs: number) => {
+    const timer = setTimeout(() => {
+      delayedRefreshTimersRef.current.delete(timer);
+      fn();
+    }, delayMs);
+    delayedRefreshTimersRef.current.add(timer);
+  }, []);
+
+  useEffect(() => clearDelayedRefreshTimers, [clearDelayedRefreshTimers]);
 
   const clearInteractiveMenuWindow = useCallback(() => {
     if (interactiveMenuTimerRef.current) {
@@ -270,7 +296,40 @@ export function ChatTab({
     });
   }, []);
   const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const [attachmentPreviews, setAttachmentPreviews] = useState<Record<string, string>>({});
+  const attachmentPreviewsRef = useRef<Record<string, string>>({});
+
+  const clearAttachmentsWithUrls = useCallback(() => {
+    for (const url of Object.values(attachmentPreviewsRef.current)) {
+      URL.revokeObjectURL(url);
+    }
+    attachmentPreviewsRef.current = {};
+    setAttachmentPreviews({});
+    setAttachments([]);
+  }, []);
+
+  const removeAttachmentAt = useCallback((idx: number) => {
+    const target = attachmentsRef.current[idx];
+    if (target && attachmentPreviewsRef.current[target.path]) {
+      URL.revokeObjectURL(attachmentPreviewsRef.current[target.path]!);
+      const nextPreviews = { ...attachmentPreviewsRef.current };
+      delete nextPreviews[target.path];
+      attachmentPreviewsRef.current = nextPreviews;
+      setAttachmentPreviews(nextPreviews);
+    }
+    setAttachments((prev) => prev.filter((_, i) => i !== idx));
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const url of Object.values(attachmentPreviewsRef.current)) {
+        URL.revokeObjectURL(url);
+      }
+      attachmentPreviewsRef.current = {};
+    };
+  }, []);
   const [uploadingCount, setUploadingCount] = useState(0);
   const [sending, setSending] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -320,35 +379,60 @@ export function ChatTab({
     }
   }, [api]);
 
+  const engineInitializedRef = useRef(false);
+
   useEffect(() => {
+    activeHerdrTargetRef.current = null;
+    herdrLoadReqSeqRef.current += 1;
+    herdrNonQuietSeqRef.current += 1;
+    engineInitializedRef.current = false;
+    clearDelayedRefreshTimers();
+    clearInteractiveMenuWindow();
+    clearAttachmentsWithUrls();
     setActiveSessionId(null);
     setActiveHerdrTarget(null);
+    setHerdrEvents([]);
+    setHerdrScreenText('');
+    setHerdrLoading(false);
+    setDismissedChoiceSig(null);
+    setNewModalOpen(false);
+    setSpawnHerdrOpen(false);
+    setImportOpen(false);
+    setSessionSettingsOpen(false);
+    setModelPickerOpen(false);
+    setNewCwd('');
+    setSpawnCwd('');
     setPromptTextState('');
+    setComposerError(null);
     setAgentSearchOpen(false);
     setAgentQuery('');
     setAgentGroupFilter('all');
     setDirPickerTarget(null);
     setActiveCwdDirtyCount(null);
+    herdrLastSeqRef.current = 0;
+    herdrLoadedKeyRef.current = '';
     void loadSessions();
-  }, [loadSessions]);
+  }, [loadSessions, clearDelayedRefreshTimers, clearInteractiveMenuWindow, clearAttachmentsWithUrls]);
 
-  // Default new session engine & cwd when serverInfo loads
+  // Default new session engine once per server when serverInfo loads
   useEffect(() => {
-    if (!newCwd) {
-      setNewCwd(activeCwd || serverInfo?.defaultCwd || '');
+    if (!serverInfo?.engines || engineInitializedRef.current) return;
+    const firstAvail =
+      serverInfo.engines.find((e) => e.available && e.id !== 'shell') ??
+      serverInfo.engines.find((e) => e.available);
+    if (firstAvail) {
+      setNewEngine(firstAvail.id);
+      engineInitializedRef.current = true;
     }
-    if (!spawnCwd) {
-      setSpawnCwd(activeCwd || serverInfo?.defaultCwd || '');
-    }
-    if (serverInfo?.engines) {
-      const firstAvail =
-        serverInfo.engines.find((e) => e.available && e.id !== 'shell') ??
-        serverInfo.engines.find((e) => e.available);
-      if (firstAvail) {
-        setNewEngine(firstAvail.id);
-      }
-    }
-  }, [serverInfo, activeCwd, newCwd, spawnCwd]);
+  }, [serverInfo?.engines]);
+
+  // Default new/spawn cwd when serverInfo or activeCwd changes (without overriding manual clearing)
+  const defaultModalCwd = activeCwd || serverInfo?.defaultCwd || '';
+  useEffect(() => {
+    if (!defaultModalCwd) return;
+    setNewCwd((prev) => prev || defaultModalCwd);
+    setSpawnCwd((prev) => prev || defaultModalCwd);
+  }, [defaultModalCwd]);
 
   // Managed session WebSocket stream + reconnect with afterSeq
   useEffect(() => {
@@ -362,7 +446,7 @@ export function ChatTab({
     lastSeqRef.current = 0;
 
     setTimeline(buildChatTimelineState([]));
-    setActiveSession(sessions.find((s) => s.id === activeSessionId) ?? null);
+    setActiveSession(sessionsRef.current.find((s) => s.id === activeSessionId) ?? null);
     setWsState('connecting');
 
     const connect = () => {
@@ -418,7 +502,7 @@ export function ChatTab({
               void notifyAgentEvent({
                 ...formatted,
                 kind,
-                forceWhenVisible: !visible || kind === 'error',
+                forceWhenVisible: !visibleRef.current || kind === 'error',
               });
             }
           } else if (msg.type === 'session_update') {
@@ -476,53 +560,133 @@ export function ChatTab({
     onActivePaneChange?.(activeHerdrTarget);
   }, [activeHerdrTarget, onActivePaneChange]);
 
-  // Android back gesture: only active when ChatTab is visible
-  useAndroidBack(visible && inConversationDetail, () => {
-    if (activeHerdrTarget) {
-      const agent = herdrAgentsRef.current.find((a) => a.paneId === activeHerdrTarget);
+  const closeAllConversationModals = useCallback(() => {
+    setNewModalOpen(false);
+    setSpawnHerdrOpen(false);
+    setImportOpen(false);
+    setDirPickerTarget(null);
+    setSessionSettingsOpen(false);
+    setModelPickerOpen(false);
+  }, []);
+
+  const exitConversationDetail = useCallback(() => {
+    const wasManaged = Boolean(activeSessionId);
+    const currentHerdrTarget = activeHerdrTargetRef.current;
+    if (currentHerdrTarget) {
+      const agent = herdrAgentsRef.current.find((a) => a.paneId === currentHerdrTarget);
       setViewedAtMap((prev) =>
-        markConversationViewed(prev, `herdr:${activeHerdrTarget}`, computeViewedTimestamp(agent)),
+        markConversationViewed(prev, `herdr:${currentHerdrTarget}`, computeViewedTimestamp(agent)),
       );
     }
+    activeHerdrTargetRef.current = null;
+    herdrLoadReqSeqRef.current += 1;
+    herdrNonQuietSeqRef.current += 1;
+    clearDelayedRefreshTimers();
+    clearInteractiveMenuWindow();
+    clearAttachmentsWithUrls();
+    closeAllConversationModals();
     setActiveSessionId(null);
     setActiveHerdrTarget(null);
-  });
-  useAndroidBack(visible && !activeSessionId && !activeHerdrTarget && agentSearchOpen, () => {
+    setHerdrEvents([]);
+    setHerdrScreenText('');
+    setHerdrLoading(false);
+    setDismissedChoiceSig(null);
+    setComposerError(null);
+    herdrLastSeqRef.current = 0;
+    herdrLoadedKeyRef.current = '';
+    if (wasManaged) {
+      void loadSessions();
+    }
+  }, [
+    activeSessionId,
+    clearDelayedRefreshTimers,
+    clearInteractiveMenuWindow,
+    clearAttachmentsWithUrls,
+    closeAllConversationModals,
+    loadSessions,
+  ]);
+
+  // Android back gesture: only active when ChatTab is visible
+  useAndroidBack(visible && inConversationDetail, exitConversationDetail);
+  useAndroidBack(visible && !inConversationDetail && agentSearchOpen, () => {
     setAgentSearchOpen(false);
     setAgentQuery('');
   });
-  useAndroidBack(visible && newModalOpen && !dirPickerTarget, () => setNewModalOpen(false));
-  useAndroidBack(visible && spawnHerdrOpen && !dirPickerTarget, () => setSpawnHerdrOpen(false));
-  useAndroidBack(visible && importOpen, () => setImportOpen(false));
+  useAndroidBack(visible && !inConversationDetail && newModalOpen && !dirPickerTarget, () =>
+    setNewModalOpen(false),
+  );
+  useAndroidBack(visible && !inConversationDetail && spawnHerdrOpen && !dirPickerTarget, () =>
+    setSpawnHerdrOpen(false),
+  );
+  useAndroidBack(visible && !inConversationDetail && importOpen, () => setImportOpen(false));
 
-  const switchHerdrAgent = useCallback((paneId: string) => {
-    const draftKey = buildConversationDraftKey('herdr', paneId);
-    const agent = herdrAgentsRef.current.find((a) => a.paneId === paneId);
-    setActiveSessionId(null);
-    setActiveHerdrTarget(paneId);
-    setPromptTextState(draftMapRef.current[draftKey] ?? '');
-    setViewedAtMap((prev) => markConversationViewed(prev, draftKey, computeViewedTimestamp(agent)));
-    setHerdrEvents([]);
-    setHerdrScreenText('');
-    setDismissedChoiceSig(null);
-    clearInteractiveMenuWindow();
-    setComposerError(null);
-    setStick(true);
-    prevScrollSigRef.current = '';
-    lastScrollTopRef.current = 0;
-    herdrLastSeqRef.current = 0;
-    herdrLoadedKeyRef.current = '';
-  }, []);
+  const switchHerdrAgent = useCallback(
+    (paneId: string) => {
+      const draftKey = buildConversationDraftKey('herdr', paneId);
+      const agent = herdrAgentsRef.current.find((a) => a.paneId === paneId);
+      activeHerdrTargetRef.current = paneId;
+      herdrLoadReqSeqRef.current += 1;
+      herdrNonQuietSeqRef.current += 1;
+      clearDelayedRefreshTimers();
+      clearInteractiveMenuWindow();
+      clearAttachmentsWithUrls();
+      closeAllConversationModals();
+      setActiveSessionId(null);
+      setActiveHerdrTarget(paneId);
+      setPromptTextState(draftMapRef.current[draftKey] ?? '');
+      setViewedAtMap((prev) => markConversationViewed(prev, draftKey, computeViewedTimestamp(agent)));
+      setHerdrEvents([]);
+      setHerdrScreenText('');
+      setHerdrLoading(false);
+      setDismissedChoiceSig(null);
+      setComposerError(null);
+      setStick(true);
+      prevScrollSigRef.current = '';
+      lastScrollTopRef.current = 0;
+      herdrLastSeqRef.current = 0;
+      herdrLoadedKeyRef.current = '';
+    },
+    [
+      clearDelayedRefreshTimers,
+      clearInteractiveMenuWindow,
+      clearAttachmentsWithUrls,
+      closeAllConversationModals,
+      setStick,
+    ],
+  );
 
-  const openManagedSession = useCallback((sessionId: string) => {
-    const draftKey = buildConversationDraftKey('session', sessionId);
-    setActiveHerdrTarget(null);
-    setActiveSessionId(sessionId);
-    setPromptTextState(draftMapRef.current[draftKey] ?? '');
-    setStick(true);
-    prevScrollSigRef.current = '';
-    lastScrollTopRef.current = 0;
-  }, []);
+  const openManagedSession = useCallback(
+    (sessionId: string) => {
+      const draftKey = buildConversationDraftKey('session', sessionId);
+      activeHerdrTargetRef.current = null;
+      herdrLoadReqSeqRef.current += 1;
+      herdrNonQuietSeqRef.current += 1;
+      clearDelayedRefreshTimers();
+      clearInteractiveMenuWindow();
+      clearAttachmentsWithUrls();
+      closeAllConversationModals();
+      setActiveHerdrTarget(null);
+      setHerdrEvents([]);
+      setHerdrScreenText('');
+      setHerdrLoading(false);
+      setDismissedChoiceSig(null);
+      setActiveSessionId(sessionId);
+      setPromptTextState(draftMapRef.current[draftKey] ?? '');
+      setComposerError(null);
+      setStick(true);
+      prevScrollSigRef.current = '';
+      lastScrollTopRef.current = 0;
+      herdrLastSeqRef.current = 0;
+      herdrLoadedKeyRef.current = '';
+    },
+    [
+      clearDelayedRefreshTimers,
+      clearInteractiveMenuWindow,
+      clearAttachmentsWithUrls,
+      closeAllConversationModals,
+      setStick,
+    ],
+  );
 
   // Honor deep-links (?agent=w1:p2) or top-bar blocked badge clicks
   useEffect(() => {
@@ -565,6 +729,9 @@ export function ChatTab({
 
   const loadHerdrTranscript = useCallback(
     async (agent: HerdrAgentInfo, quiet = false, fetchScreen = false, forceFull = false) => {
+      if (activeHerdrTargetRef.current !== agent.paneId) return;
+      const reqSeq = ++herdrLoadReqSeqRef.current;
+      const nonQuietSeq = quiet ? 0 : ++herdrNonQuietSeqRef.current;
       if (!quiet) setHerdrLoading(true);
       const loadKey = `${agent.paneId}:${agent.nativeSessionId ?? ''}`;
       const isSameTarget = !forceFull && herdrLoadedKeyRef.current === loadKey;
@@ -580,6 +747,9 @@ export function ChatTab({
             ? api.getHerdrScreen(agent.paneId, 44, 'visible').catch(() => null)
             : Promise.resolve(null),
         ]);
+        if (activeHerdrTargetRef.current !== agent.paneId || herdrLoadReqSeqRef.current !== reqSeq) {
+          return;
+        }
         const incoming = res.events ?? [];
         herdrLoadedKeyRef.current = loadKey;
         if (sinceSeq === 0) {
@@ -602,7 +772,9 @@ export function ChatTab({
       } catch {
         // ignore transient polling errors
       } finally {
-        if (!quiet) setHerdrLoading(false);
+        if (!quiet && herdrNonQuietSeqRef.current === nonQuietSeq) {
+          setHerdrLoading(false);
+        }
       }
     },
     [api],
@@ -644,8 +816,10 @@ export function ChatTab({
     visible && activeHerdrTarget && activeChoicePrompt && dismissedChoiceSig !== activeChoicePrompt.signature,
   );
 
-  useAndroidBack(visible && sessionSettingsOpen, () => setSessionSettingsOpen(false));
-  useAndroidBack(visible && modelPickerOpen, () => setModelPickerOpen(false));
+  useAndroidBack(visible && Boolean(activeSessionId) && sessionSettingsOpen, () =>
+    setSessionSettingsOpen(false),
+  );
+  useAndroidBack(visible && Boolean(activeHerdrTarget) && modelPickerOpen, () => setModelPickerOpen(false));
   useAndroidBack(choiceModalOpen, () => {
     if (activeChoicePrompt) {
       setDismissedChoiceSig(activeChoicePrompt.signature);
@@ -842,8 +1016,12 @@ export function ChatTab({
           const ref = await api.uploadFile(currentCwdForUpload, file);
           setAttachments((prev) => [...prev, ref]);
           if (file.type.startsWith('image/')) {
+            const prevUrl = attachmentPreviewsRef.current[ref.path];
+            if (prevUrl) URL.revokeObjectURL(prevUrl);
             const objUrl = URL.createObjectURL(file);
-            setAttachmentPreviews((prev) => ({ ...prev, [ref.path]: objUrl }));
+            const nextPreviews = { ...attachmentPreviewsRef.current, [ref.path]: objUrl };
+            attachmentPreviewsRef.current = nextPreviews;
+            setAttachmentPreviews(nextPreviews);
           }
         }
         await triggerHaptic('light');
@@ -862,32 +1040,6 @@ export function ChatTab({
     e.target.value = '';
     void uploadFiles(files);
   };
-
-  const clearAttachmentsWithUrls = useCallback(() => {
-    setAttachmentPreviews((prev) => {
-      for (const url of Object.values(prev)) URL.revokeObjectURL(url);
-      return {};
-    });
-    setAttachments([]);
-  }, []);
-
-  const removeAttachmentAt = useCallback((idx: number) => {
-    setAttachments((prev) => {
-      const target = prev[idx];
-      if (target) {
-        setAttachmentPreviews((p) => {
-          if (p[target.path]) {
-            URL.revokeObjectURL(p[target.path]!);
-            const next = { ...p };
-            delete next[target.path];
-            return next;
-          }
-          return p;
-        });
-      }
-      return prev.filter((_, i) => i !== idx);
-    });
-  }, []);
 
   const openManagedSessionSettings = useCallback((session: ChatSession) => {
     setEditSessionMode(session.mode);
@@ -977,7 +1129,7 @@ export function ChatTab({
         setCustomModelInput('');
         setStick(true);
         onToast?.(`已切换模型：${resolvedLabel}`, 'ok');
-        setTimeout(() => {
+        scheduleDelayedRefresh(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, false);
           void onRefreshHerdr();
         }, 500);
@@ -1005,7 +1157,7 @@ export function ChatTab({
         pushLocalNotice(convKey, 'compact', '已在后台执行上下文压缩 (/compact)');
         setStick(true);
         onToast?.('已在后台触发上下文压缩 (/compact)', 'ok');
-        setTimeout(() => {
+        scheduleDelayedRefresh(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, false);
           void onRefreshHerdr();
         }, 600);
@@ -1058,15 +1210,15 @@ export function ChatTab({
           setDismissedChoiceSig(null);
           armInteractiveMenuWindow(45000, cmdName);
           onToast?.(`已打开 ${cmdName}，正在读取选项…`, 'info');
-          setTimeout(() => {
+          scheduleDelayedRefresh(() => {
             void loadHerdrTranscript(activeHerdrAgent, true, true);
             void onRefreshHerdr();
           }, 300);
-          setTimeout(() => {
+          scheduleDelayedRefresh(() => {
             void loadHerdrTranscript(activeHerdrAgent, true, true);
             void onRefreshHerdr();
           }, 850);
-          setTimeout(() => {
+          scheduleDelayedRefresh(() => {
             void loadHerdrTranscript(activeHerdrAgent, true, true);
             void onRefreshHerdr();
           }, 1500);
@@ -1089,7 +1241,7 @@ export function ChatTab({
           } else {
             onToast?.(`已发送至 ${activeHerdrAgent.workspaceLabel || activeHerdrAgent.paneId}`, 'ok');
           }
-          setTimeout(() => {
+          scheduleDelayedRefresh(() => {
             void loadHerdrTranscript(activeHerdrAgent, true, shouldFetchHerdrScreen);
             void onRefreshHerdr();
           }, 400);
@@ -1163,7 +1315,7 @@ export function ChatTab({
           `已发送 ${keys.join(' ')} → ${activeHerdrAgent.workspaceLabel || activeHerdrAgent.paneId}`,
           'ok',
         );
-        setTimeout(() => {
+        scheduleDelayedRefresh(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, true);
           void onRefreshHerdr();
         }, 350);
@@ -1186,7 +1338,7 @@ export function ChatTab({
         if (interactiveMenuActive) {
           armInteractiveMenuWindow(45000);
         }
-        setTimeout(() => {
+        scheduleDelayedRefresh(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, true);
         }, 180);
       }
@@ -1217,11 +1369,11 @@ export function ChatTab({
         }
         const shortLabel = label.length > 26 ? `${label.slice(0, 25)}…` : label;
         onToast?.(`已选择：${shortLabel}`, 'ok');
-        setTimeout(() => {
+        scheduleDelayedRefresh(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, true);
           void onRefreshHerdr();
         }, 280);
-        setTimeout(() => {
+        scheduleDelayedRefresh(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, true);
           void onRefreshHerdr();
         }, 900);
@@ -1257,11 +1409,11 @@ export function ChatTab({
           setDismissedChoiceSig(activeChoicePrompt.signature);
         }
         onToast?.('已发送回复', 'ok');
-        setTimeout(() => {
+        scheduleDelayedRefresh(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, true);
           void onRefreshHerdr();
         }, 320);
-        setTimeout(() => {
+        scheduleDelayedRefresh(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, true);
           void onRefreshHerdr();
         }, 950);
@@ -1373,6 +1525,11 @@ export function ChatTab({
     agentGroupFilter === 'all' || agentGroupCounts.some((g) => g.meta.id === agentGroupFilter)
       ? agentGroupFilter
       : 'all';
+  useEffect(() => {
+    if (agentGroupFilter !== 'all' && !agentGroupCounts.some((g) => g.meta.id === agentGroupFilter)) {
+      setAgentGroupFilter('all');
+    }
+  }, [agentGroupFilter, agentGroupCounts]);
   const groupedLiveAgents = useMemo(
     () => groupHerdrAgents(searchedLiveAgents, effectiveAgentFilter, viewedAtMap),
     [searchedLiveAgents, effectiveAgentFilter, viewedAtMap],
@@ -1462,10 +1619,7 @@ export function ChatTab({
         onChangeEditSessionModel={setEditSessionModel}
         onSaveSessionSettings={(e) => void handleSaveSessionSettings(e)}
         onCloseSessionSettings={() => setSessionSettingsOpen(false)}
-        onBack={() => {
-          setActiveSessionId(null);
-          void loadSessions();
-        }}
+        onBack={exitConversationDetail}
         onHandoffTmux={() => {
           void (async () => {
             if (!activeSession) return;
@@ -1566,20 +1720,7 @@ export function ChatTab({
           }
           openHerdrTerminal();
         }}
-        onBack={() => {
-          setViewedAtMap((prev) =>
-            markConversationViewed(
-              prev,
-              `herdr:${activeHerdrTarget}`,
-              computeViewedTimestamp(activeHerdrAgent),
-            ),
-          );
-          setActiveHerdrTarget(null);
-          setHerdrEvents([]);
-          setHerdrScreenText('');
-          setDismissedChoiceSig(null);
-          clearInteractiveMenuWindow();
-        }}
+        onBack={exitConversationDetail}
         onOpenWorkspace={onOpenWorkspace}
         onOpenTerminal={openHerdrTerminal}
       />

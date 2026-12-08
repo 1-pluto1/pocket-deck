@@ -99,18 +99,28 @@ export const handleWorkspaceRoutes: ApiRouteHandler = async (req, res, reqUrl, m
     let data: Buffer;
 
     if (contentType.includes('application/json')) {
-      let parsed: { filename?: string; mimeType?: string; base64?: string };
+      let rawParsed: unknown;
       try {
-        parsed = JSON.parse(rawBuf.toString('utf8')) as {
-          filename?: string;
-          mimeType?: string;
-          base64?: string;
-        };
+        rawParsed = JSON.parse(rawBuf.toString('utf8'));
       } catch {
         throw new HttpError('Invalid JSON upload payload', 400);
       }
-      if (parsed.filename) filename = parsed.filename;
-      if (parsed.mimeType) mimeType = parsed.mimeType;
+      if (!rawParsed || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) {
+        throw new HttpError('JSON upload payload must be an object', 400);
+      }
+      const parsed = rawParsed as { filename?: unknown; mimeType?: unknown; base64?: unknown };
+      if (parsed.filename !== undefined) {
+        if (typeof parsed.filename !== 'string') {
+          throw new HttpError('Invalid filename: expected string', 400);
+        }
+        if (parsed.filename) filename = parsed.filename;
+      }
+      if (parsed.mimeType !== undefined) {
+        if (typeof parsed.mimeType !== 'string') {
+          throw new HttpError('Invalid mimeType: expected string', 400);
+        }
+        if (parsed.mimeType) mimeType = parsed.mimeType;
+      }
       if (typeof parsed.base64 !== 'string') {
         throw new HttpError('Missing base64 field in JSON upload', 400);
       }
@@ -132,11 +142,26 @@ export const handleWorkspaceRoutes: ApiRouteHandler = async (req, res, reqUrl, m
   }
 
   if (method === 'POST' && pathname === '/api/snippets') {
-    const body = await readJsonBody<Partial<Snippet>>(req);
-    const name = body.name?.trim();
-    const command = body.command?.trim();
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (typeof body.name !== 'string' || typeof body.command !== 'string') {
+      throw new HttpError('Snippet name and command must be strings', 400);
+    }
+    const name = body.name.trim();
+    const command = body.command.trim();
     if (!name || !command) {
       throw new HttpError('Snippet name and command are required', 400);
+    }
+    if (body.cwd !== undefined && typeof body.cwd !== 'string') {
+      throw new HttpError('Snippet cwd must be a string', 400);
+    }
+    if (body.id !== undefined && typeof body.id !== 'string') {
+      throw new HttpError('Snippet id must be a string', 400);
+    }
+    if (body.category !== undefined && typeof body.category !== 'string') {
+      throw new HttpError('Snippet category must be a string', 400);
+    }
+    if (body.description !== undefined && typeof body.description !== 'string') {
+      throw new HttpError('Snippet description must be a string', 400);
     }
     let snippetCwd: string | undefined;
     if (body.cwd?.trim()) {
@@ -178,7 +203,10 @@ export const handleWorkspaceRoutes: ApiRouteHandler = async (req, res, reqUrl, m
     const id = safeDecodeURIComponent(snippetRunMatch[1]);
     const snippet = config.snippets.find((s) => s.id === id);
     if (!snippet) throw new HttpError(`Snippet not found: ${id}`, 404);
-    const body = await readJsonBody<{ cwd?: string }>(req);
+    const body = await readJsonBody<{ cwd?: unknown }>(req);
+    if (body.cwd !== undefined && typeof body.cwd !== 'string') {
+      throw new HttpError('Snippet run cwd must be a string', 400);
+    }
     const cwd = resolveWorkspaceCwd(body.cwd?.trim() || snippet.cwd || config.defaultCwd, config.allowedRoot);
     const startedAt = Date.now();
     const shell = process.env.SHELL || '/bin/bash';

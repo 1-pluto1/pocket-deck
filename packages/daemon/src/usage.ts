@@ -83,7 +83,7 @@ interface CachedRemoteFeed {
 export interface UsageAnalyticsOptions {
   homeDir?: string;
   dataDir: string;
-  machineName?: string;
+  machineName?: string | (() => string);
   getFeedUrl: () => string;
   fetchImpl?: typeof fetch;
   remoteCacheTtlMs?: number;
@@ -1422,7 +1422,7 @@ function buildSpeedSummary(
 export class UsageAnalyticsService {
   private readonly homeDir: string;
   private readonly dataDir: string;
-  private readonly machineName: string;
+  private readonly getMachineName: () => string;
   private readonly getFeedUrl: () => string;
   private readonly fetchImpl: typeof fetch;
   private readonly remoteCacheTtlMs: number;
@@ -1435,7 +1435,11 @@ export class UsageAnalyticsService {
   constructor(options: UsageAnalyticsOptions) {
     this.homeDir = options.homeDir ?? os.homedir();
     this.dataDir = options.dataDir;
-    this.machineName = options.machineName?.trim() || os.hostname();
+    const machineNameOpt = options.machineName;
+    this.getMachineName =
+      typeof machineNameOpt === 'function'
+        ? () => machineNameOpt().trim() || os.hostname()
+        : () => machineNameOpt?.trim() || os.hostname();
     this.getFeedUrl = options.getFeedUrl;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.remoteCacheTtlMs = options.remoteCacheTtlMs ?? DEFAULT_REMOTE_CACHE_TTL_MS;
@@ -1572,7 +1576,7 @@ export class UsageAnalyticsService {
 
     const endMs = this.now();
     const rows = aggregateUsageRows(allUsage);
-    const speed = buildSpeedSummary(allUsage, allSpeed, this.machineName, endMs, endMs - startMs);
+    const speed = buildSpeedSummary(allUsage, allSpeed, this.getMachineName(), endMs, endMs - startMs);
     return { rows, speed };
   }
 
@@ -1582,9 +1586,10 @@ export class UsageAnalyticsService {
     feedUrlConfigured: boolean,
     feedError?: string,
   ): UsageFeedSnapshot {
+    const machineName = this.getMachineName();
     const machine: UsageMachineFeed = {
-      id: sanitizeMachineId(this.machineName),
-      label: this.machineName,
+      id: sanitizeMachineId(machineName),
+      label: machineName,
       updatedAt: scannedAt,
       rows: localRows,
     };

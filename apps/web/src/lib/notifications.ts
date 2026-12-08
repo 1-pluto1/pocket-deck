@@ -115,6 +115,48 @@ export async function triggerHaptic(
   }
 }
 
+function hashTagPart(input: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function buildNotificationTag(
+  kind: 'done' | 'blocked' | 'error',
+  title: string,
+  agentTarget?: string,
+): string {
+  const target = agentTarget?.trim();
+  if (target) {
+    return `pocketdeck-${kind}-${target}`;
+  }
+  const cleanTitle = title.trim();
+  if (cleanTitle) {
+    const asciiHint = cleanTitle
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 24);
+    const hash = hashTagPart(cleanTitle);
+    return asciiHint ? `pocketdeck-${kind}-${asciiHint}-${hash}` : `pocketdeck-${kind}-${hash}`;
+  }
+  return `pocketdeck-${kind}-general`;
+}
+
+function resolveAppBasePath(): string {
+  const raw =
+    typeof import.meta !== 'undefined' &&
+    typeof (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL === 'string'
+      ? (import.meta as { env?: { BASE_URL?: string } }).env!.BASE_URL!
+      : '/';
+  const trimmed = raw.trim() || '/';
+  const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+}
+
 async function showWebSystemNotification(params: {
   title: string;
   body: string;
@@ -125,23 +167,36 @@ async function showWebSystemNotification(params: {
     return false;
   }
 
-  const targetUrl = params.agentTarget ? `/?agent=${encodeURIComponent(params.agentTarget)}` : '/';
-  const tag = `pocketdeck-${params.kind}-${params.agentTarget || 'general'}`;
+  const basePath = resolveAppBasePath();
+  const targetUrl = params.agentTarget
+    ? `${basePath}?agent=${encodeURIComponent(params.agentTarget)}`
+    : basePath;
+  const tag = buildNotificationTag(params.kind, params.title, params.agentTarget);
+  const iconPath = `${basePath}icon-192.png`;
   const iconUrl =
     typeof window.location?.origin === 'string' && /^https?:\/\//i.test(window.location.origin)
-      ? new URL('/icon-192.png', window.location.origin).href
-      : '/icon-192.png';
+      ? new URL(iconPath, window.location.origin).href
+      : iconPath;
 
   // Android Chromium / Edge PWA requires ServiceWorkerRegistration.showNotification()
   // (calling `new Notification()` directly throws Illegal constructor on Android).
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     try {
-      const reg =
-        (await navigator.serviceWorker.getRegistration()) ||
-        (await Promise.race([
-          navigator.serviceWorker.ready,
-          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1500)),
-        ]));
+      const existingReg = await navigator.serviceWorker.getRegistration();
+      let reg: ServiceWorkerRegistration | undefined = existingReg?.active ? existingReg : undefined;
+      if (!reg) {
+        let readyTimer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          reg = await Promise.race([
+            navigator.serviceWorker.ready,
+            new Promise<undefined>((resolve) => {
+              readyTimer = setTimeout(() => resolve(undefined), 1500);
+            }),
+          ]);
+        } finally {
+          if (readyTimer !== null) clearTimeout(readyTimer);
+        }
+      }
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(params.title, {
           body: params.body,
@@ -163,11 +218,34 @@ async function showWebSystemNotification(params: {
   }
 
   try {
-    new Notification(params.title, {
+    const notif = new Notification(params.title, {
       body: params.body,
       icon: iconUrl,
       tag,
     });
+    notif.onclick = () => {
+      try {
+        window.focus?.();
+      } catch {
+        // ignore
+      }
+      if (params.agentTarget && typeof window.dispatchEvent === 'function') {
+        try {
+          window.dispatchEvent(
+            new CustomEvent('pocketdeck:open-agent', {
+              detail: { agentTarget: params.agentTarget },
+            }),
+          );
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        notif.close?.();
+      } catch {
+        // ignore
+      }
+    };
     return true;
   } catch {
     return false;

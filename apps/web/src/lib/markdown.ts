@@ -661,6 +661,7 @@ function renderMarkdownBlocks(
   let i = 0;
 
   while (i < lines.length) {
+    const prevI = i;
     const line = lines[i] ?? '';
     const trimmed = line.trim();
 
@@ -875,8 +876,7 @@ function renderMarkdownBlocks(
         /^\u0000MATH_BLOCK_\d+\u0000$/.test(curTrim) ||
         /^#{1,4}\s+/.test(cur) ||
         cur.startsWith('>') ||
-        /^\s*[-*+]\s+/.test(cur) ||
-        /^\s*\d+\.\s+/.test(cur) ||
+        matchListMarker(cur) !== null ||
         /^(-{3,}|\*{3,})$/.test(curTrim) ||
         (cur.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1] ?? ''))
       ) {
@@ -887,6 +887,10 @@ function renderMarkdownBlocks(
     }
     if (paraLines.length > 0) {
       out.push(`<p>${paraLines.join('<br />')}</p>`);
+    } else if (i === prevI) {
+      // Hard forward-progress safeguard so no input can ever hang the main thread
+      out.push(`<p>${formatInline(line)}</p>`);
+      i += 1;
     }
   }
 

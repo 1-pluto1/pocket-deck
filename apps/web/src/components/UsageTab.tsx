@@ -57,6 +57,7 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
   const lastFetchedAtRef = useRef(0);
   const hasDataRef = useRef(false);
   hasDataRef.current = data !== null;
+  const prevApiRef = useRef(api);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -70,8 +71,9 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
   const hasActiveFilter = Boolean(machineFilter || harnessFilter || modelFilter || pinnedDate);
 
   // Strictly gate Android/Browser Back by `visible`
+  const hasVisibleExpandedModel = viewTab === 'speed' && expandedModel !== null;
   useAndroidBack(
-    visible && (machineMenuOpen || pricingOpen || settingsOpen || expandedModel !== null || hasActiveFilter),
+    visible && (machineMenuOpen || pricingOpen || settingsOpen || hasVisibleExpandedModel || hasActiveFilter),
     () => {
       if (machineMenuOpen) {
         setMachineMenuOpen(false);
@@ -79,7 +81,7 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
         setPricingOpen(false);
       } else if (settingsOpen) {
         setSettingsOpen(false);
-      } else if (expandedModel !== null) {
+      } else if (hasVisibleExpandedModel) {
         setExpandedModel(null);
       } else if (pinnedDate !== null) {
         setPinnedDate(null);
@@ -124,6 +126,28 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
     },
     [api, onToast],
   );
+
+  // Reset cached dashboard, error & active filters whenever switching servers (`api` changes)
+  useEffect(() => {
+    if (prevApiRef.current === api) return;
+    prevApiRef.current = api;
+    reqSeqRef.current += 1;
+    lastFetchedAtRef.current = 0;
+    hasDataRef.current = false;
+    setData(null);
+    setError(null);
+    setLoading(false);
+    setRefreshing(false);
+    setMachineFilter(null);
+    setHarnessFilter(null);
+    setModelFilter(null);
+    setPinnedDate(null);
+    setHoveredDate(null);
+    setExpandedModel(null);
+    setMachineMenuOpen(false);
+    setPricingOpen(false);
+    setSettingsOpen(false);
+  }, [api]);
 
   // Visibility-gated initial load & periodic polling (zero idle requests when hidden)
   useEffect(() => {
@@ -245,6 +269,7 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
               aria-selected={viewTab === 'usage'}
               onClick={() => {
                 setViewTab('usage');
+                setExpandedModel(null);
                 setHoveredDate(null);
               }}
               className={`pd-usage-tab whitespace-nowrap ${viewTab === 'usage' ? 'is-active' : ''}`}
@@ -258,6 +283,7 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
               onClick={() => {
                 setViewTab('speed');
                 setPricingOpen(false);
+                setExpandedModel(null);
                 setHoveredDate(null);
               }}
               className={`pd-usage-tab whitespace-nowrap ${viewTab === 'speed' ? 'is-active' : ''}`}

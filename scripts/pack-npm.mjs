@@ -53,7 +53,7 @@ function main() {
   }
 
   const pkgName = process.env.POCKET_DECK_NPM_NAME?.trim() || 'pocket-deck';
-  const version = String(daemonPkg.version || rootPkg.version || '0.3.0');
+  const version = String(daemonPkg.version || rootPkg.version || '0.3.1');
 
   fs.rmSync(OUT_DIR, { recursive: true, force: true });
   fs.mkdirSync(STAGE_DIR, { recursive: true });

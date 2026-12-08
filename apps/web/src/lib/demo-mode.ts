@@ -7,9 +7,12 @@ import type {
   ChatSession,
   ChatWsServerMsg,
   CreateSessionRequest,
+  ExternalNotifyEvent,
   HerdrAgentInfo,
   HerdrStatus,
   NotifyConfig,
+  NotifyEventLevel,
+  NotifyEventSubmitRequest,
   SendPromptRequest,
   Snippet,
   SnippetRunResult,
@@ -141,16 +144,18 @@ function syncHerdrSnapshots(s: DemoState): void {
       const agent = s.agentStates.get(pane.paneId)?.info;
       return agent ? { ...pane, agentStatus: agent.agentStatus, cwd: agent.cwd } : pane;
     }),
+    notifyEventSeq: s.notifyEventSeq,
   };
 }
 
-function cloneHerdrStatus(herdr: HerdrStatus): HerdrStatus {
+function cloneHerdrStatus(herdr: HerdrStatus, notifyEventSeq: number): HerdrStatus {
   return {
     ...herdr,
     sessions: herdr.sessions.map((sess) => ({ ...sess })),
     workspaces: herdr.workspaces.map((ws) => ({ ...ws })),
     agents: herdr.agents.map((a) => ({ ...a })),
     panes: herdr.panes.map((p) => ({ ...p })),
+    notifyEventSeq,
   };
 }
 
@@ -282,7 +287,7 @@ function buildInteractiveAssistantReply(
     `export const demoTask = { target: '${agentState.info.paneId}', model: '${agentState.activeModel}', ok: true };`,
     '```',
     '',
-    '提示：你可以继续输入 `/model` 体验一键切换模型、输入 `/compact` 压缩上下文，或切到底部「终端 / 代码 / 用量」标签体验完整交互。',
+    '提示：你可以继续输入 `/model` 体验一键切换模型、输入 `/compact` 压缩上下文，或切到底部「终端 / 项目 / 用量」标签体验完整交互。',
   ].join('\n');
 
   return {
@@ -750,7 +755,7 @@ function runDemoSnippet(snippet: Snippet, cwd: string): SnippetRunResult {
         ' M README.md',
         'a1f9c2e perf(router): migrate linear scan to compressed radix trie',
         '7c04b11 feat(web): add fullscreen table viewer with sticky first column',
-        '701d777 chore: add Biome lint/format and unified v0.3.0 version',
+        '701d777 chore: add Biome lint/format and unified v0.3.1 version',
       ].join('\n'),
       stderr: '',
       durationMs: 42,
@@ -817,10 +822,12 @@ async function routeDemoRequest(
   if (method === 'GET' && path === '/api/pairing') {
     return jsonResponse(buildDemoPairingInfo(s));
   }
-  if (method === 'PUT' && path === '/api/node/alias') {
+  if ((method === 'PUT' || method === 'PATCH' || method === 'POST') && path === '/api/node/alias') {
     const body = parseJsonBody<{ alias?: string }>(rawBody);
-    const nextAlias = (body.alias ?? '').trim();
-    if (!nextAlias) return jsonResponse({ error: 'Alias is required' }, 400);
+    const nextAlias = typeof body.alias === 'string' ? body.alias.trim() : '';
+    if (nextAlias.length > 48) {
+      return jsonResponse({ error: 'Alias must be 48 characters or fewer' }, 400);
+    }
     s.alias = nextAlias;
     return jsonResponse({ ok: true, alias: s.alias });
   }
@@ -837,7 +844,7 @@ async function routeDemoRequest(
 
   // Herdr status & agent endpoints
   if (method === 'GET' && path === '/api/herdr/status') {
-    return jsonResponse(cloneHerdrStatus(s.herdr));
+    return jsonResponse(cloneHerdrStatus(s.herdr, s.notifyEventSeq));
   }
   if (method === 'POST' && path === '/api/herdr/agents/spawn') {
     const body = parseJsonBody<SpawnHerdrAgentRequest>(rawBody);
@@ -1177,6 +1184,62 @@ async function routeDemoRequest(
       ok: true,
       results: [{ channel: 'ntfy', ok: true, detail: 'Demo push simulated (zero network calls)' }],
     });
+  }
+  if (method === 'POST' && path === '/api/notify/event') {
+    const body = parseJsonBody<Partial<NotifyEventSubmitRequest>>(rawBody);
+    const title =
+      typeof body.title === 'string' ? body.title.replace(/\r\n/g, '\n').trim().slice(0, 120) : '';
+    const reason =
+      typeof body.reason === 'string' ? body.reason.replace(/\r\n/g, '\n').trim().slice(0, 48) : '';
+    if (!title && !reason) {
+      return jsonResponse({ error: 'Notification title or reason is required' }, 400);
+    }
+    const level: NotifyEventLevel =
+      body.level === 'ok' || body.level === 'warn' || body.level === 'error' || body.level === 'info'
+        ? body.level
+        : 'info';
+    const bodyText =
+      typeof body.body === 'string' ? body.body.replace(/\r\n/g, '\n').trim().slice(0, 500) : '';
+    const source =
+      typeof body.source === 'string'
+        ? body.source.replace(/\r\n/g, '\n').trim().slice(0, 48) || undefined
+        : undefined;
+    const summary =
+      typeof body.summary === 'string'
+        ? body.summary.replace(/\r\n/g, '\n').trim().slice(0, 240) || undefined
+        : undefined;
+    const rawTarget = typeof body.agentTarget === 'string' ? body.agentTarget.trim().slice(0, 64) : '';
+    const agentTarget = rawTarget && /^[a-zA-Z0-9:._-]{1,64}$/.test(rawTarget) ? rawTarget : undefined;
+
+    s.notifyEventSeq += 1;
+    const event: ExternalNotifyEvent = {
+      id: s.notifyEventSeq,
+      timestamp: new Date().toISOString(),
+      title: title || reason,
+      body: bodyText,
+      level,
+      ...(source ? { source } : {}),
+      ...(reason ? { reason } : {}),
+      ...(summary ? { summary } : {}),
+      ...(agentTarget ? { agentTarget } : {}),
+    };
+    s.notifyEvents.push(event);
+    if (s.notifyEvents.length > 60) {
+      s.notifyEvents.splice(0, s.notifyEvents.length - 60);
+    }
+    s.herdr.notifyEventSeq = s.notifyEventSeq;
+
+    const external =
+      body.dispatchExternal !== false
+        ? [{ channel: 'ntfy', ok: true, detail: 'Demo push simulated (zero network calls)' }]
+        : [];
+    return jsonResponse({ ok: true, event, external }, 201);
+  }
+  if (method === 'GET' && path === '/api/notify/events') {
+    const afterRaw = Number(url.searchParams.get('afterId') ?? '0');
+    const afterId = Number.isFinite(afterRaw) && afterRaw > 0 ? Math.floor(afterRaw) : 0;
+    const events = afterId > 0 ? s.notifyEvents.filter((ev) => ev.id > afterId) : [...s.notifyEvents];
+    return jsonResponse({ latestId: s.notifyEventSeq, events });
   }
 
   return jsonResponse({ error: `Unhandled demo route: ${method} ${path}` }, 404);

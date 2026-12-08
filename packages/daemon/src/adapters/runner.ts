@@ -42,9 +42,18 @@ function shellQuote(value: string): string {
 }
 
 function isImageAttachment(att: AttachmentRef): boolean {
-  return (
-    att.mimeType.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(att.path)
-  );
+  const mime = typeof att.mimeType === 'string' ? att.mimeType.toLowerCase() : '';
+  return mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(att.path);
+}
+
+function assertSafeNativeSessionId(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('-')) {
+    throw new Error('Invalid nativeSessionId: cannot start with "-"');
+  }
+  return trimmed;
 }
 
 function formatAttachmentsBlock(attachments: AttachmentRef[]): string {
@@ -121,10 +130,13 @@ export class AgentRunner {
     return this.running.has(sessionId);
   }
 
-  private emit(sessionId: string, payload: ChatEventPayload): ChatEvent {
+  private emit(sessionId: string, payload: ChatEventPayload): ChatEvent | undefined {
+    if (!this.store.getSession(sessionId)) return undefined;
     const event = this.store.appendEvent(sessionId, payload);
-    const updated = this.store.getSession(sessionId)!;
-    this.hooks?.onEvent?.(event, updated);
+    const updated = this.store.getSession(sessionId);
+    if (updated) {
+      this.hooks?.onEvent?.(event, updated);
+    }
     return event;
   }
 
@@ -148,10 +160,12 @@ export class AgentRunner {
       };
     }
 
+    const nativeSessionId = assertSafeNativeSessionId(session.nativeSessionId);
+
     if (session.engine === 'agy') {
       const args = ['--print', '--output-format', 'stream-json'];
-      if (session.nativeSessionId) {
-        args.push('--conversation', session.nativeSessionId);
+      if (nativeSessionId) {
+        args.push('--conversation', nativeSessionId);
       }
       const agyMode = mapAgyMode(mode);
       if (agyMode) {
@@ -170,8 +184,8 @@ export class AgentRunner {
 
     if (session.engine === 'claude') {
       const args = ['--print', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'];
-      if (session.nativeSessionId) {
-        args.push('--resume', session.nativeSessionId);
+      if (nativeSessionId) {
+        args.push('--resume', nativeSessionId);
       }
       const permMode = mapClaudePermissionMode(mode);
       if (permMode) {
@@ -194,7 +208,7 @@ export class AgentRunner {
     const promptText = `${req.text}${formatAttachmentsBlock(otherAttachments)}`.trim();
     const sandbox = mapCodexSandbox(mode);
 
-    if (session.nativeSessionId) {
+    if (nativeSessionId) {
       // Note: codex exec expects -s before the `resume` subcommand
       const args = ['exec'];
       if (sandbox) {
@@ -207,7 +221,7 @@ export class AgentRunner {
       for (const imgPath of imagePaths) {
         args.push('-i', imgPath);
       }
-      args.push('--', session.nativeSessionId, promptText);
+      args.push('--', nativeSessionId, promptText);
       return { cmd: 'codex', args, isShell: false };
     }
 
@@ -248,7 +262,10 @@ export class AgentRunner {
       mode: effectiveMode,
       model: effectiveModel ?? '',
       status: 'running',
-    })!;
+    });
+    if (!updatedSession) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
     this.hooks?.onSessionUpdate?.(updatedSession);
 
     const turnId = `turn_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
@@ -309,7 +326,7 @@ export class AgentRunner {
     };
 
     const handleStdoutText = (text: string) => {
-      if (!text) return;
+      if (!text || !this.store.getSession(sessionId)) return;
       if (!parser) {
         this.emit(sessionId, { type: 'text_delta', turnId, text });
         return;
@@ -322,7 +339,7 @@ export class AgentRunner {
     };
 
     const handleStderrText = (text: string) => {
-      if (!text) return;
+      if (!text || !this.store.getSession(sessionId)) return;
       if (stderrChunks.join('').length < 32 * 1024) {
         stderrChunks.push(text);
       }
@@ -349,6 +366,12 @@ export class AgentRunner {
         task.killTimer = undefined;
       }
       this.running.delete(sessionId);
+
+      // If the session was deleted while this process was still exiting, stop cleanly without
+      // throwing or recreating its event log.
+      if (!this.store.getSession(sessionId)) {
+        return;
+      }
 
       handleStdoutText(stdoutDecoder.end());
       handleStderrText(stderrDecoder.end());
@@ -425,7 +448,8 @@ export class AgentRunner {
       const finalSession = this.store.updateSession(sessionId, {
         status: status === 'error' ? 'error' : 'idle',
         nativeSessionId: capturedSessionId,
-      })!;
+      });
+      if (!finalSession) return;
       this.hooks?.onSessionUpdate?.(finalSession);
       this.hooks?.onTurnComplete?.(finalSession, {
         status,
@@ -475,10 +499,12 @@ export class AgentRunner {
       return `${shellQuote(process.env.SHELL || '/bin/bash')} -l`;
     }
 
+    const nativeSessionId = assertSafeNativeSessionId(session.nativeSessionId);
+
     if (session.engine === 'agy') {
       const parts = ['agy'];
-      if (session.nativeSessionId) {
-        parts.push('--conversation', shellQuote(session.nativeSessionId));
+      if (nativeSessionId) {
+        parts.push('--conversation', shellQuote(nativeSessionId));
       }
       const agyMode = mapAgyMode(session.mode);
       if (agyMode) {
@@ -492,8 +518,8 @@ export class AgentRunner {
 
     if (session.engine === 'claude') {
       const parts = ['claude'];
-      if (session.nativeSessionId) {
-        parts.push('--resume', shellQuote(session.nativeSessionId));
+      if (nativeSessionId) {
+        parts.push('--resume', shellQuote(nativeSessionId));
       }
       const permMode = mapClaudePermissionMode(session.mode);
       if (permMode) {
@@ -507,7 +533,7 @@ export class AgentRunner {
 
     // codex
     const parts = ['codex'];
-    if (session.nativeSessionId) {
+    if (nativeSessionId) {
       parts.push('resume');
     }
     const sandbox = mapCodexSandbox(session.mode);
@@ -517,8 +543,8 @@ export class AgentRunner {
     if (session.model) {
       parts.push('-m', shellQuote(session.model));
     }
-    if (session.nativeSessionId) {
-      parts.push(shellQuote(session.nativeSessionId));
+    if (nativeSessionId) {
+      parts.push(shellQuote(nativeSessionId));
     }
     return parts.join(' ');
   }

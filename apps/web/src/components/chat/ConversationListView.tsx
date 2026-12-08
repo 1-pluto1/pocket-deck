@@ -150,15 +150,20 @@ export function ConversationListView({
                 </span>
               </div>
               <div className="mt-0.5 flex items-center gap-2 truncate font-mono text-[11.5px] text-[var(--secondary)]">
-                {agent.activeTool ? (
+                {blocked ? (
+                  <span className="inline-flex items-center gap-1.5 text-[var(--warn)]">
+                    <span>等待审批</span>
+                    {agent.activeTool && (
+                      <span className="opacity-75">· {formatToolVerb(agent.activeTool)}</span>
+                    )}
+                  </span>
+                ) : agent.activeTool ? (
                   <span className="inline-flex items-center gap-1.5 text-[var(--accent)]">
                     <span>{formatToolVerb(agent.activeTool)}</span>
                     {formatToolVerb(agent.activeTool) !== agent.activeTool && (
                       <span className="opacity-65">{agent.activeTool}</span>
                     )}
                   </span>
-                ) : blocked ? (
-                  <span className="text-[var(--warn)]">等待审批</span>
                 ) : agent.lastPreview ? (
                   <span className="truncate">{sanitizeDisplayText(agent.lastPreview)}</span>
                 ) : (
@@ -362,8 +367,21 @@ export function ConversationListView({
                       </button>
                     ) : (
                       <div className="mb-1 flex w-full items-center gap-1.5 py-1">
-                        <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-[var(--warn)]" />
-                        <span className="truncate text-xs font-semibold text-[var(--warn)]">
+                        <FolderGit2
+                          className="h-3.5 w-3.5 shrink-0"
+                          style={{
+                            color: bucket.hasBlocked
+                              ? 'var(--warn)'
+                              : bucket.hasWorking
+                                ? 'var(--accent)'
+                                : 'var(--secondary)',
+                          }}
+                        />
+                        <span
+                          className={`truncate text-xs font-semibold ${
+                            bucket.hasBlocked ? 'text-[var(--warn)]' : 'text-[var(--primary)]'
+                          }`}
+                        >
                           {bucket.label}
                         </span>
                         <span className="font-mono text-[11px] text-[var(--secondary)]">
@@ -464,14 +482,14 @@ export function ConversationListView({
               <span className="font-mono text-[11px] text-[var(--secondary)]">{sessions.length}</span>
             )}
           </div>
-          {managedOpen || sessions.length > 0 ? (
+          {managedOpen ? (
             <ChevronDown className="h-4 w-4 text-[var(--secondary)]" />
           ) : (
             <ChevronRight className="h-4 w-4 text-[var(--secondary)]" />
           )}
         </button>
 
-        {(managedOpen || sessions.length > 0) && (
+        {managedOpen && (
           <div className="mt-2 space-y-2.5">
             <div className="flex items-center gap-2">
               {sessions.length > 0 && (

@@ -1061,7 +1061,8 @@
 .pd-usage-dropdown-menu {
   position: absolute;
   top: calc(100% + 6px);
-  left: 0;
+  right: 0;
+  left: auto;
   z-index: 30;
   min-width: 215px;
   max-width: min(85vw, 280px);

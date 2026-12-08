@@ -160,6 +160,15 @@ export function ServersTab({
   const [remoteGpuMap, setRemoteGpuMap] = useState<Record<string, RemoteGpuResponse>>({});
   const [remoteGpuLoading, setRemoteGpuLoading] = useState<string | null>(null);
   const [selectedGpuTarget, setSelectedGpuTarget] = useState<string>('');
+  const activeServerIdRef = useRef(activeServer.id);
+  activeServerIdRef.current = activeServer.id;
+
+  // Clear cross-server SSH GPU cache when switching active server
+  useEffect(() => {
+    setRemoteGpuMap({});
+    setRemoteGpuLoading(null);
+    setSelectedGpuTarget('');
+  }, [activeServer.id]);
 
   // Password change
   const [newPwd, setNewPwd] = useState('');
@@ -171,11 +180,14 @@ export function ServersTab({
 
   const queryRemoteGpu = useCallback(
     async (alias: string, fresh = false) => {
+      const reqServerId = activeServerIdRef.current;
       setRemoteGpuLoading(alias);
       try {
         const res = await api.getRemoteSshGpu(alias, fresh);
+        if (activeServerIdRef.current !== reqServerId) return;
         setRemoteGpuMap((prev) => ({ ...prev, [alias]: res }));
       } catch (err) {
+        if (activeServerIdRef.current !== reqServerId) return;
         setRemoteGpuMap((prev) => ({
           ...prev,
           [alias]: {
@@ -188,7 +200,9 @@ export function ServersTab({
           },
         }));
       } finally {
-        setRemoteGpuLoading(null);
+        if (activeServerIdRef.current === reqServerId) {
+          setRemoteGpuLoading((cur) => (cur === alias ? null : cur));
+        }
       }
     },
     [api],

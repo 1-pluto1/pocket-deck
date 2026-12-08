@@ -9,6 +9,7 @@ import {
   formatDailyTpsReadout,
   formatShortMd,
   machineDisplayLabel,
+  resolveSpeedHeadlineForScope,
   speedTierLabel,
   type FilteredSpeedHeadline,
   type UsageRange,
@@ -74,6 +75,16 @@ export function UsageSpeedSection({
 }: UsageSpeedSectionProps) {
   const activeChartDate = hoveredDate || pinnedDate;
 
+  const displayHeadline = useMemo(
+    () =>
+      resolveSpeedHeadlineForScope(speedHeadline, tpsSeries, {
+        range,
+        todayYmd,
+        pinnedDate,
+      }),
+    [speedHeadline, tpsSeries, range, todayYmd, pinnedDate],
+  );
+
   const tpsReadout = useMemo(() => {
     const target = activeChartDate
       ? tpsSeries.find((p) => p.date === activeChartDate)
@@ -90,10 +101,10 @@ export function UsageSpeedSection({
         <span className="pd-usage-overview-title">
           中位生成速度 · {speedPeriodLabel(range, pinnedDate, todayYmd)}
         </span>
-        {speedHeadline.tier !== 'none' && (
+        {displayHeadline.tier !== 'none' && (
           <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--secondary)]">
-            <span className={`pd-usage-tier-dot tier-${speedHeadline.tier}`} aria-hidden="true" />
-            <span>{speedTierLabel(speedHeadline.tier)}</span>
+            <span className={`pd-usage-tier-dot tier-${displayHeadline.tier}`} aria-hidden="true" />
+            <span>{speedTierLabel(displayHeadline.tier)}</span>
           </span>
         )}
       </div>
@@ -103,19 +114,19 @@ export function UsageSpeedSection({
         <div className="pd-usage-hero-left">
           <div className="pd-usage-hero-main">
             <span className="pd-usage-hero-val inline-flex items-center gap-2.5">
-              {speedHeadline.p50Tps ? fmtTps(speedHeadline.p50Tps) : '—'}
+              {displayHeadline.p50Tps ? fmtTps(displayHeadline.p50Tps) : '—'}
             </span>
           </div>
           <div className="pd-usage-hero-sub">
             <span>有效步速 P50</span>
-            {speedHeadline.samples > 0 && <span>· {fmtInt(speedHeadline.samples)} 条样本</span>}
+            {displayHeadline.samples > 0 && <span>· {fmtInt(displayHeadline.samples)} 条样本</span>}
           </div>
         </div>
 
         <div className="pd-usage-hero-tiles">
           <div className="pd-usage-tile">
             <span className="pd-usage-tile-val">
-              {speedHeadline.p90Tps ? `${fmtTpsNum(speedHeadline.p90Tps)}` : '—'}
+              {displayHeadline.p90Tps ? `${fmtTpsNum(displayHeadline.p90Tps)}` : '—'}
             </span>
             <span className="pd-usage-tile-lbl">P90 峰值</span>
             <span className="pd-usage-tile-sub">tok/s</span>
@@ -123,27 +134,29 @@ export function UsageSpeedSection({
 
           <div className="pd-usage-tile">
             <span className="pd-usage-tile-val">
-              {speedHeadline.recent1hP50Tps ? `${fmtTpsNum(speedHeadline.recent1hP50Tps)}` : '—'}
+              {displayHeadline.recent1hP50Tps ? `${fmtTpsNum(displayHeadline.recent1hP50Tps)}` : '—'}
             </span>
             <span className="pd-usage-tile-lbl">近 1h</span>
             <span className="pd-usage-tile-sub">
-              {speedHeadline.recent1hSamples > 0 ? `${fmtInt(speedHeadline.recent1hSamples)} 次采样` : '暂无'}
+              {displayHeadline.recent1hSamples > 0
+                ? `${fmtInt(displayHeadline.recent1hSamples)} 次采样`
+                : '暂无'}
             </span>
           </div>
 
           <div className="pd-usage-tile">
             <span className="pd-usage-tile-val">
-              {speedHeadline.avgTtftMs !== undefined
-                ? fmtMs(speedHeadline.avgTtftMs)
+              {displayHeadline.avgTtftMs !== undefined
+                ? fmtMs(displayHeadline.avgTtftMs)
                 : speedModelCount > 0
                   ? fmtInt(speedModelCount)
                   : '—'}
             </span>
             <span className="pd-usage-tile-lbl">
-              {speedHeadline.avgTtftMs !== undefined ? '首字 TTFT' : '测速模型'}
+              {displayHeadline.avgTtftMs !== undefined ? '首字 TTFT' : '测速模型'}
             </span>
             <span className="pd-usage-tile-sub">
-              {speedHeadline.avgTtftMs !== undefined ? '平均延迟' : '有样本数'}
+              {displayHeadline.avgTtftMs !== undefined ? '平均延迟' : '有样本数'}
             </span>
           </div>
         </div>
@@ -209,6 +222,7 @@ export function UsageSpeedSection({
           isCompactViewport={isCompactViewport}
           activeDate={activeChartDate}
           onHoverDate={onHoverDate}
+          onSelectDate={onSelectDate}
           onTogglePinDate={(d) => onSelectDate(d, true)}
         />
       </div>

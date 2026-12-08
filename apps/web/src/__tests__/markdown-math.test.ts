@@ -265,4 +265,26 @@ describe('markdown LaTeX math rendering', () => {
     // Unclosed `$$` during live streaming must stay plain text without crashing
     expect(root.textContent).toContain('\\sum_{i=1}^n x_i');
   });
+
+  it('never infinite-loops on CJK fullwidth space or NBSP before list markers', () => {
+    const md = [
+      '\u3000- item',
+      '\u00a01. item',
+      'Normal paragraph',
+      '\u3000- second fullwidth item',
+      '\u00a02. second nbsp item',
+      '- regular bullet',
+      '  1. nested ordered item',
+    ].join('\n');
+
+    const html = renderMarkdownToHtml(md);
+    const root = parseHtml(html);
+
+    expect(root.textContent).toContain('- item');
+    expect(root.textContent).toContain('1. item');
+    expect(root.textContent).toContain('second fullwidth item');
+    expect(root.textContent).toContain('second nbsp item');
+    expect(root.querySelectorAll('ul > li')).toHaveLength(1);
+    expect(root.querySelectorAll('ul ol > li')).toHaveLength(1);
+  });
 });

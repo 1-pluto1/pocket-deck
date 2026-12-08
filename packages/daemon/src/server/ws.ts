@@ -89,8 +89,8 @@ export function createWebSocketSubsystem(deps: {
 
     ws.on('message', (raw) => {
       try {
-        const msg = JSON.parse(raw.toString('utf8')) as { type?: string };
-        if (msg.type === 'ping') {
+        const msg = JSON.parse(raw.toString('utf8')) as { type?: string } | null;
+        if (msg && typeof msg === 'object' && msg.type === 'ping') {
           wsSend(ws, { type: 'pong' });
         }
       } catch {
@@ -133,88 +133,99 @@ export function createWebSocketSubsystem(deps: {
     };
 
     ws.on('message', (raw) => {
-      let msg: TerminalClientMsg;
+      let parsed: unknown;
       try {
-        msg = JSON.parse(raw.toString('utf8')) as TerminalClientMsg;
+        parsed = JSON.parse(raw.toString('utf8'));
       } catch {
         wsSend(ws, { type: 'error', message: 'Invalid JSON terminal message' });
         return;
       }
 
-      if (msg.type === 'ping') {
-        wsSend(ws, { type: 'pong' });
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        wsSend(ws, { type: 'error', message: 'Invalid terminal message payload' });
         return;
       }
 
-      if (msg.type === 'input') {
-        if (typeof msg.data === 'string') {
-          currentPty?.writeInput(msg.data);
-        }
-        return;
-      }
+      const msg = parsed as Partial<TerminalClientMsg>;
 
-      if (msg.type === 'resize') {
-        currentPty?.resize(msg.cols, msg.rows);
-        return;
-      }
-
-      if (msg.type === 'attach') {
-        detachPty();
-        if (activePtys.size + pendingPtySpawns >= MAX_ACTIVE_PTYS) {
-          wsSend(ws, {
-            type: 'error',
-            message: `Too many active terminal sessions (limit: ${MAX_ACTIVE_PTYS})`,
-          });
+      try {
+        if (msg.type === 'ping') {
+          wsSend(ws, { type: 'pong' });
           return;
         }
-        const myGen = attachGen;
-        const attachReq: TerminalAttachRequest = msg;
-        let ptyRef: PtySession | null = null;
-        pendingPtySpawns += 1;
-        void PtySession.spawn(attachReq, config.defaultCwd, config.allowedRoot, {
-          onOutput: (data) => {
-            if (myGen !== attachGen) return;
-            wsSend(ws, { type: 'output', data });
-          },
-          onExit: (code) => {
-            if (ptyRef) activePtys.delete(ptyRef);
-            if (currentPty === ptyRef) {
-              currentPty = null;
-            }
-            if (myGen === attachGen) {
-              wsSend(ws, { type: 'exit', code });
-            }
-          },
-          onError: (message) => {
-            if (myGen !== attachGen) return;
-            wsSend(ws, { type: 'error', message });
-          },
-        })
-          .then((pty) => {
-            ptyRef = pty;
-            if (socketClosed || ws.readyState !== WebSocket.OPEN || myGen !== attachGen) {
-              pty.close();
-              return;
-            }
-            currentPty = pty;
-            activePtys.add(pty);
+
+        if (msg.type === 'input') {
+          if (typeof msg.data === 'string') {
+            currentPty?.writeInput(msg.data);
+          }
+          return;
+        }
+
+        if (msg.type === 'resize') {
+          currentPty?.resize(msg.cols as number, msg.rows as number);
+          return;
+        }
+
+        if (msg.type === 'attach') {
+          detachPty();
+          if (activePtys.size + pendingPtySpawns >= MAX_ACTIVE_PTYS) {
             wsSend(ws, {
-              type: 'ready',
-              ptyId: pty.id,
-              backend: pty.resolved.backend,
-              target: pty.resolved.target,
-              tmuxSession: pty.resolved.tmuxSession,
-              cwd: pty.resolved.cwd,
+              type: 'error',
+              message: `Too many active terminal sessions (limit: ${MAX_ACTIVE_PTYS})`,
             });
+            return;
+          }
+          const myGen = attachGen;
+          const attachReq = msg as TerminalAttachRequest;
+          let ptyRef: PtySession | null = null;
+          pendingPtySpawns += 1;
+          void PtySession.spawn(attachReq, config.defaultCwd, config.allowedRoot, {
+            onOutput: (data) => {
+              if (myGen !== attachGen) return;
+              wsSend(ws, { type: 'output', data });
+            },
+            onExit: (code) => {
+              if (ptyRef) activePtys.delete(ptyRef);
+              if (currentPty === ptyRef) {
+                currentPty = null;
+              }
+              if (myGen === attachGen) {
+                wsSend(ws, { type: 'exit', code });
+              }
+            },
+            onError: (message) => {
+              if (myGen !== attachGen) return;
+              wsSend(ws, { type: 'error', message });
+            },
           })
-          .catch((err) => {
-            if (myGen === attachGen) {
-              wsSend(ws, { type: 'error', message: (err as Error).message });
-            }
-          })
-          .finally(() => {
-            pendingPtySpawns = Math.max(0, pendingPtySpawns - 1);
-          });
+            .then((pty) => {
+              ptyRef = pty;
+              if (socketClosed || ws.readyState !== WebSocket.OPEN || myGen !== attachGen) {
+                pty.close();
+                return;
+              }
+              currentPty = pty;
+              activePtys.add(pty);
+              wsSend(ws, {
+                type: 'ready',
+                ptyId: pty.id,
+                backend: pty.resolved.backend,
+                target: pty.resolved.target,
+                tmuxSession: pty.resolved.tmuxSession,
+                cwd: pty.resolved.cwd,
+              });
+            })
+            .catch((err) => {
+              if (myGen === attachGen) {
+                wsSend(ws, { type: 'error', message: (err as Error).message });
+              }
+            })
+            .finally(() => {
+              pendingPtySpawns = Math.max(0, pendingPtySpawns - 1);
+            });
+        }
+      } catch (err) {
+        wsSend(ws, { type: 'error', message: (err as Error).message || 'Invalid terminal message' });
       }
     });
 

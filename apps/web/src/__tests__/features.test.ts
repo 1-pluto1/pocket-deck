@@ -761,6 +761,94 @@ describe('notifications: Android Edge PWA ServiceWorkerRegistration.showNotifica
     }
   });
 
+  it('derives distinct non-general tags for concurrent alerts without agentTarget, awaits active SW, and wires desktop onclick', async () => {
+    const inactiveShow = vi.fn().mockRejectedValue(new TypeError('No active Service Worker'));
+    const readyShow = vi.fn().mockResolvedValue(undefined);
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevNotif = (globalThis as { Notification?: unknown }).Notification;
+    const prevNav = (globalThis as { navigator?: unknown }).navigator;
+
+    const focusSpy = vi.fn();
+    const dispatchEventSpy = vi.fn();
+    const createdNotifs: Array<{ onclick?: (() => void) | null; close: ReturnType<typeof vi.fn> }> = [];
+    const FakeNotifCtor = Object.assign(
+      vi.fn(function (this: { onclick?: (() => void) | null; close: ReturnType<typeof vi.fn> }) {
+        this.onclick = null;
+        this.close = vi.fn();
+        createdNotifs.push(this);
+        return this;
+      }),
+      { permission: 'granted' as NotificationPermission },
+    );
+
+    (globalThis as { window: unknown }).window = {
+      Notification: FakeNotifCtor,
+      focus: focusSpy,
+      dispatchEvent: dispatchEventSpy,
+      localStorage: { getItem: () => null, setItem: () => {} },
+    };
+    (globalThis as { Notification: unknown }).Notification = FakeNotifCtor;
+    (globalThis as { document: unknown }).document = { hidden: true };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        serviceWorker: {
+          // Registration without an active worker must fall back to serviceWorker.ready
+          getRegistration: vi.fn().mockResolvedValue({ active: null, showNotification: inactiveShow }),
+          ready: Promise.resolve({ active: {}, showNotification: readyShow }),
+        },
+      },
+    });
+
+    try {
+      await notifyAgentEvent({
+        title: '[节点 · GCP_Tokyo] 磁盘告急',
+        body: '磁盘使用率 96%',
+        kind: 'error',
+      });
+      await notifyAgentEvent({
+        title: '[节点 · GCP_Tokyo] 内存告急',
+        body: '内存使用率 97%',
+        kind: 'error',
+      });
+
+      expect(inactiveShow).not.toHaveBeenCalled();
+      expect(readyShow).toHaveBeenCalledTimes(2);
+      const tag1 = (readyShow.mock.calls[0]?.[1] as { tag?: string } | undefined)?.tag;
+      const tag2 = (readyShow.mock.calls[1]?.[1] as { tag?: string } | undefined)?.tag;
+      expect(tag1).toBeTruthy();
+      expect(tag2).toBeTruthy();
+      expect(tag1).not.toBe('pocketdeck-error-general');
+      expect(tag2).not.toBe('pocketdeck-error-general');
+      expect(tag1).not.toBe(tag2);
+
+      // Desktop fallback (no serviceWorker): attaches onclick that focuses & dispatches open-agent
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {},
+      });
+      await notifyAgentEvent({
+        title: '[AGY · demo] 需要审批',
+        body: '确认执行',
+        kind: 'blocked',
+        agentTarget: 'w2:p1',
+      });
+
+      expect(createdNotifs).toHaveLength(1);
+      expect(typeof createdNotifs[0]!.onclick).toBe('function');
+      createdNotifs[0]!.onclick!();
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+      expect(dispatchEventSpy).toHaveBeenCalledTimes(1);
+      expect(createdNotifs[0]!.close).toHaveBeenCalledTimes(1);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWin;
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { Notification?: unknown }).Notification = prevNotif;
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+    }
+  });
+
   it('emits high-signal alerts for blocked, done, fast background reply, crashed pane, and critical disk/RAM', () => {
     const prevMap = new Map<string, TrackedAgentSnapshot>();
     const mk = (

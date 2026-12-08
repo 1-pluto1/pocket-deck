@@ -200,15 +200,20 @@ describe('Security: native transcript ID traversal and URL scheme checks', () =>
     expect(
       resolveClientIp(
         '203.0.113.5',
-        { 'cf-connecting-ip': '198.51.100.1', 'x-forwarded-for': '198.51.100.2' },
+        { 'cf-connecting-ip': '198.51.100.1', 'cf-ray': '8abc-SJC', 'x-forwarded-for': '198.51.100.2' },
         false,
       ),
     ).toBe('203.0.113.5');
-    // Loopback proxy (e.g. cloudflared / tailscale serve) trusts forwarded client IP
-    expect(resolveClientIp('127.0.0.1', { 'cf-connecting-ip': '198.51.100.1' }, false)).toBe('198.51.100.1');
-    expect(resolveClientIp('::ffff:127.0.0.1', { 'x-forwarded-for': '198.51.100.2, 10.0.0.1' }, false)).toBe(
-      '198.51.100.2',
-    );
+    // Loopback proxy ignores CF-Connecting-IP without CF-Ray (blocks spoofing behind non-Cloudflare proxies)
+    expect(resolveClientIp('127.0.0.1', { 'cf-connecting-ip': '198.51.100.1' }, false)).toBe('127.0.0.1');
+    // Cloudflare Tunnel loopback proxy provides both CF-Connecting-IP and CF-Ray
+    expect(
+      resolveClientIp('127.0.0.1', { 'cf-connecting-ip': '198.51.100.1', 'cf-ray': '8abc-SJC' }, false),
+    ).toBe('198.51.100.1');
+    // Non-Cloudflare loopback proxy uses rightmost non-empty X-Forwarded-For entry (proxy-appended peer)
+    expect(
+      resolveClientIp('::ffff:127.0.0.1', { 'x-forwarded-for': '203.0.113.99, 198.51.100.2' }, false),
+    ).toBe('198.51.100.2');
     // Explicit trustProxy honors forwarded IP even from non-loopback proxy
     expect(resolveClientIp('10.0.0.5', { 'x-forwarded-for': '198.51.100.9' }, true)).toBe('198.51.100.9');
 
@@ -333,13 +338,14 @@ describe('Security: HTTP rate limit, raw file CSP sandbox, malformed URLs, and P
   });
 
   it('enforces brute-force lockout and preserves active bans across map eviction pressure', async () => {
-    // 10 failed attempts for 198.51.100.77 should lock it out with 429
+    // 10 failed attempts for 198.51.100.77 (via Cloudflare Tunnel headers) should lock it out with 429
     let lastStatus = 0;
     for (let i = 0; i < 10; i += 1) {
       const res = await fetch(`${baseUrl}/api/info`, {
         headers: {
           Authorization: 'Bearer wrong-token',
           'CF-Connecting-IP': '198.51.100.77',
+          'CF-Ray': 'test-ray-lockout-1',
         },
       });
       lastStatus = res.status;
@@ -351,6 +357,7 @@ describe('Security: HTTP rate limit, raw file CSP sandbox, malformed URLs, and P
       headers: {
         Authorization: `Bearer ${authToken}`,
         'CF-Connecting-IP': '198.51.100.77',
+        'CF-Ray': 'test-ray-lockout-2',
       },
     });
     expect(stillLocked.status).toBe(429);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, FolderGit2, RefreshCw } from 'lucide-react';
 import type { FileEntry, GitStatusResponse, HerdrStatus, ServerInfo, Snippet } from '@pocket-deck/shared';
 import { useAndroidBack } from '../lib/android-bridge';
@@ -249,22 +249,58 @@ export function WorkspaceTab({
     }
   }, [api]);
 
+  const prevCwdRef = useRef(cwd);
+  const prevApiRef = useRef(api);
+  const previewFileRef = useRef(previewFile);
+  previewFileRef.current = previewFile;
+  const relPathRef = useRef(relPath);
+  relPathRef.current = relPath;
+
+  // Reset stale workspace sub-view state whenever cwd or api changes externally
+  useEffect(() => {
+    const cwdChanged = prevCwdRef.current !== cwd;
+    const apiChanged = prevApiRef.current !== api;
+    if (!cwdChanged && !apiChanged) return;
+    prevCwdRef.current = cwd;
+    prevApiRef.current = api;
+    setRelPath('');
+    relPathRef.current = '';
+    setFileQuery('');
+    setPreviewFile(null);
+    previewFileRef.current = null;
+    setSelectedDiffFile(null);
+    setDiffText('');
+    setGitStatus(null);
+    setEntries([]);
+    setGitError(null);
+    setFilesError(null);
+    if (apiChanged) {
+      setSnippets([]);
+      setSnippetResults({});
+    }
+  }, [cwd, api]);
+
   useEffect(() => {
     if (!visible) return;
     if (subTab === 'git') {
       void loadGit();
     } else if (subTab === 'files') {
-      void loadDir(relPath);
+      // Returning to WorkspaceTab with unchanged cwd/api while a file preview is open must NOT wipe previewFile
+      if (!previewFileRef.current) {
+        void loadDir(relPathRef.current);
+      }
     } else {
       void loadSnippets();
     }
-  }, [visible, subTab, cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, subTab, cwd, api]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const switchCwd = (nextCwd: string) => {
     onChangeCwd(nextCwd);
     setRelPath('');
+    relPathRef.current = '';
     setFileQuery('');
     setPreviewFile(null);
+    previewFileRef.current = null;
     setSelectedDiffFile(null);
     setDiffText('');
     setGitStatus(null);

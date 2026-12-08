@@ -145,24 +145,30 @@ export function StackedDailyChart({
             onHoverDate(d);
           }
         }}
-        onPointerUp={() => {
-          if (!draggingRef.current) return;
+        onPointerUp={(e) => {
+          const wasDragging = draggingRef.current;
           const d = lastDragDateRef.current;
           const moved = dragMovedRef.current;
           draggingRef.current = false;
           dragMovedRef.current = false;
-          if (!moved && d) {
+          lastDragDateRef.current = null;
+          if (e.pointerType !== 'mouse') {
+            onHoverDate(null);
+          }
+          if (wasDragging && !moved && d) {
             onSelectDate(d, true);
           }
         }}
         onPointerLeave={() => {
           draggingRef.current = false;
           dragMovedRef.current = false;
+          lastDragDateRef.current = null;
           onHoverDate(null);
         }}
         onPointerCancel={() => {
           draggingRef.current = false;
           dragMovedRef.current = false;
+          lastDragDateRef.current = null;
           onHoverDate(null);
         }}
       >
@@ -418,6 +424,7 @@ export function YearActivityChart({
   onTogglePinDate,
 }: YearActivityChartProps) {
   const [hoveredWeek, setHoveredWeek] = useState<number | null>(null);
+  const lastPointerTypeRef = useRef<string>('');
 
   const grid = useMemo(
     () => buildYearActivityGrid(rows, metric, todayYmd, weeks),
@@ -451,7 +458,11 @@ export function YearActivityChart({
       (hoveredWeek !== null ? grid.weekCols[hoveredWeek] : null) ?? grid.weekCols[grid.weekCols.length - 1];
     if (!wk) return '暂无活动记录';
     if (mode === 'weekly') {
-      return `${formatShortMd(wk.startDate)}–${formatShortMd(wk.endDate)} 周 · ${fmtTok(wk.totalTokens)} tokens · ${fmtUsd(wk.costUsd)} · ${fmtInt(wk.turns)} 轮`;
+      const spanLabel =
+        wk.startDate === wk.endDate
+          ? formatShortMd(wk.startDate)
+          : `${formatShortMd(wk.startDate)}–${formatShortMd(wk.endDate)}`;
+      return `${spanLabel} 周 · ${fmtTok(wk.totalTokens)} tokens · ${fmtUsd(wk.costUsd)} · ${fmtInt(wk.turns)} 轮`;
     }
     return `截至 ${wk.endDate} · 累计 ${fmtTok(wk.runningTokens)} tokens · ${fmtUsd(wk.runningCostUsd)}`;
   }, [mode, activeDate, hoveredWeek, grid]);
@@ -486,7 +497,16 @@ export function YearActivityChart({
         viewBox={`0 0 ${svgW} ${svgH}`}
         role="img"
         aria-label="年度活跃度矩阵"
-        onMouseLeave={() => {
+        onPointerUp={(e) => {
+          if (e.pointerType !== 'mouse') {
+            onHoverDate(null);
+          }
+        }}
+        onPointerLeave={() => {
+          onHoverDate(null);
+          setHoveredWeek(null);
+        }}
+        onPointerCancel={() => {
           onHoverDate(null);
           setHoveredWeek(null);
         }}
@@ -539,10 +559,32 @@ export function YearActivityChart({
                 tabIndex={0}
                 role="button"
                 aria-label={formatDailyUsageReadout(cell.point, cell.date)}
-                onMouseEnter={() => onHoverDate(cell.date)}
-                onFocus={() => onHoverDate(cell.date)}
+                onPointerDown={(e) => {
+                  lastPointerTypeRef.current = e.pointerType;
+                  if (e.pointerType !== 'mouse') {
+                    onHoverDate(cell.date);
+                  }
+                }}
+                onPointerEnter={(e) => {
+                  if (e.pointerType === 'mouse') {
+                    onHoverDate(cell.date);
+                  }
+                }}
+                onPointerUp={(e) => {
+                  if (e.pointerType !== 'mouse') {
+                    onHoverDate(null);
+                  }
+                }}
+                onPointerCancel={() => onHoverDate(null)}
+                onFocus={() => {
+                  if (lastPointerTypeRef.current !== 'touch') {
+                    onHoverDate(cell.date);
+                  }
+                }}
+                onBlur={() => onHoverDate(null)}
                 onClick={() => onTogglePinDate(cell.date)}
                 onKeyDown={(e) => {
+                  lastPointerTypeRef.current = '';
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     onTogglePinDate(cell.date);
@@ -561,8 +603,19 @@ export function YearActivityChart({
               <g
                 key={wk.col}
                 className="cursor-pointer"
-                onMouseEnter={() => setHoveredWeek(wk.col)}
-                onClick={() => setHoveredWeek(wk.col)}
+                onPointerDown={(e) => {
+                  lastPointerTypeRef.current = e.pointerType;
+                }}
+                onPointerEnter={(e) => {
+                  if (e.pointerType === 'mouse') {
+                    setHoveredWeek(wk.col);
+                  }
+                }}
+                onClick={() =>
+                  setHoveredWeek((cur) =>
+                    lastPointerTypeRef.current !== 'mouse' && cur === wk.col ? null : wk.col,
+                  )
+                }
               >
                 {Array.from({ length: 7 }, (_, rowIdx) => {
                   const x = padL + wk.col * step;
@@ -631,7 +684,8 @@ interface TpsTrendChartProps {
   isCompactViewport?: boolean;
   activeDate: string | null;
   onHoverDate: (date: string | null) => void;
-  onTogglePinDate: (date: string) => void;
+  onSelectDate?: (date: string | null, toggle?: boolean) => void;
+  onTogglePinDate?: (date: string) => void;
 }
 
 export function TpsTrendChart({
@@ -639,9 +693,13 @@ export function TpsTrendChart({
   isCompactViewport = false,
   activeDate,
   onHoverDate,
+  onSelectDate,
   onTogglePinDate,
 }: TpsTrendChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const draggingRef = useRef(false);
+  const dragMovedRef = useRef(false);
+  const lastDragDateRef = useRef<string | null>(null);
 
   if (series.length === 0) {
     return (
@@ -695,6 +753,14 @@ export function TpsTrendChart({
     return series[idx]?.date ?? null;
   };
 
+  const applySelectDate = (date: string, toggle: boolean) => {
+    if (onSelectDate) {
+      onSelectDate(date, toggle);
+    } else if (onTogglePinDate) {
+      onTogglePinDate(date);
+    }
+  };
+
   return (
     <div className="pd-usage-chart-wrap">
       <svg
@@ -702,12 +768,54 @@ export function TpsTrendChart({
         className="pd-usage-svg pd-usage-scrub-svg"
         viewBox={`0 0 ${W} ${H}`}
         role="img"
-        aria-label="每日模型速度 P50 与 P90 趋势图"
-        onMouseMove={(e) => onHoverDate(dateFromClientX(e.clientX))}
-        onMouseLeave={() => onHoverDate(null)}
-        onClick={(e) => {
+        aria-label="每日模型速度 P50 与 P90 趋势图，点击或左右滑动可聚焦单日"
+        onPointerDown={(e) => {
+          if (e.button !== 0 && e.pointerType === 'mouse') return;
           const d = dateFromClientX(e.clientX);
-          if (d) onTogglePinDate(d);
+          if (!d) return;
+          draggingRef.current = true;
+          dragMovedRef.current = false;
+          lastDragDateRef.current = d;
+          onHoverDate(d);
+        }}
+        onPointerMove={(e) => {
+          const d = dateFromClientX(e.clientX);
+          if (draggingRef.current && d) {
+            if (d !== lastDragDateRef.current) {
+              dragMovedRef.current = true;
+              lastDragDateRef.current = d;
+              applySelectDate(d, false);
+            }
+            onHoverDate(d);
+          } else if (e.pointerType === 'mouse') {
+            onHoverDate(d);
+          }
+        }}
+        onPointerUp={(e) => {
+          const wasDragging = draggingRef.current;
+          const d = lastDragDateRef.current;
+          const moved = dragMovedRef.current;
+          draggingRef.current = false;
+          dragMovedRef.current = false;
+          lastDragDateRef.current = null;
+          if (e.pointerType !== 'mouse') {
+            onHoverDate(null);
+          }
+          if (wasDragging && !moved && d) {
+            applySelectDate(d, true);
+          }
+        }}
+        onPointerLeave={() => {
+          draggingRef.current = false;
+          dragMovedRef.current = false;
+          lastDragDateRef.current = null;
+          onHoverDate(null);
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+          dragMovedRef.current = false;
+          lastDragDateRef.current = null;
+          onHoverDate(null);
         }}
       >
         {/* Y-axis scale hairlines */}

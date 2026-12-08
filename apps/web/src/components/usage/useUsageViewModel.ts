@@ -11,6 +11,7 @@ import {
   filterUsageRows,
   getTodayShanghai,
   machineDisplayLabel,
+  resolveSpeedHeadlineForScope,
   selectMachineRows,
   type DailySplitBy,
   type LeaderboardSort,
@@ -269,15 +270,6 @@ export function useUsageViewModel({
     [modelBreakdownStats.byModel, data?.speed.models, sortBy, harnessFilter, activeMachine, pinnedDate],
   );
 
-  const speedHeadline = useMemo(
-    () =>
-      computeFilteredSpeedHeadline(data?.speed, leaderboard, {
-        model: modelFilter,
-        harness: harnessFilter,
-      }),
-    [data?.speed, leaderboard, modelFilter, harnessFilter],
-  );
-
   const tpsSeries = useMemo(
     () =>
       buildDailyTpsSeries(data?.speed.dailyTps ?? [], data?.speed.recentSamples, range, todayYmd, {
@@ -286,6 +278,18 @@ export function useUsageViewModel({
       }),
     [data?.speed.dailyTps, data?.speed.recentSamples, range, todayYmd, modelFilter, harnessFilter],
   );
+
+  const speedHeadline = useMemo(() => {
+    const base = computeFilteredSpeedHeadline(data?.speed, leaderboard, {
+      model: modelFilter,
+      harness: harnessFilter,
+    });
+    return resolveSpeedHeadlineForScope(base, tpsSeries, {
+      range,
+      todayYmd,
+      pinnedDate,
+    });
+  }, [data?.speed, leaderboard, modelFilter, harnessFilter, tpsSeries, range, todayYmd, pinnedDate]);
 
   // Active models in the current scope for the Pricing Table sheet
   const activeModelSet = useMemo(() => {

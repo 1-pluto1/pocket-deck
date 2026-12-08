@@ -69,6 +69,59 @@ export const MarkdownView = memo(function MarkdownView({ text, className = '' }:
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [expandedTable]);
 
+  // Auto-close fullscreen table portal if host container becomes hidden (e.g. parent tab switched to display: none)
+  useEffect(() => {
+    if (!expandedTable) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const hadLayoutRect = el.getClientRects().length > 0;
+    const isElementHidden = (target: HTMLElement): boolean => {
+      if (!target.isConnected) return true;
+      if (hadLayoutRect && target.getClientRects().length === 0) return true;
+      let cur: HTMLElement | null = target;
+      while (cur) {
+        if (cur.hidden) return true;
+        if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+          const style = window.getComputedStyle(cur);
+          if (style.display === 'none' || style.visibility === 'hidden') return true;
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
+    const closeIfHidden = () => {
+      if (isElementHidden(el)) {
+        setExpandedTable(null);
+      }
+    };
+
+    closeIfHidden();
+
+    const mutationObservers: MutationObserver[] = [];
+    if (typeof MutationObserver !== 'undefined') {
+      let node: HTMLElement | null = el;
+      while (node && node !== document.body) {
+        const mo = new MutationObserver(closeIfHidden);
+        mo.observe(node, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+        mutationObservers.push(mo);
+        node = node.parentElement;
+      }
+    }
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(closeIfHidden);
+      resizeObserver.observe(el);
+    }
+
+    return () => {
+      for (const mo of mutationObservers) mo.disconnect();
+      resizeObserver?.disconnect();
+    };
+  }, [expandedTable]);
+
   const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
     if (!target) return;

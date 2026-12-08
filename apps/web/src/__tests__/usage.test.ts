@@ -11,6 +11,7 @@ import type {
   UsageRow,
 } from '@pocket-deck/shared';
 import { UsageTab } from '../components/UsageTab';
+import { __resetBackBridgeForTests } from '../lib/android-bridge';
 import { PocketDeckApi } from '../lib/api';
 import { formatUsageCompact, formatUsageTooltip } from '../lib/timeline-groups';
 import {
@@ -46,6 +47,7 @@ import {
   formatSyncTime,
   getTodayShanghai,
   machineDisplayLabel,
+  resolveSpeedHeadlineForScope,
   selectMachineRows,
   speedTierLabel,
   weekdayMon0,
@@ -460,6 +462,82 @@ describe('usage-analytics speed tiers & model leaderboard', () => {
     const modelHead = computeFilteredSpeedHeadline(speedSummary, byTps, { model: 'claude-opus-4-6' });
     expect(modelHead.p50Tps).toBe(44);
     expect(modelHead.tier).toBe('slow');
+
+    // Scoped speed headline respects range & pinnedDate while falling back on 'all'
+    const baseHead = computeFilteredSpeedHeadline(speedSummary, byTps, {});
+    const dailyPoints: DailyTpsPoint[] = [
+      {
+        date: '2026-11-28',
+        samples: 20,
+        p50Tps: 60,
+        p90Tps: 80,
+        avgTtftMs: 1200,
+        outputTokens: 10_000,
+      },
+      {
+        date: '2026-12-03',
+        samples: 10,
+        p50Tps: 100,
+        p90Tps: 140,
+        avgTtftMs: 700,
+        outputTokens: 8_000,
+      },
+      {
+        date: '2026-12-05',
+        samples: 30,
+        p50Tps: 180,
+        p90Tps: 220,
+        avgTtftMs: 500,
+        outputTokens: 25_000,
+      },
+    ];
+
+    const allHead = resolveSpeedHeadlineForScope(baseHead, dailyPoints, {
+      range: 'all',
+      todayYmd: '2026-12-05',
+      pinnedDate: null,
+    });
+    expect(allHead).toEqual(baseHead);
+
+    const sevenDayHead = resolveSpeedHeadlineForScope(baseHead, dailyPoints, {
+      range: '7d',
+      todayYmd: '2026-12-05',
+      pinnedDate: null,
+    });
+    expect(sevenDayHead.samples).toBe(40);
+    expect(sevenDayHead.p50Tps).toBeCloseTo((100 * 10 + 180 * 30) / 40, 2);
+    expect(sevenDayHead.p90Tps).toBeCloseTo((140 * 10 + 220 * 30) / 40, 2);
+    expect(sevenDayHead.avgTtftMs).toBeCloseTo((700 * 10 + 500 * 30) / 40, 2);
+    expect(sevenDayHead.tier).toBe('fast');
+    expect(sevenDayHead.recent1hSamples).toBe(5);
+
+    const todayHead = resolveSpeedHeadlineForScope(baseHead, dailyPoints, {
+      range: 'today',
+      todayYmd: '2026-12-05',
+      pinnedDate: null,
+    });
+    expect(todayHead.samples).toBe(30);
+    expect(todayHead.p50Tps).toBe(180);
+    expect(todayHead.p90Tps).toBe(220);
+
+    const pinnedHead = resolveSpeedHeadlineForScope(baseHead, dailyPoints, {
+      range: '7d',
+      todayYmd: '2026-12-05',
+      pinnedDate: '2026-12-03',
+    });
+    expect(pinnedHead.samples).toBe(10);
+    expect(pinnedHead.p50Tps).toBe(100);
+    expect(pinnedHead.tier).toBe('smooth');
+
+    const emptyPinnedHead = resolveSpeedHeadlineForScope(baseHead, dailyPoints, {
+      range: '7d',
+      todayYmd: '2026-12-05',
+      pinnedDate: '2026-12-04',
+    });
+    expect(emptyPinnedHead.samples).toBe(0);
+    expect(emptyPinnedHead.p50Tps).toBeUndefined();
+    expect(emptyPinnedHead.tier).toBe('none');
+    expect(emptyPinnedHead.recent1hP50Tps).toBe(170);
   });
 });
 
@@ -822,6 +900,68 @@ describe('UsageTab visibility lifecycle & rendering', () => {
     expect(lastWeek.cumulativeRows).toBe(7);
     expect(lastWeek.runningCostUsd).toBeCloseTo(220, 4);
     expect(yearGrid.months.length).toBeGreaterThan(0);
+
+    // Mid-week regression (Wednesday 2026-12-09): every week column stays inside
+    // [startDate, todayYmd] with no future-dated empty column, and the rightmost
+    // column carries today's non-zero activity.
+    const midWeekToday = '2026-12-09';
+    const midWeekRows: UsageRow[] = [
+      {
+        date: '2026-12-09',
+        harness: 'Antigravity',
+        model: 'gemini-4-neon',
+        inputTokens: 12_000,
+        cacheReadTokens: 80_000,
+        cacheWriteTokens: 4_000,
+        outputTokens: 6_000,
+        costUsd: 2.4,
+        turns: 12,
+        sessions: 2,
+      },
+      {
+        date: '2026-12-07',
+        harness: 'Claude Code',
+        model: 'claude-sonnet-4-6',
+        inputTokens: 8_000,
+        cacheReadTokens: 20_000,
+        cacheWriteTokens: 0,
+        outputTokens: 2_000,
+        costUsd: 1.1,
+        turns: 5,
+        sessions: 1,
+      },
+      {
+        date: '2026-11-30',
+        harness: 'Codex',
+        model: 'gpt-5-codex',
+        inputTokens: 10_000,
+        cacheReadTokens: 40_000,
+        cacheWriteTokens: 0,
+        outputTokens: 5_000,
+        costUsd: 1.5,
+        turns: 7,
+        sessions: 1,
+      },
+    ];
+    const midWeekGrid = buildYearActivityGrid(midWeekRows, 'tokens', midWeekToday, 12);
+    expect(midWeekGrid.weekCols.length).toBe(midWeekGrid.weeks);
+    for (const wk of midWeekGrid.weekCols) {
+      expect(wk.startDate >= midWeekGrid.startDate).toBe(true);
+      expect(wk.startDate <= wk.endDate).toBe(true);
+      expect(wk.endDate <= midWeekToday).toBe(true);
+    }
+    const rightmost = midWeekGrid.weekCols[midWeekGrid.weekCols.length - 1]!;
+    expect(rightmost.startDate).toBe('2026-12-07');
+    expect(rightmost.endDate).toBe(midWeekToday);
+    expect(rightmost.totalTokens).toBe(132_000);
+    expect(rightmost.costUsd).toBeCloseTo(3.5, 4);
+    expect(rightmost.turns).toBe(17);
+    expect(rightmost.heightRows).toBeGreaterThan(0);
+    expect(rightmost.cumulativeRows).toBe(7);
+
+    const sumWeekTokens = midWeekGrid.weekCols.reduce((s, w) => s + w.totalTokens, 0);
+    const sumCellTokens = midWeekGrid.cells.reduce((s, c) => s + (c.point?.totalTokens ?? 0), 0);
+    expect(sumWeekTokens).toBe(sumCellTokens);
   });
 
   it('opens inline model pricing table and switches still.fail breakdown tabs + live pace samples', async () => {
@@ -940,5 +1080,206 @@ describe('UsageTab visibility lifecycle & rendering', () => {
     await act(async () => {
       root.unmount();
     });
+  });
+
+  it('resets state & refetches immediately on server switch, honors range in Speed view, and clears expandedModel on view switch', async () => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    __resetBackBridgeForTests();
+
+    const today = getTodayShanghai();
+    const yesterday = addDays(today, -1);
+
+    const dashboardA: UsageDashboardResponse = {
+      generatedAt: '2026-12-09T08:00:00Z',
+      feed: {
+        source: 'local',
+        feedUrlConfigured: false,
+        updatedAt: '2026-12-09T08:00:00Z',
+        timezone: 'Asia/Shanghai',
+        rows: [
+          {
+            date: today,
+            harness: 'Antigravity',
+            model: 'model-alpha',
+            inputTokens: 10_000,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            outputTokens: 2_000,
+            costUsd: 1.5,
+            turns: 5,
+            sessions: 1,
+          },
+        ],
+        machines: [],
+      },
+      speed: {
+        scannedAt: '2026-12-09T08:00:00Z',
+        scanDurationMs: 10,
+        machineName: 'server-a',
+        totalSamples: 100,
+        managedStreamSamples: 0,
+        recent1hSamples: 2,
+        recent1hP50Tps: 195,
+        overallP50Tps: 111,
+        overallP90Tps: 145,
+        filterRule: { minDurationMs: 2000, minOutputTokens: 150, maxDurationMs: 600_000 },
+        models: [
+          {
+            model: 'model-alpha',
+            samples: 100,
+            p10Tps: 80,
+            p50Tps: 111,
+            p90Tps: 145,
+            avgDurationMs: 4000,
+            inputTokens: 10_000,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            outputTokens: 2_000,
+            totalTokens: 12_000,
+            cacheHitRate: 0,
+            outputShare: 0.16,
+            costUsd: 1.5,
+            lastSeenAt: '2026-12-09T08:00:00Z',
+            harnesses: [],
+          },
+        ],
+        dailyTps: [
+          {
+            date: yesterday,
+            samples: 10,
+            p50Tps: 75,
+            p90Tps: 95,
+            outputTokens: 4_000,
+            topModel: 'model-alpha',
+          },
+          {
+            date: today,
+            samples: 10,
+            p50Tps: 195,
+            p90Tps: 240,
+            outputTokens: 6_000,
+            topModel: 'model-alpha',
+          },
+        ],
+        recentSamples: [],
+      },
+      live: { activeAgents: 0, workingAgents: 0, blockedAgents: 0, runningSessions: 0 },
+    };
+
+    const dashboardB: UsageDashboardResponse = {
+      ...dashboardA,
+      generatedAt: '2026-12-09T08:01:00Z',
+      feed: {
+        ...dashboardA.feed,
+        rows: [
+          {
+            date: today,
+            harness: 'Codex',
+            model: 'model-beta',
+            inputTokens: 20_000,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            outputTokens: 4_000,
+            costUsd: 2.5,
+            turns: 8,
+            sessions: 1,
+          },
+        ],
+      },
+      speed: {
+        ...dashboardA.speed,
+        machineName: 'server-b',
+        models: [],
+        dailyTps: [],
+      },
+    };
+
+    const apiA = new PocketDeckApi('http://127.0.0.1:8787', 'tok-a');
+    const apiB = new PocketDeckApi('http://127.0.0.1:8788', 'tok-b');
+    const spyA = vi.spyOn(apiA, 'getUsage').mockResolvedValue(dashboardA);
+    const spyB = vi.spyOn(apiB, 'getUsage').mockResolvedValue(dashboardB);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        createElement(UsageTab, {
+          api: apiA,
+          herdrStatus: null,
+          visible: true,
+          onOpenChat: vi.fn(),
+          onToast: vi.fn(),
+        }),
+      );
+    });
+    expect(spyA).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('model-alpha');
+
+    // Switch to Speed tab -> default '7d' averages yesterday (75) + today (195) = 135 tok/s
+    const speedTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '速度',
+    );
+    await act(async () => {
+      speedTab!.click();
+    });
+    expect(container.textContent).toContain('135 tok/s');
+
+    // Switch range to 今日 -> headline switches to today's 195 tok/s (matching 今日 title)
+    const todayRangeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.trim() === '今日',
+    );
+    await act(async () => {
+      todayRangeBtn!.click();
+    });
+    expect(container.textContent).toContain('195 tok/s');
+
+    // Switch range to 累计 -> falls back to overall speedHeadline (111 tok/s)
+    const allRangeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.trim() === '累计',
+    );
+    await act(async () => {
+      allRangeBtn!.click();
+    });
+    expect(container.textContent).toContain('111 tok/s');
+
+    // Expand a model row in Speed view -> Android Back is active
+    const modelRow = container.querySelector<HTMLElement>('.pd-usage-row[role="button"]');
+    expect(modelRow).not.toBeNull();
+    await act(async () => {
+      modelRow!.click();
+    });
+    expect(modelRow!.getAttribute('aria-expanded')).toBe('true');
+
+    // Switch back to Usage tab -> expandedModel must clear so Back is NOT intercepted
+    const usageTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '用量',
+    );
+    await act(async () => {
+      usageTab!.click();
+    });
+    expect(window.__pdAndroidBack?.() ?? false).toBe(false);
+
+    // Switching server (`apiA -> apiB`) resets stale data/filters and fetches immediately
+    await act(async () => {
+      root.render(
+        createElement(UsageTab, {
+          api: apiB,
+          herdrStatus: null,
+          visible: true,
+          onOpenChat: vi.fn(),
+          onToast: vi.fn(),
+        }),
+      );
+    });
+    expect(spyB).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('model-beta');
+    expect(container.textContent).not.toContain('model-alpha');
+
+    await act(async () => {
+      root.unmount();
+    });
+    __resetBackBridgeForTests();
   });
 });

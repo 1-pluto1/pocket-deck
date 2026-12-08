@@ -135,6 +135,8 @@ export function TerminalTab({
     };
   });
   const [wsState, setWsState] = useState<'connecting' | 'connected' | 'closed' | 'error'>('connecting');
+  const wsStateRef = useRef(wsState);
+  wsStateRef.current = wsState;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pasteModalOpen, setPasteModalOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
@@ -159,19 +161,18 @@ export function TerminalTab({
   const lastTouchScrollTsRef = useRef(0);
 
   const togglePcKeyboard = useCallback((next?: boolean) => {
-    setPcKeyboardOpen((prev) => {
-      const resolved = next !== undefined ? next : !prev;
-      try {
-        localStorage.setItem('pd_term_pc_kb', resolved ? '1' : '0');
-      } catch {
-        // ignore
-      }
-      if (resolved) {
-        termRef.current?.blur();
-        (document.activeElement as HTMLElement | null)?.blur?.();
-      }
-      return resolved;
-    });
+    const resolved = next !== undefined ? next : !pcKeyboardOpenRef.current;
+    pcKeyboardOpenRef.current = resolved;
+    setPcKeyboardOpen(resolved);
+    try {
+      localStorage.setItem('pd_term_pc_kb', resolved ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    if (resolved) {
+      termRef.current?.blur();
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    }
   }, []);
 
   const switchToSystemIme = useCallback(() => {
@@ -343,7 +344,7 @@ export function TerminalTab({
   // Re-fit when visible & auto-reconnect if dropped
   useEffect(() => {
     if (!visible) return;
-    if (wsState === 'closed' || wsState === 'error') {
+    if (wsStateRef.current === 'closed' || wsStateRef.current === 'error') {
       setReconnectSeq((n) => n + 1);
     }
     const id = requestAnimationFrame(() => {
@@ -391,6 +392,10 @@ export function TerminalTab({
     let pingTimer: ReturnType<typeof setInterval> | null = null;
 
     ws.onopen = () => {
+      if (disposed) {
+        ws.close();
+        return;
+      }
       reconnectAttemptRef.current = 0;
       try {
         fit.fit();
@@ -419,6 +424,7 @@ export function TerminalTab({
     };
 
     ws.onmessage = (ev) => {
+      if (disposed) return;
       try {
         const msg = JSON.parse(String(ev.data)) as TerminalServerMsg;
         if (msg.type === 'ready') {
@@ -441,16 +447,18 @@ export function TerminalTab({
       }
     };
 
-    ws.onerror = () => setWsState('error');
+    ws.onerror = () => {
+      if (disposed) return;
+      setWsState('error');
+    };
     ws.onclose = () => {
-      if (pingTimer) clearInterval(pingTimer);
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      if (disposed) return;
       setWsState((prev) => (prev === 'error' ? 'error' : 'closed'));
-      if (
-        !disposed &&
-        !intentionalExit &&
-        visibleRef.current &&
-        !(typeof document !== 'undefined' && document.hidden)
-      ) {
+      if (!intentionalExit && visibleRef.current && !(typeof document !== 'undefined' && document.hidden)) {
         const delay = Math.min(6000, 1000 * 1.7 ** reconnectAttemptRef.current);
         reconnectAttemptRef.current += 1;
         retryTimer = setTimeout(() => {

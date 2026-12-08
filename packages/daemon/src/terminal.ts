@@ -223,6 +223,12 @@ async function resolveBinary(name: string): Promise<string | undefined> {
   }
 }
 
+function sanitizeDimension(raw: unknown, fallback: number, min: number, max: number): number {
+  const num = Number(raw);
+  const base = Number.isFinite(num) && num > 0 ? Math.floor(num) : fallback;
+  return Math.max(min, Math.min(max, base));
+}
+
 function validateSafeIdentifier(value: string, re: RegExp, label: string): string {
   const trimmed = value.trim();
   if (!trimmed || trimmed.startsWith('-') || !re.test(trimmed)) {
@@ -466,8 +472,8 @@ export class PtySession {
   ): Promise<PtySession> {
     const resolved = await resolvePtyCommand(req, defaultCwd, allowedRoot);
     const pythonBin = (await resolveBinary('python3')) ?? 'python3';
-    const cols = Math.max(10, Math.min(500, Math.floor(req.cols || 80)));
-    const rows = Math.max(4, Math.min(200, Math.floor(req.rows || 24)));
+    const cols = sanitizeDimension(req.cols, 80, 10, 500);
+    const rows = sanitizeDimension(req.rows, 24, 4, 200);
     const id = `pty_${crypto.randomBytes(6).toString('hex')}`;
 
     const env: NodeJS.ProcessEnv = {
@@ -524,8 +530,8 @@ export class PtySession {
 
   resize(cols: number, rows: number): void {
     if (this.closed || !this.proc.stdin.writable) return;
-    const c = Math.max(10, Math.min(500, Math.floor(cols || 80)));
-    const r = Math.max(4, Math.min(200, Math.floor(rows || 24)));
+    const c = sanitizeDimension(cols, 80, 10, 500);
+    const r = sanitizeDimension(rows, 24, 4, 200);
     this.proc.stdin.write(`${JSON.stringify({ t: 'r', c, r })}\n`);
   }
 

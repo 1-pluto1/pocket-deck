@@ -813,6 +813,65 @@ export function computeFilteredSpeedHeadline(
   };
 }
 
+/**
+ * Scope the speed hero headline (`p50Tps`, `p90Tps`, `samples`, `avgTtftMs`) to the
+ * active `pinnedDate` or time `range` using the already-filtered `tpsSeries`.
+ * Falls back to `baseHeadline` when `range === 'all'` and no `pinnedDate` is set.
+ */
+export function resolveSpeedHeadlineForScope(
+  baseHeadline: FilteredSpeedHeadline,
+  tpsSeries: DailyTpsPoint[],
+  scope: { range: UsageRange; todayYmd: string; pinnedDate?: string | null },
+): FilteredSpeedHeadline {
+  const pinnedDate = scope.pinnedDate?.trim() || null;
+  if (!pinnedDate && scope.range === 'all') {
+    return baseHeadline;
+  }
+
+  let scopedPoints: DailyTpsPoint[];
+  if (pinnedDate) {
+    scopedPoints = tpsSeries.filter((p) => p.date === pinnedDate);
+  } else if (scope.range === 'today') {
+    scopedPoints = tpsSeries.filter((p) => p.date === scope.todayYmd);
+  } else {
+    const cutoff = scope.range === '7d' ? addDays(scope.todayYmd, -6) : addDays(scope.todayYmd, -29);
+    scopedPoints = tpsSeries.filter((p) => p.date >= cutoff && p.date <= scope.todayYmd);
+  }
+
+  const valid = scopedPoints.filter((p) => p.samples > 0 && Number.isFinite(p.p50Tps) && p.p50Tps > 0);
+  const totalSamples = valid.reduce((acc, p) => acc + p.samples, 0);
+  if (totalSamples <= 0) {
+    return {
+      samples: 0,
+      recent1hP50Tps: baseHeadline.recent1hP50Tps,
+      recent1hSamples: baseHeadline.recent1hSamples,
+      tier: 'none',
+    };
+  }
+
+  const p50Tps = valid.reduce((acc, p) => acc + p.p50Tps * p.samples, 0) / totalSamples;
+  const p90Tps =
+    valid.reduce((acc, p) => acc + (p.p90Tps > 0 ? p.p90Tps : p.p50Tps) * p.samples, 0) / totalSamples;
+  const ttftPoints = valid.filter(
+    (p) => typeof p.avgTtftMs === 'number' && Number.isFinite(p.avgTtftMs) && p.avgTtftMs >= 0,
+  );
+  const ttftDenom = ttftPoints.reduce((acc, p) => acc + p.samples, 0);
+  const avgTtftMs =
+    ttftDenom > 0
+      ? ttftPoints.reduce((acc, p) => acc + (p.avgTtftMs ?? 0) * p.samples, 0) / ttftDenom
+      : undefined;
+
+  return {
+    p50Tps,
+    p90Tps,
+    avgTtftMs,
+    samples: totalSamples,
+    recent1hP50Tps: baseHeadline.recent1hP50Tps,
+    recent1hSamples: baseHeadline.recent1hSamples,
+    tier: classifySpeedTier(p50Tps),
+  };
+}
+
 function trimDecimals(s: string): string {
   return s.includes('.') ? s.replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1') : s;
 }
@@ -1402,10 +1461,15 @@ export function buildYearActivityGrid(
   const matrix = buildHeatmapMatrix(rows, metric, todayYmd, safeWeeks);
   const { byDay } = indexUsageByDay(rows);
 
-  const cellMap = new Map<string, HeatmapCell>();
+  const cellsByCol = new Map<number, HeatmapCell[]>();
   let maxDayValue = 0;
   for (const c of matrix.cells) {
-    cellMap.set(`${c.col}:${c.row}`, c);
+    let list = cellsByCol.get(c.col);
+    if (!list) {
+      list = [];
+      cellsByCol.set(c.col, list);
+    }
+    list.push(c);
     if (c.value > maxDayValue) maxDayValue = c.value;
   }
 
@@ -1421,17 +1485,21 @@ export function buildYearActivityGrid(
 
   let maxWeekValue = 0;
   for (let col = 0; col < matrix.totalCols; col += 1) {
-    const startDate = addDays(matrix.startDate, col * 7);
-    const rawEnd = addDays(startDate, 6);
-    const endDate = rawEnd > todayYmd ? todayYmd : rawEnd;
+    const colCells = cellsByCol.get(col) ?? [];
+    if (colCells.length === 0) continue;
+    const rawStart = colCells[0]!.date;
+    const rawEnd = colCells[colCells.length - 1]!.date;
+    const startDate =
+      rawStart < matrix.startDate ? matrix.startDate : rawStart > todayYmd ? todayYmd : rawStart;
+    const endDate = rawEnd < startDate ? startDate : rawEnd > todayYmd ? todayYmd : rawEnd;
+
     let value = 0;
     let totalTokens = 0;
     let costUsd = 0;
     let turns = 0;
-    for (let row = 0; row < 7; row += 1) {
-      const d = addDays(startDate, row);
-      if (d > todayYmd) continue;
-      const pt = byDay.get(d);
+    for (const c of colCells) {
+      if (c.date < matrix.startDate || c.date > todayYmd) continue;
+      const pt = c.point ?? byDay.get(c.date);
       if (!pt) continue;
       value += metric === 'cost' ? pt.costUsd : pt.totalTokens;
       totalTokens += pt.totalTokens;
@@ -1469,15 +1537,19 @@ export function buildYearActivityGrid(
     };
   });
 
-  // Month headers placed where a week contains day 1..7 of that month
+  // Month headers aligned to the actual week columns derived from matrix cells
   const monthStarts: Array<{ col: number; label: string }> = [];
-  for (let col = 0; col < matrix.totalCols; col += 1) {
-    const startDate = addDays(matrix.startDate, col * 7);
-    const dayNum = Number(startDate.slice(8, 10));
-    if (dayNum <= 7) {
-      const monthIdx = Number(startDate.slice(5, 7)) - 1;
-      monthStarts.push({ col, label: MONTH_SHORT_ZH[monthIdx] ?? '' });
-    }
+  let lastMonthKey = '';
+  for (const w of rawWeeks) {
+    const colCells = cellsByCol.get(w.col) ?? [];
+    const firstOfMonth = colCells.find((c) => c.date.slice(8, 10) === '01');
+    const anchorDate = firstOfMonth?.date ?? (w.col === 0 ? w.startDate : null);
+    if (!anchorDate) continue;
+    const monthKey = anchorDate.slice(0, 7);
+    if (monthKey === lastMonthKey) continue;
+    lastMonthKey = monthKey;
+    const monthIdx = Number(anchorDate.slice(5, 7)) - 1;
+    monthStarts.push({ col: w.col, label: MONTH_SHORT_ZH[monthIdx] ?? '' });
   }
   const months: YearMonthLabel[] = monthStarts.map((m, idx) => {
     const nextCol = idx + 1 < monthStarts.length ? monthStarts[idx + 1]!.col : matrix.totalCols;

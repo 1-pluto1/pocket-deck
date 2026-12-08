@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type {
   AgentEngine,
   AttachmentRef,
@@ -83,7 +84,10 @@ export const handleHerdrRoutes: ApiRouteHandler = async (req, res, reqUrl, metho
       throw new HttpError('Prompt text or attachments required', 400);
     }
     for (const att of attachments) {
-      if (att?.path && !isPathWithinRoot(att.path, config.allowedRoot)) {
+      if (!att || typeof att !== 'object' || typeof att.path !== 'string') {
+        throw new HttpError('Invalid attachment: path must be a string', 400);
+      }
+      if (!path.isAbsolute(att.path) || !isPathWithinRoot(att.path, config.allowedRoot)) {
         throw new HttpError('Attachment path is outside allowed root', 403);
       }
     }

@@ -254,13 +254,14 @@ export async function getGpuMetrics(force = false): Promise<GpuMetric[]> {
     for (const line of res.stdout.split('\n')) {
       const parts = line.split(',').map((s) => s.trim());
       if (parts.length < 5) continue;
+      const rawTemp = parts[5] ? Number(parts[5]) : Number.NaN;
       gpus.push({
         index: Number(parts[0]) || 0,
         name: parts[1] || 'GPU',
         utilPercent: Number(parts[2]) || 0,
         memUsedMiB: Number(parts[3]) || 0,
         memTotalMiB: Number(parts[4]) || 0,
-        tempC: parts[5] ? Number(parts[5]) : undefined,
+        tempC: Number.isFinite(rawTemp) ? rawTemp : undefined,
       });
     }
     return gpus;
@@ -336,7 +337,7 @@ async function getDiskMetrics(cwd: string, force = false): Promise<{ total?: num
       return cached.value;
     }
   }
-  const res = await safeExec('df', ['-k', cwd], 1500);
+  const res = await safeExec('df', ['-Pk', '--', cwd], 1500);
   if (!res.ok || !res.stdout) return {};
   const lines = res.stdout.split('\n');
   const dataLine = lines[lines.length - 1];
@@ -524,13 +525,14 @@ export function parseNvidiaSmiOutput(raw: string): { gpus: GpuMetric[]; processe
   for (const line of gpuPart.split('\n')) {
     const parts = line.split(',').map((s) => s.trim());
     if (parts.length < 5 || !/^\d+$/.test(parts[0] || '')) continue;
+    const rawTemp = parts[5] ? Number(parts[5]) : Number.NaN;
     gpus.push({
       index: Number(parts[0]) || 0,
       name: parts[1] || 'GPU',
       utilPercent: Number(parts[2]) || 0,
       memUsedMiB: Number(parts[3]) || 0,
       memTotalMiB: Number(parts[4]) || 0,
-      tempC: parts[5] ? Number(parts[5]) : undefined,
+      tempC: Number.isFinite(rawTemp) ? rawTemp : undefined,
     });
   }
   const processes: RemoteGpuProcess[] = [];
@@ -564,7 +566,7 @@ export async function getRemoteSshGpuStatus(alias: string, force = false): Promi
     const checkedAt = new Date().toISOString();
     const knownHosts = parseSshConfig();
     const allowed = knownHosts.some((h) => h.alias === alias);
-    if (!allowed || !/^[a-zA-Z0-9._-]+$/.test(alias)) {
+    if (!allowed || alias.startsWith('-') || !/^[a-zA-Z0-9._-]+$/.test(alias)) {
       return {
         alias,
         online: false,
@@ -586,6 +588,7 @@ export async function getRemoteSshGpuStatus(alias: string, force = false): Promi
         'ConnectTimeout=6',
         '-o',
         'StrictHostKeyChecking=accept-new',
+        '--',
         alias,
         remoteCmd,
       ],

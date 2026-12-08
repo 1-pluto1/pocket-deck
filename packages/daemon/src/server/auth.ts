@@ -13,12 +13,20 @@ export function resolveClientIp(
   trustProxy = process.env.POCKET_DECK_TRUST_PROXY === '1',
 ): string {
   if (trustProxy || isLoopbackAddress(remoteAddress)) {
+    const cfRay = headers['cf-ray'];
     const cfIp = headers['cf-connecting-ip'];
-    if (typeof cfIp === 'string' && cfIp.trim()) return cfIp.trim().slice(0, 128);
+    if (typeof cfRay === 'string' && cfRay.trim() && typeof cfIp === 'string' && cfIp.trim()) {
+      return cfIp.trim().slice(0, 128);
+    }
     const xff = headers['x-forwarded-for'];
-    if (typeof xff === 'string' && xff.trim()) {
-      const first = xff.split(',')[0]?.trim();
-      if (first) return first.slice(0, 128);
+    const xffRaw = Array.isArray(xff) ? xff.join(',') : xff;
+    if (typeof xffRaw === 'string' && xffRaw.trim()) {
+      const entries = xffRaw
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const rightmost = entries[entries.length - 1];
+      if (rightmost) return rightmost.slice(0, 128);
     }
   }
   return remoteAddress || 'unknown';

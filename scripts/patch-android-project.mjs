@@ -7,6 +7,7 @@
  *   3. Native Android back-gesture integration with PocketDeck's SPA back stack
  *   4. WebView textZoom lock (100%) & overscroll disable for crisp mobile layout
  *   5. Pluto sketch-paper VectorDrawable adaptive launcher icon & splash background
+ *   6. Root package.json version -> Android versionCode / versionName sync
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -320,4 +321,43 @@ if (fs.existsSync(stylesPath)) {
   fs.mkdirSync(nightStylesDir, { recursive: true });
   fs.writeFileSync(path.join(nightStylesDir, 'styles.xml'), styles.replace(/#FAF6F3/g, '#17171C'), 'utf8');
   console.log('[patch-android] Updated light & dark styles.xml launch backgrounds');
+}
+
+// 5. Sync Android versionCode & versionName from root package.json
+const rootPkgPath = path.join(repoRoot, 'package.json');
+let appVersion = '0.0.1';
+try {
+  const rootPkg = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
+  if (typeof rootPkg.version === 'string' && rootPkg.version.trim()) {
+    appVersion = rootPkg.version.trim();
+  }
+} catch {
+  // Keep fallback version
+}
+
+function computeVersionCode(version) {
+  const match = String(version).match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return 1;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  const code = major * 10000 + minor * 100 + patch;
+  return Number.isSafeInteger(code) && code > 0 ? code : 1;
+}
+
+const versionCode = computeVersionCode(appVersion);
+const buildGradlePath = path.join(androidDir, 'app/build.gradle');
+if (fs.existsSync(buildGradlePath)) {
+  let gradle = fs.readFileSync(buildGradlePath, 'utf8');
+  const escapedVersionName = appVersion.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  if (/\bversionCode\s*=?\s*\d+/.test(gradle)) {
+    gradle = gradle.replace(/\bversionCode\s*=?\s*\d+/, `versionCode ${versionCode}`);
+  }
+  if (/\bversionName\s*=?\s*["'][^"']*["']/.test(gradle)) {
+    gradle = gradle.replace(/\bversionName\s*=?\s*["'][^"']*["']/, `versionName "${escapedVersionName}"`);
+  }
+  fs.writeFileSync(buildGradlePath, gradle, 'utf8');
+  console.log(
+    `[patch-android] Synced app/build.gradle versionName="${appVersion}" versionCode=${versionCode}`,
+  );
 }

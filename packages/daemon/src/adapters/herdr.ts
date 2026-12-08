@@ -66,26 +66,34 @@ async function execHerdr(
   }
 }
 
-function extractHerdrError(stdout: string, stderr: string): string | undefined {
-  for (const raw of [stdout, stderr]) {
-    if (!raw) continue;
-    try {
-      const parsed = JSON.parse(raw) as { error?: { code?: string; message?: string } | string };
-      if (parsed && typeof parsed === 'object' && parsed.error) {
-        if (typeof parsed.error === 'string') return parsed.error;
-        if (typeof parsed.error.message === 'string') return parsed.error.message;
-        if (typeof parsed.error.code === 'string') return parsed.error.code;
+export function extractJsonError(raw: string): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as { error?: { code?: string; message?: string } | string };
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.error) {
+      if (typeof parsed.error === 'string') return parsed.error;
+      if (typeof parsed.error === 'object') {
+        if (typeof parsed.error.message === 'string' && parsed.error.message) return parsed.error.message;
+        if (typeof parsed.error.code === 'string' && parsed.error.code) return parsed.error.code;
       }
-    } catch {
-      // Not JSON
+      return 'herdr returned error';
     }
+  } catch {
+    // Not JSON
   }
+  return undefined;
+}
+
+export function extractHerdrError(stdout: string, stderr: string, ok = false): string | undefined {
+  const jsonErr = extractJsonError(stdout) ?? extractJsonError(stderr);
+  if (jsonErr) return jsonErr;
+  if (ok) return undefined;
   return stderr || stdout || undefined;
 }
 
 function validateTarget(target: string): string | null {
   const trimmed = target.trim();
-  if (!trimmed || !HERDR_TARGET_RE.test(trimmed)) {
+  if (!trimmed || trimmed.startsWith('-') || !HERDR_TARGET_RE.test(trimmed)) {
     return null;
   }
   return trimmed;
@@ -447,13 +455,14 @@ export async function sendHerdrPrompt(
     return { ok: false, output: '', error: 'Prompt text cannot be empty' };
   }
 
+  // herdr uses a positional-first parser (does not accept `--` before <TARGET>/<TEXT>)
   const res = await execHerdr(['agent', 'prompt', safeTarget, text], 5000);
   if (res.notFound) {
     return { ok: false, output: '', error: 'herdr CLI not available' };
   }
-  const err = extractHerdrError(res.stdout, res.stderr);
-  const hasJsonErr = res.stdout.includes('"error"') && Boolean(err);
-  if (!res.ok || hasJsonErr) {
+  const jsonErr = extractJsonError(res.stdout);
+  if (!res.ok || jsonErr) {
+    const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
     return { ok: false, output: res.stdout, error: err || 'herdr agent prompt failed' };
   }
   invalidateHerdrStatusCache();
@@ -545,9 +554,9 @@ export async function sendHerdrKeys(
   if (res.notFound) {
     return { ok: false, output: '', error: 'herdr CLI not available' };
   }
-  const err = extractHerdrError(res.stdout, res.stderr);
-  const hasJsonErr = res.stdout.includes('"error"') && Boolean(err);
-  if (!res.ok || hasJsonErr) {
+  const jsonErr = extractJsonError(res.stdout);
+  if (!res.ok || jsonErr) {
+    const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
     return { ok: false, output: res.stdout, error: err || 'herdr agent send-keys failed' };
   }
   invalidateHerdrStatusCache();
@@ -570,9 +579,9 @@ export async function sendHerdrText(
   if (res.notFound) {
     return { ok: false, output: '', error: 'herdr CLI not available' };
   }
-  const err = extractHerdrError(res.stdout, res.stderr);
-  const hasJsonErr = res.stdout.includes('"error"') && Boolean(err);
-  if (!res.ok || hasJsonErr) {
+  const jsonErr = extractJsonError(res.stdout);
+  if (!res.ok || jsonErr) {
+    const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
     return { ok: false, output: res.stdout, error: err || 'herdr pane send-text failed' };
   }
   invalidateHerdrStatusCache();
@@ -596,12 +605,12 @@ export async function readHerdrAgentOutput(
   if (res.notFound) {
     return { ok: false, text: '', source, error: 'herdr CLI not available' };
   }
-  const err = extractHerdrError(res.stdout, res.stderr);
-  const hasJsonErr = res.stdout.includes('"error"') && Boolean(err);
-  if (!res.ok || hasJsonErr) {
+  const jsonErr = extractJsonError(res.stdout);
+  if (!res.ok || jsonErr) {
     if (source === 'visible') {
       return readHerdrAgentOutput(target, safeLines, 'recent');
     }
+    const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
     return { ok: false, text: '', source, error: err || 'herdr agent read failed' };
   }
   return { ok: true, text: stripTerminalEscapes(res.stdout), source };
@@ -634,8 +643,9 @@ export async function spawnHerdrAgent(req: SpawnHerdrAgentRequest): Promise<Spaw
   if (createRes.notFound) {
     return { ok: false, error: 'herdr CLI not available' };
   }
-  const createErr = extractHerdrError(createRes.stdout, createRes.stderr);
-  if (!createRes.ok || (createRes.stdout.includes('"error"') && createErr)) {
+  const createJsonErr = extractJsonError(createRes.stdout);
+  if (!createRes.ok || createJsonErr) {
+    const createErr = createJsonErr || extractHerdrError(createRes.stdout, createRes.stderr, createRes.ok);
     return { ok: false, error: createErr || 'Failed to create Herdr workspace' };
   }
 
@@ -662,9 +672,23 @@ export async function spawnHerdrAgent(req: SpawnHerdrAgentRequest): Promise<Spaw
     ['agent', 'start', agentName, '--kind', req.kind, '--pane', paneId, '--timeout', '35000'],
     40000,
   );
-  const startErr = extractHerdrError(startRes.stdout, startRes.stderr);
-  if (!startRes.ok && startErr && !startErr.includes('agent_not_ready')) {
-    return { ok: false, paneId, workspaceId, agentName, error: startErr };
+  if (startRes.notFound) {
+    return { ok: false, paneId, workspaceId, agentName, error: 'herdr CLI not available' };
+  }
+  const startJsonErr = extractJsonError(startRes.stdout) ?? extractJsonError(startRes.stderr);
+  const startErr = startJsonErr || extractHerdrError(startRes.stdout, startRes.stderr, startRes.ok);
+  const isNotReady =
+    startRes.stdout.includes('agent_not_ready') ||
+    startRes.stderr.includes('agent_not_ready') ||
+    Boolean(startErr?.includes('agent_not_ready'));
+  if ((!startRes.ok || startJsonErr) && !isNotReady) {
+    return {
+      ok: false,
+      paneId,
+      workspaceId,
+      agentName,
+      error: startErr || 'herdr agent start failed',
+    };
   }
 
   invalidateHerdrStatusCache();
@@ -690,8 +714,9 @@ export async function spawnHerdrShell(
   if (createRes.notFound) {
     return { ok: false, error: 'herdr CLI not available' };
   }
-  const createErr = extractHerdrError(createRes.stdout, createRes.stderr);
-  if (!createRes.ok || (createRes.stdout.includes('"error"') && createErr)) {
+  const createJsonErr = extractJsonError(createRes.stdout);
+  if (!createRes.ok || createJsonErr) {
+    const createErr = createJsonErr || extractHerdrError(createRes.stdout, createRes.stderr, createRes.ok);
     return { ok: false, error: createErr || 'Failed to create Herdr shell workspace' };
   }
 
@@ -731,8 +756,9 @@ export async function closeHerdrPane(paneId: string): Promise<{ ok: boolean; err
   if (res.notFound) {
     return { ok: false, error: 'herdr CLI not available' };
   }
-  const err = extractHerdrError(res.stdout, res.stderr);
-  if (!res.ok || (res.stdout.includes('"error"') && err)) {
+  const jsonErr = extractJsonError(res.stdout);
+  if (!res.ok || jsonErr) {
+    const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
     return { ok: false, error: err || 'herdr pane close failed' };
   }
   invalidateHerdrStatusCache();

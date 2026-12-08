@@ -82,8 +82,11 @@ export function PairingSheet({
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const scanSessionRef = useRef(0);
 
   const stopCamera = () => {
+    scanSessionRef.current += 1;
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -94,14 +97,26 @@ export function PairingSheet({
       }
       streamRef.current = null;
     }
-    setScanning(false);
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    if (mountedRef.current) {
+      setScanning(false);
+    }
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+      mountedRef.current = false;
+      scanSessionRef.current += 1;
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
       if (streamRef.current) {
         for (const track of streamRef.current.getTracks()) track.stop();
+        streamRef.current = null;
       }
     };
   }, []);
@@ -127,6 +142,8 @@ export function PairingSheet({
   };
 
   const startQrScan = async () => {
+    stopCamera();
+    const sessionId = ++scanSessionRef.current;
     setScanError(null);
     const DetectorCtor = (
       window as unknown as { BarcodeDetector?: new (opts?: { formats?: string[] }) => BarcodeDetectorLike }
@@ -144,10 +161,15 @@ export function PairingSheet({
         video: { facingMode: 'environment' },
         audio: false,
       });
+      if (!mountedRef.current || scanSessionRef.current !== sessionId) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
       streamRef.current = stream;
       setScanning(true);
 
       requestAnimationFrame(() => {
+        if (!mountedRef.current || scanSessionRef.current !== sessionId) return;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           videoRef.current.play().catch(() => {});
@@ -156,12 +178,26 @@ export function PairingSheet({
 
       const detector = DetectorCtor ? new DetectorCtor({ formats: ['qr_code'] }) : null;
       const jsQRDecoder = detector ? null : (await import('jsqr')).default;
+      if (!mountedRef.current || scanSessionRef.current !== sessionId) {
+        for (const track of stream.getTracks()) track.stop();
+        if (streamRef.current === stream) {
+          streamRef.current = null;
+        }
+        return;
+      }
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       let lastScanTs = 0;
 
       const tick = async () => {
-        if (!videoRef.current || !streamRef.current) return;
+        if (
+          !mountedRef.current ||
+          scanSessionRef.current !== sessionId ||
+          !videoRef.current ||
+          !streamRef.current
+        ) {
+          return;
+        }
         const video = videoRef.current;
         const now = performance.now();
         if (video.readyState >= 2 && video.videoWidth > 0 && now - lastScanTs > 120) {
@@ -169,6 +205,7 @@ export function PairingSheet({
           try {
             if (detector) {
               const barcodes = await detector.detect(video);
+              if (!mountedRef.current || scanSessionRef.current !== sessionId) return;
               for (const code of barcodes) {
                 if (code.rawValue && applyPairingText(code.rawValue)) {
                   stopCamera();
@@ -195,6 +232,9 @@ export function PairingSheet({
             // continue scanning
           }
         }
+        if (!mountedRef.current || scanSessionRef.current !== sessionId || !streamRef.current) {
+          return;
+        }
         rafRef.current = requestAnimationFrame(() => {
           void tick();
         });
@@ -203,6 +243,7 @@ export function PairingSheet({
         void tick();
       });
     } catch (err) {
+      if (!mountedRef.current || scanSessionRef.current !== sessionId) return;
       stopCamera();
       setScanError(
         err instanceof Error ? `相机开启失败: ${err.message}` : '无法访问摄像头，请检查权限或粘贴配对链接',

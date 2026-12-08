@@ -14,7 +14,7 @@ import type { HerdrAgentInfo, HerdrStatus, ServerInfo, ServerProfile } from '@po
 import { useAndroidBack } from './lib/android-bridge';
 import { DEMO_SERVER_PROFILE, isDemoMode } from './lib/demo-mode';
 import { PocketDeckApi, detectSameOriginBaseUrl, parsePairingUri, probeHealth } from './lib/api';
-import { notifyAgentEvent } from './lib/notifications';
+import { isNativePlatform, notifyAgentEvent } from './lib/notifications';
 import {
   evaluateHerdrNotificationEvents,
   evaluateSystemHealthAlerts,
@@ -32,6 +32,8 @@ import {
   loadLocalNotifyPrefs,
   loadSelectedCwd,
   loadServers,
+  normalizeBaseUrl,
+  pickFallbackNodeName,
   removeServer,
   renameServer,
   saveActiveServerId,
@@ -103,9 +105,41 @@ export function App() {
   useEffect(() => {
     if (typeof window === 'undefined' || window.PocketDeckAndroid || !window.visualViewport) return;
     const vv = window.visualViewport;
+    let lastWidth = window.innerWidth;
     let maxHeight = window.innerHeight;
+    let focusOutRaf: number | null = null;
+
+    const isTextInputFocused = () => {
+      const el = document.activeElement;
+      if (!el || !(el instanceof HTMLElement)) return false;
+      if (el.isContentEditable) return true;
+      if (el.tagName === 'TEXTAREA') return true;
+      if (el.tagName === 'INPUT') {
+        const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+        return ![
+          'checkbox',
+          'radio',
+          'button',
+          'submit',
+          'reset',
+          'range',
+          'file',
+          'color',
+          'hidden',
+        ].includes(type);
+      }
+      return false;
+    };
+
     const onResize = () => {
-      maxHeight = Math.max(maxHeight, window.innerHeight);
+      const widthChanged = window.innerWidth !== lastWidth;
+      const viewportAligned = Math.abs(window.innerHeight - vv.height) <= 24;
+      if (widthChanged || (viewportAligned && !isTextInputFocused())) {
+        lastWidth = window.innerWidth;
+        maxHeight = window.innerHeight;
+      } else {
+        maxHeight = Math.max(maxHeight, window.innerHeight);
+      }
       const imeOpen = maxHeight - vv.height > 150;
       document.documentElement.dataset.imeOpen = imeOpen ? '1' : '0';
       const rootEl = document.getElementById('root');
@@ -120,9 +154,23 @@ export function App() {
         window.scrollTo(0, 0);
       }
     };
+
+    const onFocusOut = () => {
+      if (focusOutRaf !== null) cancelAnimationFrame(focusOutRaf);
+      focusOutRaf = requestAnimationFrame(() => {
+        focusOutRaf = null;
+        onResize();
+      });
+    };
+
     vv.addEventListener('resize', onResize);
+    window.addEventListener('resize', onResize);
+    document.addEventListener('focusout', onFocusOut);
     return () => {
+      if (focusOutRaf !== null) cancelAnimationFrame(focusOutRaf);
       vv.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('focusout', onFocusOut);
       delete document.documentElement.dataset.imeOpen;
       const rootEl = document.getElementById('root');
       if (rootEl) rootEl.style.height = '';
@@ -136,9 +184,18 @@ export function App() {
     return () => window.removeEventListener('pocketdeck:sw-updated', onSwUpdated);
   }, []);
 
-  // Clicking an Edge PWA system notification focuses the app and deep-links straight to the agent
+  // Clicking an Edge PWA or desktop Notification focuses the app and deep-links straight to the agent
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onOpenAgentEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ agentTarget?: string }>).detail;
+      if (detail?.agentTarget) {
+        setPendingAgentTarget(detail.agentTarget);
+        setActiveTab('chat');
+      }
+    };
+    window.addEventListener('pocketdeck:open-agent', onOpenAgentEvent);
+
+    const hasSw = typeof navigator !== 'undefined' && 'serviceWorker' in navigator;
     const onSwMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; agentTarget?: string } | null;
       if (data?.type === 'pocketdeck:open-agent' && data.agentTarget) {
@@ -146,8 +203,15 @@ export function App() {
         setActiveTab('chat');
       }
     };
-    navigator.serviceWorker.addEventListener('message', onSwMessage);
-    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    if (hasSw) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+    return () => {
+      window.removeEventListener('pocketdeck:open-agent', onOpenAgentEvent);
+      if (hasSw) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+    };
   }, []);
 
   const [terminalMounted, setTerminalMounted] = useState(false);
@@ -167,6 +231,12 @@ export function App() {
       setToast(null);
       toastTimerRef.current = null;
     }, 2200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
@@ -255,10 +325,12 @@ export function App() {
     return servers.find((s) => s.id === activeServerId) ?? servers[0] ?? null;
   }, [servers, activeServerId]);
 
+  const activeServerBaseUrl = activeServer?.baseUrl;
+  const activeServerToken = activeServer?.token;
   const api = useMemo(() => {
-    if (!activeServer) return null;
-    return new PocketDeckApi(activeServer.baseUrl, activeServer.token);
-  }, [activeServer]);
+    if (!activeServerBaseUrl || activeServerToken === undefined) return null;
+    return new PocketDeckApi(activeServerBaseUrl, activeServerToken);
+  }, [activeServerBaseUrl, activeServerToken]);
 
   // Keep terminal mounted once visited so switching tabs preserves PTY state
   useEffect(() => {
@@ -284,11 +356,11 @@ export function App() {
   const handleChangeCwd = useCallback(
     (cwd: string) => {
       setActiveCwd(cwd);
-      if (activeServer) {
+      if (activeServer && !demoMode) {
         saveSelectedCwd(cwd, activeServer.id);
       }
     },
-    [activeServer],
+    [activeServer, demoMode],
   );
 
   const refreshServerInfo = useCallback(
@@ -319,7 +391,13 @@ export function App() {
           !isMachineIpLike(info.alias) &&
           (isMachineIpLike(activeServer.name) || activeServer.name === info.hostname)
         ) {
-          setServers(renameServer(activeServer.id, info.alias));
+          if (demoMode) {
+            setServers((prev) =>
+              prev.map((srv) => (srv.id === activeServer.id ? { ...srv, name: info.alias! } : srv)),
+            );
+          } else {
+            setServers(renameServer(activeServer.id, info.alias));
+          }
         }
         const workspaceCtx = {
           defaultCwd: info.defaultCwd,
@@ -332,7 +410,7 @@ export function App() {
         if (!savedCwd || isStaleWorkspacePath(savedCwd, workspaceCtx)) {
           const fallbackCwd = info.herdr.agents[0]?.cwd || info.defaultCwd;
           setActiveCwd(fallbackCwd);
-          if (activeServer) saveSelectedCwd(fallbackCwd, activeServer.id);
+          if (activeServer && !demoMode) saveSelectedCwd(fallbackCwd, activeServer.id);
         }
       } catch (err) {
         setOnlineState('offline');
@@ -361,7 +439,7 @@ export function App() {
         }
       }
     },
-    [api, activeServer, dispatchHerdrTransitions],
+    [api, activeServer, demoMode, dispatchHerdrTransitions],
   );
 
   const handleRefreshServerInfoForce = useCallback(() => refreshServerInfo(true), [refreshServerInfo]);
@@ -403,11 +481,18 @@ export function App() {
       const next = await api.getHerdrStatus();
       consecutiveOfflineRef.current = 0;
       wasOnlineRef.current = true;
+      setOnlineState('online');
+      setOfflineDiag(null);
       setHerdrStatus(next);
       dispatchHerdrTransitions(next.agents);
       void syncExternalNotifyInbox(next.notifyEventSeq);
-    } catch {
+    } catch (err) {
       consecutiveOfflineRef.current += 1;
+      if (consecutiveOfflineRef.current >= 3) {
+        setOnlineState('offline');
+        const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
+        setOfflineDiag(diagnoseConnectionError(err, label));
+      }
       const now = Date.now();
       if (
         wasOnlineRef.current &&
@@ -440,14 +525,16 @@ export function App() {
     let lastBgPollTs = 0;
     const herdrTimer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) {
-        // When backgrounded, only do gentle 15s checks if the user explicitly enabled & granted
-        // browser/PWA system notifications so background status transitions can fire alerts.
+        // When backgrounded, only do gentle 15s checks if the user explicitly enabled
+        // native local notifications or granted browser/PWA system notifications so
+        // background status transitions can fire alerts.
         const prefs = loadLocalNotifyPrefs();
         const canNotifyBg =
           prefs.enabled &&
-          typeof window !== 'undefined' &&
-          'Notification' in window &&
-          Notification.permission === 'granted';
+          (isNativePlatform() ||
+            (typeof window !== 'undefined' &&
+              'Notification' in window &&
+              Notification.permission === 'granted'));
         if (!canNotifyBg) return;
         const now = Date.now();
         if (now - lastBgPollTs < 15_000) return;
@@ -463,23 +550,32 @@ export function App() {
       if (now - lastWakeTs < 1500) return;
       lastWakeTs = now;
       void refreshServerInfo();
+      void refreshHerdr();
     };
     window.addEventListener('focus', onWake);
     window.addEventListener('online', onWake);
     document.addEventListener('visibilitychange', onWake);
 
+    let cancelled = false;
     let netSub: { remove: () => Promise<void> } | null = null;
     void Network.addListener('networkStatusChange', (status) => {
+      if (cancelled) return;
       if (status.connected) {
         void refreshServerInfo();
+        void refreshHerdr();
       }
     })
       .then((handle) => {
+        if (cancelled) {
+          void handle.remove().catch(() => {});
+          return;
+        }
         netSub = handle;
       })
       .catch(() => {});
 
     return () => {
+      cancelled = true;
       clearInterval(herdrTimer);
       window.removeEventListener('focus', onWake);
       window.removeEventListener('online', onWake);
@@ -495,6 +591,36 @@ export function App() {
     token: string;
     tailscaleIp?: string;
   }) => {
+    if (demoMode) {
+      const normalizedUrl = normalizeBaseUrl(profile.baseUrl);
+      const existing = servers.find(
+        (s) => (profile.id && s.id === profile.id) || s.baseUrl === normalizedUrl,
+      );
+      const id =
+        existing?.id ||
+        profile.id ||
+        `demo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const nextProfile: ServerProfile = {
+        id,
+        name: pickFallbackNodeName({ typed: profile.name, baseUrl: normalizedUrl }),
+        baseUrl: normalizedUrl,
+        token: profile.token.trim(),
+        tailscaleIp: profile.tailscaleIp?.trim() || existing?.tailscaleIp,
+        lastConnectedAt: new Date().toISOString(),
+      };
+      setServers((prev) => {
+        const idx = prev.findIndex((s) => s.id === id || s.baseUrl === normalizedUrl);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = nextProfile;
+          return next;
+        }
+        return [nextProfile, ...prev];
+      });
+      setActiveServerId(id);
+      setQueryPair(null);
+      return;
+    }
     const res = upsertServer(profile);
     setServers(res.servers);
     setActiveServerId(res.activeId);
@@ -502,6 +628,12 @@ export function App() {
   };
 
   const handleDeleteServer = (id: string) => {
+    if (demoMode) {
+      const next = servers.filter((s) => s.id !== id);
+      setServers(next);
+      setActiveServerId((cur) => (cur === id ? (next[0]?.id ?? null) : cur));
+      return;
+    }
     const res = removeServer(id);
     setServers(res.servers);
     setActiveServerId(res.activeId);
@@ -511,7 +643,7 @@ export function App() {
     async (id: string, nextAlias: string) => {
       const clean = nextAlias.trim();
       if (!clean) return;
-      if (demoMode && id === DEMO_SERVER_PROFILE.id) {
+      if (demoMode) {
         setServers((prev) => prev.map((srv) => (srv.id === id ? { ...srv, name: clean } : srv)));
       } else {
         setServers(renameServer(id, clean));
@@ -533,7 +665,9 @@ export function App() {
   );
 
   const handleSelectServer = (id: string) => {
-    saveActiveServerId(id);
+    if (!demoMode) {
+      saveActiveServerId(id);
+    }
     setActiveServerId(id);
   };
 
@@ -692,7 +826,7 @@ export function App() {
         {toast && (
           <div
             key={toast.id}
-            className="pd-toast pointer-events-none fixed top-3.5 left-1/2 z-50 max-w-[88vw] truncate rounded-full border border-[var(--border)] bg-[var(--entry)] px-3.5 py-1.5 text-xs font-medium text-[var(--primary)] shadow-md"
+            className="pd-toast pointer-events-none fixed top-[calc(env(safe-area-inset-top,0px)+14px)] left-1/2 z-50 max-w-[88vw] truncate rounded-full border border-[var(--border)] bg-[var(--entry)] px-3.5 py-1.5 text-xs font-medium text-[var(--primary)] shadow-md"
           >
             {toast.text}
           </div>

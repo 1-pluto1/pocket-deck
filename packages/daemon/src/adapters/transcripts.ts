@@ -15,11 +15,13 @@ const SAFE_NATIVE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const MAX_DISCOVERY_READ_BYTES = 512 * 1024;
 const MAX_SUBAGENT_HEADER_BYTES = 64 * 1024;
 const MAX_SUBAGENT_PARENT_TAIL_BYTES = 256 * 1024;
-const MAX_SUBAGENT_CHILD_TAIL_BYTES = 32 * 1024;
+const MAX_SUBAGENT_CHILD_TAIL_BYTES = 128 * 1024;
 const MAX_SUBAGENT_RESOLVE_DEPTH = 5;
 const DEFAULT_SUBAGENT_ACTIVE_MAX_AGE_MS = 10 * 60 * 1000;
 const AGY_SUBAGENT_SENDER_RE = /\[Message\][^\n]*?\bsender=([a-zA-Z0-9][a-zA-Z0-9._-]{3,127})\b/;
 const AGY_SUBAGENT_SPAWN_RE = /"conversationId"\s*:\s*"([a-zA-Z0-9][a-zA-Z0-9._-]{3,127})"/;
+const AGY_SUBAGENT_SENDER_GLOBAL_RE = new RegExp(AGY_SUBAGENT_SENDER_RE.source, 'g');
+const AGY_SUBAGENT_SPAWN_GLOBAL_RE = new RegExp(AGY_SUBAGENT_SPAWN_RE.source, 'g');
 
 function isSafeNativeSessionId(id: string): boolean {
   return Boolean(id) && SAFE_NATIVE_ID_RE.test(id) && !id.includes('..');
@@ -536,17 +538,22 @@ function readAgyParentSubagentStates(
       } else if (type === 'GENERIC') {
         const content = asString(d.content) ?? '';
         if (content.includes('conversationId')) {
-          const match = content.match(AGY_SUBAGENT_SPAWN_RE);
-          if (match?.[1] && match[1] !== parentSessionId && isSafeNativeSessionId(match[1])) {
-            subagentState.set(match[1], 'running');
+          for (const match of content.matchAll(AGY_SUBAGENT_SPAWN_GLOBAL_RE)) {
+            const spawnedId = match[1];
+            if (spawnedId && spawnedId !== parentSessionId && isSafeNativeSessionId(spawnedId)) {
+              subagentState.set(spawnedId, 'running');
+            }
           }
         }
       } else if (type === 'SYSTEM_MESSAGE') {
         const source = asString(d.source);
         if (!source || source === 'SYSTEM') {
-          const match = (asString(d.content) ?? '').match(AGY_SUBAGENT_SENDER_RE);
-          if (match?.[1] && isSafeNativeSessionId(match[1])) {
-            subagentState.set(match[1], 'done');
+          const content = asString(d.content) ?? '';
+          for (const match of content.matchAll(AGY_SUBAGENT_SENDER_GLOBAL_RE)) {
+            const senderId = match[1];
+            if (senderId && isSafeNativeSessionId(senderId)) {
+              subagentState.set(senderId, 'done');
+            }
           }
         }
       }
@@ -1592,6 +1599,7 @@ interface PeekCacheEntry {
 
 const peekCache = new Map<string, PeekCacheEntry>();
 const MAX_PEEK_TAIL_BYTES = 64 * 1024;
+const MAX_TAIL_RETRY_BYTES = 512 * 1024;
 
 function readBoundedTail(filePath: string, maxBytes = MAX_PEEK_TAIL_BYTES): string {
   const stat = fs.statSync(filePath);
@@ -1600,12 +1608,29 @@ function readBoundedTail(filePath: string, maxBytes = MAX_PEEK_TAIL_BYTES): stri
   }
   const fd = fs.openSync(filePath, 'r');
   try {
-    const buf = Buffer.allocUnsafe(maxBytes);
-    const read = fs.readSync(fd, buf, 0, maxBytes, stat.size - maxBytes);
-    const text = trimIncompleteUtf8Tail(buf.subarray(0, read)).toString('utf8');
-    // Skip partial first line when reading from middle of file
-    const firstNl = text.indexOf('\n');
-    return firstNl >= 0 ? text.slice(firstNl + 1) : text;
+    let curBytes = maxBytes;
+    const maxRetryBytes = Math.max(maxBytes, MAX_TAIL_RETRY_BYTES);
+    while (true) {
+      const sizeToRead = Math.min(stat.size, curBytes);
+      const offset = stat.size - sizeToRead;
+      const buf = Buffer.allocUnsafe(sizeToRead);
+      const read = fs.readSync(fd, buf, 0, sizeToRead, offset);
+      const text = trimIncompleteUtf8Tail(buf.subarray(0, read)).toString('utf8');
+      if (offset === 0) {
+        return text;
+      }
+      // Skip partial first line when reading from middle of file
+      const firstNl = text.indexOf('\n');
+      const afterFirstNl = firstNl >= 0 ? text.slice(firstNl + 1) : '';
+      if (afterFirstNl.trim().length > 0) {
+        return afterFirstNl;
+      }
+      // Final JSONL line exceeded curBytes (no preceding newline inside window); retry up to cap
+      if (curBytes >= stat.size || curBytes >= maxRetryBytes) {
+        return text;
+      }
+      curBytes = Math.min(stat.size, Math.min(maxRetryBytes, curBytes * 2));
+    }
   } finally {
     fs.closeSync(fd);
   }

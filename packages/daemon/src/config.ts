@@ -183,8 +183,9 @@ export function loadConfig(
     feedUrl: envUsageUrl || savedUsageUrl,
   };
 
-  const snippets: Snippet[] =
-    Array.isArray(saved.snippets) && saved.snippets.length > 0 ? saved.snippets : DEFAULT_SNIPPETS;
+  const snippets: Snippet[] = Array.isArray(saved.snippets)
+    ? saved.snippets
+    : DEFAULT_SNIPPETS.map((s) => ({ ...s }));
 
   const config: DaemonConfig = {
     host,

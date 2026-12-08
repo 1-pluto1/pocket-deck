@@ -79,7 +79,7 @@ describe('Interactive Live Demo Mode runtime', () => {
 
     const health = await api.health();
     expect(health.ok).toBe(true);
-    expect(health.version).toBe('0.3.0');
+    expect(health.version).toBe('0.3.1');
     expect(health.hostname).toBe('tokyo-demo-box');
     expect(health.alias).toBe('Dev Box (Demo)');
     expect(health.latencyMs).toBeGreaterThanOrEqual(1);
@@ -257,6 +257,8 @@ describe('Interactive Live Demo Mode runtime', () => {
 
     const aliasRes = await api.updateNodeAlias('Tokyo Lab (Demo)');
     expect(aliasRes.alias).toBe('Tokyo Lab (Demo)');
+    const clearedAlias = await api.updateNodeAlias('');
+    expect(clearedAlias).toEqual({ ok: true, alias: '' });
 
     const sessions = await api.listSessions();
     expect(sessions.length).toBeGreaterThanOrEqual(1);
@@ -357,5 +359,68 @@ describe('Interactive Live Demo Mode runtime', () => {
     expect(received.filter((m) => m.type === 'event').length).toBeGreaterThanOrEqual(3);
 
     ws.close();
+  });
+
+  it('supports POST /api/notify/event, GET /api/notify/events, and notifyEventSeq on /api/herdr/status', async () => {
+    installDemoRuntime();
+    const api = createDemoApi();
+
+    const herdrBefore = await api.getHerdrStatus();
+    expect(herdrBefore.notifyEventSeq).toBe(0);
+
+    const initialEvents = await api.getNotifyEvents(0);
+    expect(initialEvents).toEqual({ latestId: 0, events: [] });
+
+    const badRes = await fetch(`${DEMO_BASE_URL}/api/notify/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(badRes.status).toBe(400);
+
+    const pushRes = await fetch(`${DEMO_BASE_URL}/api/notify/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'eval-runner',
+        reason: '评测完成',
+        summary: 'pass@1 = 94.2%',
+        level: 'ok',
+        source: 'ci-bot',
+        agentTarget: 'w1:p1',
+      }),
+    });
+    expect(pushRes.status).toBe(201);
+    const pushed = (await pushRes.json()) as {
+      ok: boolean;
+      event: {
+        id: number;
+        title: string;
+        reason?: string;
+        summary?: string;
+        level: string;
+        agentTarget?: string;
+      };
+      external: unknown[];
+    };
+    expect(pushed.ok).toBe(true);
+    expect(pushed.event.id).toBe(1);
+    expect(pushed.event.title).toBe('eval-runner');
+    expect(pushed.event.reason).toBe('评测完成');
+    expect(pushed.event.summary).toBe('pass@1 = 94.2%');
+    expect(pushed.event.level).toBe('ok');
+    expect(pushed.event.agentTarget).toBe('w1:p1');
+    expect(pushed.external.length).toBeGreaterThan(0);
+
+    const herdrAfter = await api.getHerdrStatus();
+    expect(herdrAfter.notifyEventSeq).toBe(1);
+
+    const eventsAfter0 = await api.getNotifyEvents(0);
+    expect(eventsAfter0.latestId).toBe(1);
+    expect(eventsAfter0.events).toHaveLength(1);
+    expect(eventsAfter0.events[0]?.id).toBe(1);
+
+    const eventsAfter1 = await api.getNotifyEvents(1);
+    expect(eventsAfter1).toEqual({ latestId: 1, events: [] });
   });
 });

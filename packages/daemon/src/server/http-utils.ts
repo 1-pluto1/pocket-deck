@@ -59,7 +59,7 @@ export async function buildPairingInfo(
     hostname: info.hostname,
     ...(config.nodeName?.trim() ? { alias: config.nodeName.trim() } : {}),
     token: config.authToken,
-    localUrl: `http://127.0.0.1:${port}`,
+    localUrl,
     tailscaleIpUrl,
     tailscaleDnsUrl,
     pairingUri,

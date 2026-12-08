@@ -92,8 +92,9 @@ export function startHerdrNotificationWatcher(config: DaemonConfig): () => void 
       config.notify.notifyOnComplete
     ) {
       void (async () => {
+        const normalizedAgent = agent.agent.toLowerCase();
         const engine: 'agy' | 'claude' | 'codex' =
-          agent.agent === 'claude' || agent.agent === 'codex' ? agent.agent : 'agy';
+          normalizedAgent === 'claude' || normalizedAgent === 'codex' ? normalizedAgent : 'agy';
         let summaryText = '';
         let toolCount = 0;
         if (agent.nativeSessionId) {

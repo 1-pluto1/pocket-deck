@@ -93,7 +93,7 @@ export class SessionStore {
       title: patch.title !== undefined ? patch.title.trim() || existing.title : existing.title,
       mode: patch.mode ?? existing.mode,
       model: patch.model !== undefined ? patch.model.trim() || undefined : existing.model,
-      cwd: patch.cwd !== undefined ? path.resolve(patch.cwd) : existing.cwd,
+      cwd: patch.cwd !== undefined && patch.cwd.trim() ? path.resolve(patch.cwd) : existing.cwd,
       status: patch.status ?? existing.status,
       nativeSessionId: patch.nativeSessionId ?? existing.nativeSessionId,
       lastPreview: patch.lastPreview ?? existing.lastPreview,
@@ -110,7 +110,11 @@ export class SessionStore {
     this.persistSessions();
     const fp = this.eventPath(id);
     if (fs.existsSync(fp)) {
-      fs.unlinkSync(fp);
+      try {
+        fs.unlinkSync(fp);
+      } catch {
+        // Ignore ENOENT race if already removed
+      }
     }
     return true;
   }
@@ -152,6 +156,7 @@ export class SessionStore {
   }
 
   getEvents(sessionId: string, afterSeq = 0, limit = 2000): ChatEvent[] {
+    if (limit <= 0) return [];
     const fp = this.eventPath(sessionId);
     if (!fs.existsSync(fp)) return [];
     const lines = fs.readFileSync(fp, 'utf8').split('\n');
@@ -162,11 +167,14 @@ export class SessionStore {
         const ev = JSON.parse(line) as ChatEvent;
         if (ev.seq > afterSeq) {
           out.push(ev);
-          if (out.length >= limit) break;
+          if (afterSeq > 0 && out.length >= limit) break;
         }
       } catch {
         // Ignore partial line if daemon was killed mid-write
       }
+    }
+    if (afterSeq === 0 && out.length > limit) {
+      return out.slice(out.length - limit);
     }
     return out;
   }
