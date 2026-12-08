@@ -1253,24 +1253,29 @@
 
 .pd-usage-section-head {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 14px;
-  margin-bottom: 13px;
+  gap: 8px 12px;
+  margin-bottom: 12px;
 }
 
 .pd-usage-section-head h2 {
   margin: 0;
+  flex-shrink: 0;
   font-family: var(--font-head);
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 700;
   line-height: 1.35;
   color: var(--primary);
 }
 
+.pd-usage-chart-head {
+  margin-bottom: 8px;
+}
+
 .pd-usage-section-meta {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--secondary);
   font-variant-numeric: tabular-nums;
 }

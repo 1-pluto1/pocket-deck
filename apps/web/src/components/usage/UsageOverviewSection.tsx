@@ -301,8 +301,9 @@ export function UsageOverviewSection({
           />
         ) : (
           <>
-            <div className="pd-usage-chart-bar-head">
-              <p className="pd-usage-readout mb-0 min-w-0 flex-1 truncate" aria-live="polite">
+            <div className="pd-usage-section-head pd-usage-chart-head">
+              <h2>每日趋势</h2>
+              <p className="pd-usage-section-meta mb-0 min-w-0 truncate" aria-live="polite">
                 {overviewReadout}
               </p>
             </div>

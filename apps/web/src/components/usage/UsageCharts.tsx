@@ -458,10 +458,8 @@ export function YearActivityChart({
 
   return (
     <div className="pd-usage-chart-wrap">
-      <div className="pd-usage-year-head">
-        <p className="pd-usage-readout mb-0 min-w-0 flex-1 truncate" aria-live="polite">
-          {readoutText}
-        </p>
+      <div className="pd-usage-section-head pd-usage-chart-head">
+        <h2>年度活跃</h2>
         <div className="pd-usage-tabs pd-usage-tabs-sm shrink-0" role="group" aria-label="年度活动视图">
           {YEAR_MODE_OPTS.map(([val, label]) => (
             <button
@@ -472,13 +470,16 @@ export function YearActivityChart({
                 onChangeMode(val);
                 setHoveredWeek(null);
               }}
-              className={`pd-usage-tab ${mode === val ? 'is-active' : ''}`}
+              className={`pd-usage-tab whitespace-nowrap ${mode === val ? 'is-active' : ''}`}
             >
               {label}
             </button>
           ))}
         </div>
       </div>
+      <p className="pd-usage-readout mb-2 truncate" aria-live="polite">
+        {readoutText}
+      </p>
 
       <svg
         className="pd-usage-svg"
