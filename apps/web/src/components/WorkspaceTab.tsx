@@ -34,6 +34,7 @@ interface WorkspaceTabProps {
   visible?: boolean;
   onChangeCwd: (cwd: string) => void;
   onAskAgent?: (promptDraft: string) => void;
+  onDetailModeChange?: (inDetail: boolean) => void;
 }
 
 type SubTab = 'git' | 'files' | 'snippets';
@@ -46,6 +47,7 @@ export function WorkspaceTab({
   visible = true,
   onChangeCwd,
   onAskAgent,
+  onDetailModeChange,
 }: WorkspaceTabProps) {
   const [subTab, setSubTab] = useState<SubTab>('git');
 
@@ -267,6 +269,13 @@ export function WorkspaceTab({
     setDiffText('');
     setGitStatus(null);
   };
+
+  const inReaderDetail = Boolean(
+    (subTab === 'files' && previewFile) || (subTab === 'git' && selectedDiffFile),
+  );
+  useEffect(() => {
+    onDetailModeChange?.(inReaderDetail);
+  }, [inReaderDetail, onDetailModeChange]);
 
   // Android back gesture: only active when WorkspaceTab is visible (and directory sheet is closed)
   useAndroidBack(visible && !dirPickerOpen && Boolean(subTab === 'files' && relPath && !previewFile), () => {

@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { ChevronDown, Keyboard, RefreshCw, Send } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Keyboard, RefreshCw, Send } from 'lucide-react';
 import type { HerdrStatus, ServerInfo, TerminalClientMsg, TerminalServerMsg } from '@pocket-deck/shared';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
@@ -30,6 +30,7 @@ interface TerminalTabProps {
   pendingTarget: TerminalAttachTarget | null;
   onConsumePendingTarget: () => void;
   onRefreshSystem?: () => Promise<void>;
+  onExit?: () => void;
   visible: boolean;
   theme?: ResolvedTheme;
 }
@@ -108,6 +109,7 @@ export function TerminalTab({
   pendingTarget,
   onConsumePendingTarget,
   onRefreshSystem,
+  onExit,
   visible,
   theme = 'light',
 }: TerminalTabProps) {
@@ -138,6 +140,7 @@ export function TerminalTab({
   const [pasteText, setPasteText] = useState('');
   useAndroidBack(visible && pickerOpen, () => setPickerOpen(false));
   useAndroidBack(visible && pasteModalOpen, () => setPasteModalOpen(false));
+  useAndroidBack(visible && !pickerOpen && !pasteModalOpen && Boolean(onExit), () => onExit?.());
   const [reconnectSeq, setReconnectSeq] = useState(0);
   const [pcKeyboardOpen, setPcKeyboardOpen] = useState<boolean>(() => {
     try {
@@ -508,7 +511,18 @@ export function TerminalTab({
   return (
     <div className="flex h-full flex-col bg-transparent">
       {/* Slim 1-Row Target Bar */}
-      <div className="pd-bar flex items-center justify-between gap-2 border-b px-3 py-2">
+      <div className="pd-bar flex items-center justify-between gap-1.5 border-b px-2.5 py-2 sm:px-3">
+        {onExit && (
+          <button
+            type="button"
+            onClick={onExit}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+            title="返回"
+            aria-label="返回上一页"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {

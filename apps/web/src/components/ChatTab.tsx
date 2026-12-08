@@ -88,6 +88,7 @@ interface ChatTabProps {
   onToast?: (text: string, tone?: 'ok' | 'warn' | 'info') => void;
   onRefreshHerdr: () => Promise<void>;
   onOpenTerminal: (target: TerminalAttachTarget) => void;
+  onDetailModeChange?: (inDetail: boolean) => void;
 }
 
 export function ChatTab({
@@ -105,6 +106,7 @@ export function ChatTab({
   onToast,
   onRefreshHerdr,
   onOpenTerminal,
+  onDetailModeChange,
 }: ChatTabProps) {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
@@ -459,8 +461,13 @@ export function ChatTab({
   const herdrAgentsRef = useRef<HerdrAgentInfo[]>(herdrStatus?.agents ?? []);
   herdrAgentsRef.current = herdrStatus?.agents ?? [];
 
+  const inConversationDetail = Boolean(activeSessionId || activeHerdrTarget);
+  useEffect(() => {
+    onDetailModeChange?.(inConversationDetail);
+  }, [inConversationDetail, onDetailModeChange]);
+
   // Android back gesture: only active when ChatTab is visible
-  useAndroidBack(visible && Boolean(activeSessionId || activeHerdrTarget), () => {
+  useAndroidBack(visible && inConversationDetail, () => {
     if (activeHerdrTarget) {
       const agent = herdrAgentsRef.current.find((a) => a.paneId === activeHerdrTarget);
       setViewedAtMap((prev) =>

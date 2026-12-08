@@ -85,7 +85,16 @@ export function App() {
   }, []);
 
   const [activeTab, setActiveTab] = useState<MainTab>('chat');
-  useAndroidBack(activeTab !== 'chat', () => setActiveTab('chat'));
+  const [chatInDetail, setChatInDetail] = useState(false);
+  const [workspaceInDetail, setWorkspaceInDetail] = useState(false);
+  const lastNonTerminalTabRef = useRef<MainTab>('chat');
+  if (activeTab !== 'terminal') {
+    lastNonTerminalTabRef.current = activeTab;
+  }
+  const handleExitTerminal = useCallback(() => {
+    setActiveTab(lastNonTerminalTabRef.current || 'chat');
+  }, []);
+  useAndroidBack(activeTab !== 'chat' && activeTab !== 'terminal', () => setActiveTab('chat'));
   const [focusAliasSeq, setFocusAliasSeq] = useState(0);
 
   // Hide bottom tab bar and sync #root height to visualViewport when virtual keyboard opens
@@ -690,6 +699,7 @@ export function App() {
             onToast={showToast}
             onRefreshHerdr={refreshHerdr}
             onOpenTerminal={handleOpenTerminal}
+            onDetailModeChange={setChatInDetail}
           />
         </div>
 
@@ -715,6 +725,7 @@ export function App() {
                 pendingTarget={pendingTerminalTarget}
                 onConsumePendingTarget={() => setPendingTerminalTarget(null)}
                 onRefreshSystem={refreshServerInfo}
+                onExit={handleExitTerminal}
                 visible={activeTab === 'terminal'}
                 theme={resolvedTheme}
               />
@@ -735,6 +746,7 @@ export function App() {
             visible={activeTab === 'workspace'}
             onChangeCwd={handleChangeCwd}
             onAskAgent={handleAskAgentFromWorkspace}
+            onDetailModeChange={setWorkspaceInDetail}
           />
         </div>
 
@@ -774,53 +786,59 @@ export function App() {
         </div>
       </main>
 
-      {/* Pluto Clean Bottom 5-Tab Bar */}
-      <nav className="pd-bar pd-bottom-nav shrink-0 border-t px-2 py-1">
-        <div className="mx-auto grid w-full max-w-xl grid-cols-5">
-          {[
-            {
-              id: 'chat' as const,
-              label: '对话',
-              icon: MessageSquare,
-              badge: blockedAgentsCount > 0 ? 'warn' : workingAgentsCount > 0 ? 'accent' : null,
-            },
-            { id: 'terminal' as const, label: '终端', icon: TerminalIcon, badge: null },
-            { id: 'workspace' as const, label: '代码', icon: FolderGit2, badge: null },
-            { id: 'usage' as const, label: '用量', icon: BarChart3, badge: null },
-            { id: 'servers' as const, label: '节点', icon: Server, badge: null },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`relative flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl text-[10.5px] font-medium transition active:opacity-70 ${
-                  active ? 'text-[var(--accent)]' : 'text-[var(--secondary)]'
-                }`}
-              >
-                <div className="relative">
-                  <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.2 : 1.75} />
-                  {item.badge === 'warn' && (
-                    <span
-                      className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full"
-                      style={{ backgroundColor: 'var(--warn)' }}
-                    />
-                  )}
-                  {item.badge === 'accent' && (
-                    <span
-                      className="absolute -top-0.5 -right-1 h-2 w-2 animate-pulse rounded-full"
-                      style={{ backgroundColor: 'var(--accent)' }}
-                    />
-                  )}
-                </div>
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Pluto Clean Bottom 5-Tab Bar (auto-hidden in immersive chat, terminal, and file/diff reader views) */}
+      {!(
+        activeTab === 'terminal' ||
+        (activeTab === 'chat' && chatInDetail) ||
+        (activeTab === 'workspace' && workspaceInDetail)
+      ) && (
+        <nav className="pd-bar pd-bottom-nav shrink-0 border-t px-2 py-1">
+          <div className="mx-auto grid w-full max-w-xl grid-cols-5">
+            {[
+              {
+                id: 'chat' as const,
+                label: '对话',
+                icon: MessageSquare,
+                badge: blockedAgentsCount > 0 ? 'warn' : workingAgentsCount > 0 ? 'accent' : null,
+              },
+              { id: 'terminal' as const, label: '终端', icon: TerminalIcon, badge: null },
+              { id: 'workspace' as const, label: '代码', icon: FolderGit2, badge: null },
+              { id: 'usage' as const, label: '用量', icon: BarChart3, badge: null },
+              { id: 'servers' as const, label: '节点', icon: Server, badge: null },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`relative flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl text-[10.5px] font-medium transition active:opacity-70 ${
+                    active ? 'text-[var(--accent)]' : 'text-[var(--secondary)]'
+                  }`}
+                >
+                  <div className="relative">
+                    <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.2 : 1.75} />
+                    {item.badge === 'warn' && (
+                      <span
+                        className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full"
+                        style={{ backgroundColor: 'var(--warn)' }}
+                      />
+                    )}
+                    {item.badge === 'accent' && (
+                      <span
+                        className="absolute -top-0.5 -right-1 h-2 w-2 animate-pulse rounded-full"
+                        style={{ backgroundColor: 'var(--accent)' }}
+                      />
+                    )}
+                  </div>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }
