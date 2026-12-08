@@ -300,6 +300,7 @@
 
 .xterm {
   padding: 6px 8px;
+  touch-action: none;
 }
 
 .xterm-viewport {

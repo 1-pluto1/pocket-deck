@@ -7,6 +7,7 @@ import { ChevronDown, Keyboard, RefreshCw, Send } from 'lucide-react';
 import type { HerdrStatus, ServerInfo, TerminalClientMsg, TerminalServerMsg } from '@pocket-deck/shared';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
+import { attachTerminalTouchScroll } from '../lib/terminal-scroll';
 import type { ResolvedTheme } from '../lib/theme';
 import { TerminalKeyboard } from './TerminalKeyboard';
 import { TerminalPasteModal, TerminalTargetPickerModal } from './terminal/TerminalModals';
@@ -152,6 +153,7 @@ export function TerminalTab({
   const cmdInputRef = useRef<HTMLInputElement>(null);
   const pcKeyboardOpenRef = useRef(pcKeyboardOpen);
   pcKeyboardOpenRef.current = pcKeyboardOpen;
+  const lastTouchScrollTsRef = useRef(0);
 
   const togglePcKeyboard = useCallback((next?: boolean) => {
     setPcKeyboardOpen((prev) => {
@@ -248,6 +250,20 @@ export function TerminalTab({
       }
     });
 
+    const detachTouchScroll = attachTerminalTouchScroll(
+      el,
+      term,
+      (data) => {
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'input', data } satisfies TerminalClientMsg));
+        }
+      },
+      () => {
+        lastTouchScrollTsRef.current = Date.now();
+      },
+    );
+
     const doFit = () => {
       try {
         fit.fit();
@@ -268,6 +284,7 @@ export function TerminalTab({
     window.visualViewport?.addEventListener('resize', doFit);
 
     return () => {
+      detachTouchScroll();
       window.removeEventListener('resize', doFit);
       window.visualViewport?.removeEventListener('resize', doFit);
       resizeObserver.disconnect();
@@ -553,9 +570,10 @@ export function TerminalTab({
 
       {/* Maximized XTerm Canvas */}
       <div
-        className="relative min-h-0 flex-1"
+        className="relative min-h-0 flex-1 overflow-hidden"
         style={{ backgroundColor: theme === 'dark' ? '#111116' : '#faf6f3' }}
         onClick={() => {
+          if (Date.now() - lastTouchScrollTsRef.current < 300) return;
           if (!pcKeyboardOpen) {
             termRef.current?.focus();
           }
