@@ -10,10 +10,12 @@ import {
   EyeOff,
   Link2,
   Loader2,
+  Moon,
   Plus,
   QrCode,
   RefreshCw,
   Send,
+  Sun,
   Terminal as TerminalIcon,
   Trash2,
   X,
@@ -59,6 +61,8 @@ interface ServersTabProps {
   onOpenTerminal: (target: TerminalAttachTarget) => void;
   onRefreshInfo: () => Promise<void>;
   focusAliasSeq?: number;
+  theme?: 'light' | 'dark';
+  onToggleTheme?: () => void;
 }
 
 const DEFAULT_NOTIFY_CONFIG: NotifyConfig = {
@@ -90,6 +94,8 @@ export function ServersTab({
   onOpenTerminal,
   onRefreshInfo,
   focusAliasSeq = 0,
+  theme = 'light',
+  onToggleTheme,
 }: ServersTabProps) {
   const [healthMap, setHealthMap] = useState<Record<string, { ok: boolean; latencyMs?: number }>>({});
   const [pairingModal, setPairingModal] = useState<PairingInfo | null>(null);
@@ -418,6 +424,17 @@ export function ServersTab({
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-head text-lg font-bold text-[var(--primary)]">节点</h2>
             <div className="flex items-center gap-1.5">
+              {onToggleTheme && (
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--entry)] text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+                  title={theme === 'dark' ? '切换明亮模式' : '切换暗黑模式'}
+                  aria-label="切换明暗主题"
+                >
+                  {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void openQrModal()}
