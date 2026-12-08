@@ -14,7 +14,12 @@ import type {
   SpawnHerdrShellRequest,
   SpawnHerdrShellResponse,
 } from '@pocket-deck/shared';
-import { peekNativeTranscriptSummary } from './transcripts.js';
+import {
+  detectActiveAgySubagents,
+  peekNativeTranscriptSummary,
+  resolveCanonicalAgySession,
+  type NativeTranscriptRoots,
+} from './transcripts.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -190,6 +195,106 @@ let herdrStatusCache: { ts: number; value: HerdrStatus } | null = null;
 let herdrStatusInFlight: Promise<HerdrStatus> | null = null;
 const HERDR_STATUS_CACHE_TTL_MS = 1500;
 
+function formatActiveSubagentTool(activeCount: number, activeTool?: string): string {
+  if (activeCount > 1) {
+    return activeTool ? `子代理(${activeCount}) · ${activeTool}` : `${activeCount} 个子代理运行中`;
+  }
+  return activeTool ? `子代理 · ${activeTool}` : '子代理运行中';
+}
+
+function pickNewerIsoTimestamp(a?: string, b?: string): string | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  const tsA = Date.parse(a);
+  const tsB = Date.parse(b);
+  if (!Number.isFinite(tsA)) return b;
+  if (!Number.isFinite(tsB)) return a;
+  return tsB > tsA ? b : a;
+}
+
+export function enrichHerdrSnapshotAgents(
+  agents: HerdrAgentInfo[],
+  panes: HerdrPaneInfo[] = [],
+  workspaces: HerdrWorkspaceInfo[] = [],
+  options?: { roots?: NativeTranscriptRoots; nowMs?: number },
+): void {
+  const roots = options?.roots;
+  const nowMs = options?.nowMs;
+  const paneById = new Map<string, HerdrPaneInfo>();
+  for (const pane of panes) {
+    if (pane.paneId) paneById.set(pane.paneId, pane);
+  }
+  const upgradedWorkspaces = new Set<string>();
+
+  for (const agent of agents) {
+    if (!agent.nativeSessionId) continue;
+    const eng = agent.agent.toLowerCase();
+    if (eng !== 'agy' && eng !== 'claude' && eng !== 'codex') continue;
+
+    let hintedSubagentIds: string[] = [];
+    if (eng === 'agy') {
+      const resolved = resolveCanonicalAgySession(agent.nativeSessionId, roots);
+      if (resolved.wasSubagent) {
+        agent.nativeSessionId = resolved.sessionId;
+      }
+      hintedSubagentIds = resolved.subagentIds;
+    }
+
+    const peek = peekNativeTranscriptSummary(eng, agent.nativeSessionId, roots);
+    if (peek.lastPreview) agent.lastPreview = peek.lastPreview;
+
+    let latestActivityAt = peek.lastActivityAt;
+    let upgradedForSubagent = false;
+    let subagentToolLabel: string | undefined;
+
+    if (eng === 'agy') {
+      const sub = detectActiveAgySubagents(agent.nativeSessionId, {
+        hintedSubagentIds,
+        roots,
+        nowMs,
+      });
+      if (sub.activeCount > 0) {
+        latestActivityAt = pickNewerIsoTimestamp(latestActivityAt, sub.latestActivityAt);
+        subagentToolLabel = formatActiveSubagentTool(sub.activeCount, sub.activeTool);
+        if (agent.agentStatus === 'done' || agent.agentStatus === 'idle' || agent.agentStatus === 'unknown') {
+          agent.agentStatus = 'working';
+          upgradedForSubagent = true;
+          if (agent.workspaceId) upgradedWorkspaces.add(agent.workspaceId);
+        }
+      }
+    }
+
+    if (agent.agentStatus === 'working') {
+      if (upgradedForSubagent && subagentToolLabel) {
+        agent.activeTool = subagentToolLabel;
+      } else if (peek.activeTool) {
+        agent.activeTool = peek.activeTool;
+      } else if (subagentToolLabel) {
+        agent.activeTool = subagentToolLabel;
+      }
+    }
+    if (latestActivityAt) agent.lastActivityAt = latestActivityAt;
+
+    const matchingPane = agent.paneId ? paneById.get(agent.paneId) : undefined;
+    if (matchingPane) {
+      matchingPane.nativeSessionId = agent.nativeSessionId;
+      if (upgradedForSubagent) {
+        matchingPane.agentStatus = agent.agentStatus;
+      }
+    }
+  }
+
+  for (const ws of workspaces) {
+    if (
+      ws.workspaceId &&
+      upgradedWorkspaces.has(ws.workspaceId) &&
+      (ws.agentStatus === 'done' || ws.agentStatus === 'idle' || ws.agentStatus === 'unknown')
+    ) {
+      ws.agentStatus = 'working';
+    }
+  }
+}
+
 export function invalidateHerdrStatusCache(): void {
   herdrStatusCache = null;
 }
@@ -294,17 +399,7 @@ async function fetchHerdrStatusUncached(): Promise<HerdrStatus> {
     }
   }
 
-  for (const agent of agents) {
-    if (!agent.nativeSessionId) continue;
-    const eng = agent.agent.toLowerCase();
-    if (eng !== 'agy' && eng !== 'claude' && eng !== 'codex') continue;
-    const peek = peekNativeTranscriptSummary(eng, agent.nativeSessionId);
-    if (peek.lastPreview) agent.lastPreview = peek.lastPreview;
-    if (peek.activeTool && agent.agentStatus === 'working') {
-      agent.activeTool = peek.activeTool;
-    }
-    if (peek.lastActivityAt) agent.lastActivityAt = peek.lastActivityAt;
-  }
+  enrichHerdrSnapshotAgents(agents, panes, workspaces);
 
   return {
     available,

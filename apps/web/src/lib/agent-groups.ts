@@ -1,6 +1,6 @@
 import type { ChatSession, HerdrAgentInfo, HerdrAgentStatus } from '@pocket-deck/shared';
 
-export type ConversationGroupId = 'blocked' | 'error' | 'working' | 'done' | 'idle';
+export type ConversationGroupId = 'blocked' | 'error' | 'working' | 'done' | 'reviewed' | 'idle';
 
 export interface ConversationGroupMeta {
   id: ConversationGroupId;
@@ -16,6 +16,7 @@ export const CONVERSATION_GROUP_ORDER: ConversationGroupId[] = [
   'error',
   'working',
   'done',
+  'reviewed',
   'idle',
 ];
 
@@ -50,6 +51,13 @@ export const CONVERSATION_GROUP_META: Record<ConversationGroupId, ConversationGr
     colorVar: 'var(--ok)',
     softBgVar: 'var(--ok-soft)',
   },
+  reviewed: {
+    id: 'reviewed',
+    label: '已阅',
+    shortLabel: '已阅',
+    colorVar: 'var(--secondary)',
+    softBgVar: 'var(--code-bg)',
+  },
   idle: {
     id: 'idle',
     label: '待命 / 空闲',
@@ -58,6 +66,37 @@ export const CONVERSATION_GROUP_META: Record<ConversationGroupId, ConversationGr
     softBgVar: 'var(--code-bg)',
   },
 };
+
+export function isGroupCollapsedByDefault(groupKey: string): boolean {
+  return groupKey === 'herdr:reviewed';
+}
+
+export function computeViewedTimestamp(agent?: HerdrAgentInfo, nowMs = Date.now()): number {
+  if (!agent?.lastActivityAt) return nowMs;
+  const activityTs = Date.parse(agent.lastActivityAt);
+  return Number.isFinite(activityTs) ? Math.max(nowMs, activityTs) : nowMs;
+}
+
+/**
+ * A completed (`done`) agent is classified as `reviewed` (已阅) once the user
+ * has explicitly opened it or tapped `已阅`, and no newer transcript activity
+ * has arrived since that timestamp.
+ */
+export function isAgentReviewedDone(agent: HerdrAgentInfo, viewedAtMs: number | undefined): boolean {
+  if (agent.agentStatus !== 'done') return false;
+  if (!viewedAtMs || !Number.isFinite(viewedAtMs)) return false;
+  if (!agent.lastActivityAt) return true;
+  const activityTs = Date.parse(agent.lastActivityAt);
+  if (!Number.isFinite(activityTs)) return true;
+  return activityTs <= viewedAtMs + 1000;
+}
+
+export function classifyHerdrAgentGroup(agent: HerdrAgentInfo, viewedAtMs?: number): ConversationGroupId {
+  if (isAgentReviewedDone(agent, viewedAtMs)) {
+    return 'reviewed';
+  }
+  return classifyHerdrStatus(agent.agentStatus);
+}
 
 export interface GroupedBucket<T> {
   meta: ConversationGroupMeta;
@@ -105,16 +144,17 @@ function compareHerdrAgents(a: HerdrAgentInfo, b: HerdrAgentInfo): number {
 
 /**
  * Group live Herdr agents by operational priority:
- * blocked (需要审批) -> working (正在工作) -> done (已完成) -> idle (待命 / 空闲).
+ * blocked (需要审批) -> working (正在工作) -> done (已完成) -> reviewed (已阅) -> idle (待命 / 空闲).
  * Only non-empty groups are returned.
  */
 export function groupHerdrAgents(
   agents: HerdrAgentInfo[],
   filter: ConversationGroupId | 'all' = 'all',
+  viewedAtMap?: Record<string, number>,
 ): GroupedBucket<HerdrAgentInfo>[] {
   const buckets = new Map<ConversationGroupId, HerdrAgentInfo[]>();
   for (const agent of agents) {
-    const groupId = classifyHerdrStatus(agent.agentStatus);
+    const groupId = classifyHerdrAgentGroup(agent, viewedAtMap?.[`herdr:${agent.paneId}`]);
     if (filter !== 'all' && groupId !== filter) continue;
     const list = buckets.get(groupId);
     if (list) list.push(agent);
@@ -131,8 +171,11 @@ export function groupHerdrAgents(
   return out;
 }
 
-export function sortHerdrAgentsByPriority(agents: HerdrAgentInfo[]): HerdrAgentInfo[] {
-  return groupHerdrAgents(agents, 'all').flatMap((bucket) => bucket.items);
+export function sortHerdrAgentsByPriority(
+  agents: HerdrAgentInfo[],
+  viewedAtMap?: Record<string, number>,
+): HerdrAgentInfo[] {
+  return groupHerdrAgents(agents, 'all', viewedAtMap).flatMap((bucket) => bucket.items);
 }
 
 /**
@@ -140,10 +183,11 @@ export function sortHerdrAgentsByPriority(agents: HerdrAgentInfo[]): HerdrAgentI
  */
 export function countHerdrAgentGroups(
   agents: HerdrAgentInfo[],
+  viewedAtMap?: Record<string, number>,
 ): Array<{ meta: ConversationGroupMeta; count: number }> {
   const counts = new Map<ConversationGroupId, number>();
   for (const agent of agents) {
-    const id = classifyHerdrStatus(agent.agentStatus);
+    const id = classifyHerdrAgentGroup(agent, viewedAtMap?.[`herdr:${agent.paneId}`]);
     counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   const out: Array<{ meta: ConversationGroupMeta; count: number }> = [];
@@ -191,7 +235,8 @@ const STATUS_URGENCY: Record<ConversationGroupId, number> = {
   error: 1,
   working: 2,
   done: 3,
-  idle: 4,
+  reviewed: 4,
+  idle: 5,
 };
 
 /**
@@ -201,10 +246,11 @@ const STATUS_URGENCY: Record<ConversationGroupId, number> = {
 export function groupHerdrAgentsByProject(
   agents: HerdrAgentInfo[],
   filter: ConversationGroupId | 'all' = 'all',
+  viewedAtMap?: Record<string, number>,
 ): ProjectGroupBucket[] {
   const map = new Map<string, HerdrAgentInfo[]>();
   for (const agent of agents) {
-    const statusGroup = classifyHerdrStatus(agent.agentStatus);
+    const statusGroup = classifyHerdrAgentGroup(agent, viewedAtMap?.[`herdr:${agent.paneId}`]);
     if (filter !== 'all' && statusGroup !== filter) continue;
     const key = agent.cwd.replace(/\/+$/, '') || agent.workspaceId || 'default';
     const list = map.get(key);
@@ -215,8 +261,8 @@ export function groupHerdrAgentsByProject(
   const buckets: ProjectGroupBucket[] = [];
   for (const [projectKey, items] of map.entries()) {
     items.sort((a, b) => {
-      const uA = STATUS_URGENCY[classifyHerdrStatus(a.agentStatus)];
-      const uB = STATUS_URGENCY[classifyHerdrStatus(b.agentStatus)];
+      const uA = STATUS_URGENCY[classifyHerdrAgentGroup(a, viewedAtMap?.[`herdr:${a.paneId}`])];
+      const uB = STATUS_URGENCY[classifyHerdrAgentGroup(b, viewedAtMap?.[`herdr:${b.paneId}`])];
       if (uA !== uB) return uA - uB;
       return compareHerdrAgents(a, b);
     });

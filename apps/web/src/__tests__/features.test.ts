@@ -3,14 +3,18 @@ import type { TimelineItem } from '../lib/chat-reducer';
 import { buildExportFilename, filterTimelineItems, formatTimelineAsMarkdown } from '../lib/chat-export';
 import { ApiError } from '../lib/api';
 import {
+  classifyHerdrAgentGroup,
   classifyHerdrStatus,
   classifySessionStatus,
+  computeViewedTimestamp,
   countHerdrAgentGroups,
   countUnreadDoneAgents,
   groupHerdrAgents,
   groupHerdrAgentsByProject,
   groupManagedSessions,
+  isAgentReviewedDone,
   isAgentUnreadDone,
+  isGroupCollapsedByDefault,
   sortHerdrAgentsByPriority,
 } from '../lib/agent-groups';
 import {
@@ -316,6 +320,59 @@ describe('agent-groups: status-based conversation triage grouping', () => {
     expect(isAgentUnreadDone(agents[1]!, undefined, nowMs)).toBe(false); // working != done
     expect(isAgentUnreadDone(staleDone, undefined, nowMs)).toBe(false); // >24h stale never-viewed
     expect(countUnreadDoneAgents([...agents, staleDone], viewed, nowMs)).toBe(1);
+  });
+
+  it('routes viewed done agents into the reviewed group and auto-resurfaces on new activity', () => {
+    const agents: HerdrAgentInfo[] = [
+      { ...mkAgent('w1:p1', 'done', '2026-12-04T08:00:00Z'), cwd: '/workspace/alpha' },
+      { ...mkAgent('w1:p2', 'done', '2026-12-04T08:10:00Z'), cwd: '/workspace/alpha' },
+      { ...mkAgent('w1:p3', 'working', '2026-12-04T08:12:00Z'), cwd: '/workspace/beta' },
+      { ...mkAgent('w1:p4', 'idle', '2026-12-04T07:00:00Z'), cwd: '/workspace/beta' },
+    ];
+
+    const viewed: Record<string, number> = {
+      'herdr:w1:p1': Date.parse('2026-12-04T08:01:00Z'), // seen after activity -> reviewed
+      'herdr:w1:p2': Date.parse('2026-12-04T08:05:00Z'), // newer activity arrived -> stays done
+      'herdr:w1:p3': Date.parse('2026-12-04T08:20:00Z'), // working never becomes reviewed
+    };
+
+    expect(isAgentReviewedDone(agents[0]!, viewed['herdr:w1:p1'])).toBe(true);
+    expect(isAgentReviewedDone(agents[1]!, viewed['herdr:w1:p2'])).toBe(false);
+    expect(isAgentReviewedDone(agents[2]!, viewed['herdr:w1:p3'])).toBe(false);
+    expect(classifyHerdrAgentGroup(agents[0]!, viewed['herdr:w1:p1'])).toBe('reviewed');
+    expect(classifyHerdrAgentGroup(agents[1]!, viewed['herdr:w1:p2'])).toBe('done');
+    expect(classifyHerdrAgentGroup(agents[2]!, viewed['herdr:w1:p3'])).toBe('working');
+
+    const grouped = groupHerdrAgents(agents, 'all', viewed);
+    expect(grouped.map((g) => g.meta.id)).toEqual(['working', 'done', 'reviewed', 'idle']);
+    expect(grouped[1]!.items.map((a) => a.paneId)).toEqual(['w1:p2']);
+    expect(grouped[2]!.items.map((a) => a.paneId)).toEqual(['w1:p1']);
+
+    const counts = countHerdrAgentGroups(agents, viewed);
+    expect(counts.map((c) => `${c.meta.id}:${c.count}`)).toEqual([
+      'working:1',
+      'done:1',
+      'reviewed:1',
+      'idle:1',
+    ]);
+
+    // Project grouping sorts unreviewed done ahead of reviewed inside the same repo
+    const byProject = groupHerdrAgentsByProject(agents, 'all', viewed);
+    const alpha = byProject.find((b) => b.label === 'alpha');
+    expect(alpha?.items.map((a) => a.paneId)).toEqual(['w1:p2', 'w1:p1']);
+    const onlyReviewedByProject = groupHerdrAgentsByProject(agents, 'reviewed', viewed);
+    expect(onlyReviewedByProject.map((b) => b.items.map((a) => a.paneId))).toEqual([['w1:p1']]);
+
+    // Clock-skew safe timestamp ensures lagging client clock still marks done agent as reviewed
+    const laggingClientNow = Date.parse('2026-12-04T07:59:00Z');
+    const safeTs = computeViewedTimestamp(agents[0], laggingClientNow);
+    expect(safeTs).toBe(Date.parse('2026-12-04T08:00:00Z'));
+    expect(isAgentReviewedDone(agents[0]!, safeTs)).toBe(true);
+
+    // Reviewed group defaults to collapsed; other groups default to expanded
+    expect(isGroupCollapsedByDefault('herdr:reviewed')).toBe(true);
+    expect(isGroupCollapsedByDefault('herdr:done')).toBe(false);
+    expect(isGroupCollapsedByDefault('herdr:working')).toBe(false);
   });
 });
 

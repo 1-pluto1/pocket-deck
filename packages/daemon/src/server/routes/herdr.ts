@@ -9,6 +9,7 @@ import {
   getHerdrStatus,
   readHerdrAgentOutput,
   readNativeTranscriptEvents,
+  resolveCanonicalAgySession,
   sendHerdrKeys,
   sendHerdrPrompt,
   spawnHerdrAgent,
@@ -62,6 +63,10 @@ export const handleHerdrRoutes: ApiRouteHandler = async (req, res, reqUrl, metho
 
     const engine: Exclude<AgentEngine, 'shell'> =
       detectedAgentName === 'claude' || detectedAgentName === 'codex' ? detectedAgentName : 'agy';
+
+    if (engine === 'agy' && nativeSessionId) {
+      nativeSessionId = resolveCanonicalAgySession(nativeSessionId).sessionId;
+    }
 
     const events = nativeSessionId ? await readNativeTranscriptEvents(engine, nativeSessionId, afterSeq) : [];
     sendJson(res, 200, { events });

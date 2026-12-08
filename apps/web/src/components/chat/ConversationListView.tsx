@@ -1,4 +1,5 @@
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Download,
@@ -12,8 +13,9 @@ import {
 import type { ChatSession, HerdrAgentInfo, HerdrStatus } from '@pocket-deck/shared';
 import {
   CONVERSATION_GROUP_META,
-  classifyHerdrStatus,
+  classifyHerdrAgentGroup,
   isAgentUnreadDone,
+  isGroupCollapsedByDefault,
   type ConversationGroupId,
   type ConversationGroupMeta,
   type ProjectGroupBucket,
@@ -31,6 +33,7 @@ export interface ConversationListViewProps {
   groupedLiveAgents: Array<{ meta: ConversationGroupMeta; items: HerdrAgentInfo[] }>;
   projectGroupedLiveAgents: ProjectGroupBucket[];
   unreadDoneCount: number;
+  unreviewedDoneCount: number;
   agentGroupBy: AgentGroupByMode;
   agentSearchOpen: boolean;
   agentQuery: string;
@@ -46,6 +49,7 @@ export interface ConversationListViewProps {
   sessionQuery: string;
   confirmDeleteId: string | null;
   onMarkAllDoneRead: () => void;
+  onMarkAgentRead: (agent: HerdrAgentInfo) => void;
   onToggleAgentSearch: () => void;
   onChangeAgentQuery: (q: string) => void;
   onCloseAgentSearch: () => void;
@@ -73,6 +77,7 @@ export function ConversationListView({
   groupedLiveAgents,
   projectGroupedLiveAgents,
   unreadDoneCount,
+  unreviewedDoneCount,
   agentGroupBy,
   agentSearchOpen,
   agentQuery,
@@ -88,6 +93,7 @@ export function ConversationListView({
   sessionQuery,
   confirmDeleteId,
   onMarkAllDoneRead,
+  onMarkAgentRead,
   onToggleAgentSearch,
   onChangeAgentQuery,
   onCloseAgentSearch,
@@ -106,75 +112,94 @@ export function ConversationListView({
   onConfirmDeleteSession,
 }: ConversationListViewProps) {
   const renderLiveAgentRow = (agent: HerdrAgentInfo) => {
-    const statusMeta = CONVERSATION_GROUP_META[classifyHerdrStatus(agent.agentStatus)];
+    const draftKey = buildConversationDraftKey('herdr', agent.paneId);
+    const groupId = classifyHerdrAgentGroup(agent, viewedAtMap[draftKey]);
+    const statusMeta = CONVERSATION_GROUP_META[groupId];
     const blocked = agent.agentStatus === 'blocked';
     const working = agent.agentStatus === 'working';
     const shortCwd = agent.cwd.replace(/^\/(?:home|Users)\/[^/]+/, '~');
-    const draftKey = buildConversationDraftKey('herdr', agent.paneId);
     const hasDraft = Boolean(draftMap[draftKey]?.trim());
     const unreadDone = isAgentUnreadDone(agent, viewedAtMap[draftKey]);
+    const canQuickReview = groupId === 'done';
     const blockedSnippet = blocked ? blockedPreviews[agent.paneId] : undefined;
 
     return (
       <div key={agent.paneId} className="border-b border-[var(--border)]">
-        <button
-          type="button"
-          onClick={() => onOpenHerdrAgent(agent.paneId)}
-          className="flex w-full items-center gap-3 py-3.5 text-left transition active:opacity-70"
-        >
-          <span
-            className={`h-2 w-2 shrink-0 rounded-full ${blocked || working ? 'animate-pulse' : ''}`}
-            style={{ backgroundColor: statusMeta.colorVar }}
-          />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="font-head truncate text-[17px] font-bold text-[var(--primary)]">
-                  {agent.workspaceLabel || agent.paneId}
-                </span>
-                {unreadDone && (
-                  <span
-                    className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold"
-                    style={{ backgroundColor: 'var(--ok-soft)', color: 'var(--ok)' }}
-                  >
-                    新完成
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenHerdrAgent(agent.paneId)}
+            className="flex min-w-0 flex-1 items-center gap-3 py-3.5 text-left transition active:opacity-70"
+          >
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${blocked || working ? 'animate-pulse' : ''}`}
+              style={{ backgroundColor: statusMeta.colorVar }}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="font-head truncate text-[17px] font-bold text-[var(--primary)]">
+                    {agent.workspaceLabel || agent.paneId}
                   </span>
-                )}
-                {hasDraft && (
-                  <span
-                    className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium"
-                    style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
-                  >
-                    草稿
+                  {unreadDone && (
+                    <span
+                      className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold"
+                      style={{ backgroundColor: 'var(--ok-soft)', color: 'var(--ok)' }}
+                    >
+                      新完成
+                    </span>
+                  )}
+                  {hasDraft && (
+                    <span
+                      className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium"
+                      style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
+                    >
+                      草稿
+                    </span>
+                  )}
+                </div>
+                <span className="shrink-0 font-mono text-[11px] text-[var(--secondary)]">
+                  {agent.agent}
+                  {agent.lastActivityAt ? ` · ${relativeTime(agent.lastActivityAt)}` : ''}
+                </span>
+              </div>
+              <div className="mt-0.5 flex items-center gap-2 truncate font-mono text-[11.5px] text-[var(--secondary)]">
+                {agent.activeTool ? (
+                  <span className="inline-flex items-center gap-1.5 text-[var(--accent)]">
+                    <span>{formatToolVerb(agent.activeTool)}</span>
+                    {formatToolVerb(agent.activeTool) !== agent.activeTool && (
+                      <span className="opacity-65">{agent.activeTool}</span>
+                    )}
+                  </span>
+                ) : blocked ? (
+                  <span className="text-[var(--warn)]">等待审批</span>
+                ) : agent.lastPreview ? (
+                  <span className="truncate">{sanitizeDisplayText(agent.lastPreview)}</span>
+                ) : (
+                  <span className="truncate">
+                    {agent.paneId} · {shortCwd}
                   </span>
                 )}
               </div>
-              <span className="shrink-0 font-mono text-[11px] text-[var(--secondary)]">
-                {agent.agent}
-                {agent.lastActivityAt ? ` · ${relativeTime(agent.lastActivityAt)}` : ''}
-              </span>
             </div>
-            <div className="mt-0.5 flex items-center gap-2 truncate font-mono text-[11.5px] text-[var(--secondary)]">
-              {agent.activeTool ? (
-                <span className="inline-flex items-center gap-1.5 text-[var(--accent)]">
-                  <span>{formatToolVerb(agent.activeTool)}</span>
-                  {formatToolVerb(agent.activeTool) !== agent.activeTool && (
-                    <span className="opacity-65">{agent.activeTool}</span>
-                  )}
-                </span>
-              ) : blocked ? (
-                <span className="text-[var(--warn)]">等待审批</span>
-              ) : agent.lastPreview ? (
-                <span className="truncate">{sanitizeDisplayText(agent.lastPreview)}</span>
-              ) : (
-                <span className="truncate">
-                  {agent.paneId} · {shortCwd}
-                </span>
-              )}
-            </div>
-          </div>
-          <ChevronRight className="h-4 w-4 shrink-0 text-[var(--secondary)] opacity-55" />
-        </button>
+            {!canQuickReview && (
+              <ChevronRight className="h-4 w-4 shrink-0 text-[var(--secondary)] opacity-55" />
+            )}
+          </button>
+
+          {canQuickReview && (
+            <button
+              type="button"
+              onClick={() => onMarkAgentRead(agent)}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--entry)] px-2.5 text-[11px] font-medium text-[var(--secondary)] transition active:border-[var(--ok)] active:bg-[var(--ok-soft)] active:text-[var(--ok)]"
+              title="移至已阅"
+              aria-label={`将 ${agent.workspaceLabel || agent.paneId} 标为已阅`}
+            >
+              <Check className="h-3 w-3" />
+              <span>已阅</span>
+            </button>
+          )}
+        </div>
 
         {blocked && (
           <div className="space-y-2 pb-3 pl-5">
@@ -217,14 +242,16 @@ export function ConversationListView({
             {herdrStatus?.running && (
               <span className="font-mono text-xs text-[var(--secondary)]">{liveAgents.length}</span>
             )}
-            {unreadDoneCount > 0 && (
+            {unreviewedDoneCount > 0 && (
               <button
                 type="button"
                 onClick={onMarkAllDoneRead}
                 className="rounded-full px-2 py-0.5 text-[10.5px] font-medium active:opacity-75"
                 style={{ backgroundColor: 'var(--ok-soft)', color: 'var(--ok)' }}
               >
-                {unreadDoneCount} 未读 · 全部已读
+                {unreadDoneCount > 0
+                  ? `${unreadDoneCount} 新完成 · 全部已阅`
+                  : `${unreviewedDoneCount} 已完成 · 全部已阅`}
               </button>
             )}
           </div>
@@ -366,7 +393,8 @@ export function ConversationListView({
             <div className="space-y-4">
               {projectGroupedLiveAgents.map((bucket) => {
                 const groupKey = `proj:${bucket.projectKey}`;
-                const collapsible = !bucket.hasBlocked && effectiveAgentFilter === 'all';
+                const collapsible =
+                  !bucket.hasBlocked && effectiveAgentFilter === 'all' && !agentQuery.trim();
                 const isCollapsed = collapsible && Boolean(collapsedGroups[groupKey]);
                 return (
                   <div key={bucket.projectKey}>
@@ -425,8 +453,10 @@ export function ConversationListView({
           <div className="space-y-4">
             {groupedLiveAgents.map(({ meta, items }) => {
               const groupKey = `herdr:${meta.id}`;
-              const collapsible = meta.id !== 'blocked' && effectiveAgentFilter === 'all';
-              const isCollapsed = collapsible && Boolean(collapsedGroups[groupKey]);
+              const collapsible =
+                meta.id !== 'blocked' && effectiveAgentFilter === 'all' && !agentQuery.trim();
+              const isCollapsed =
+                collapsible && (collapsedGroups[groupKey] ?? isGroupCollapsedByDefault(groupKey));
               return (
                 <div key={meta.id}>
                   {collapsible ? (

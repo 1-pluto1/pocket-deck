@@ -2,13 +2,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { HerdrStatus } from '@pocket-deck/shared';
+import type { HerdrAgentInfo, HerdrPaneInfo, HerdrStatus, HerdrWorkspaceInfo } from '@pocket-deck/shared';
 import {
+  detectActiveAgySubagents,
   discoverNativeSessions,
+  enrichHerdrSnapshotAgents,
   normalizeHerdrKey,
   parseHerdrSnapshotPayload,
   peekNativeTranscriptSummary,
   readNativeTranscriptEvents,
+  resolveCanonicalAgySession,
   startHerdrWatcher,
   type HerdrTransitionInfo,
 } from '../adapters/index.js';
@@ -383,6 +386,252 @@ describe('Native transcript discovery and reading', () => {
     const codexPeek = peekNativeTranscriptSummary('codex', 'codex-sess-3', roots);
     expect(codexPeek.lastPreview).toBe('Eval accuracy 0.98.');
     expect(codexPeek.activeTool).toBeUndefined();
+  });
+
+  it('resolves AGY subagent sessions back to canonical parent, filters them from discovery, and upgrades active-subagent status to working', async () => {
+    const root = makeTempDir();
+    const geminiDir = path.join(root, '.gemini');
+    const roots = { geminiDir, claudeDirs: [], codexDirs: [] };
+    const brainRoot = path.join(geminiDir, 'antigravity-cli', 'brain');
+    const writeAgyTranscript = (id: string, records: unknown[], mtimeSec: number) => {
+      const fp = path.join(brainRoot, id, '.system_generated', 'logs', 'transcript.jsonl');
+      fs.mkdirSync(path.dirname(fp), { recursive: true });
+      fs.writeFileSync(fp, records.map((r) => JSON.stringify(r)).join('\n'));
+      fs.utimesSync(fp, mtimeSec, mtimeSec);
+      return fp;
+    };
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const parentId = '5e7a5627-20e9-446b-93bf-249ba3a6633d';
+    const childRunningId = 'e24ead1f-5cb5-4a84-9028-1d84d2bdaa74';
+    const grandchildId = '7b3e4c90-1111-4222-8333-444444444444';
+    const childDoneId = '2ebeace5-ab32-4849-9d1c-d6dd209af136';
+
+    writeAgyTranscript(
+      parentId,
+      [
+        { type: 'SYSTEM_MESSAGE', source: 'SYSTEM_SDK', content: 'SessionStart hook' },
+        {
+          type: 'USER_INPUT',
+          content: '<USER_REQUEST>\nBuild global gpu-pool tool\n</USER_REQUEST>',
+          created_at: '2026-12-08T20:10:00Z',
+        },
+        {
+          type: 'PLANNER_RESPONSE',
+          content: 'Dispatching two parallel subagents.',
+          tool_calls: [{ name: 'invoke_subagent', args: { Role: '"Core Builder"' } }],
+          created_at: '2026-12-08T20:10:05Z',
+        },
+        {
+          type: 'GENERIC',
+          content: `Created the following subagent:\n{\n  "conversationId": "${childRunningId}"\n}`,
+          created_at: '2026-12-08T20:10:06Z',
+        },
+        {
+          type: 'GENERIC',
+          content: `Created the following subagent:\n{\n  "conversationId": "${childDoneId}"\n}`,
+          created_at: '2026-12-08T20:10:07Z',
+        },
+        {
+          type: 'SYSTEM_MESSAGE',
+          source: 'SYSTEM',
+          content: `[Message] timestamp=2026-12-08T20:15:00Z sender=${childDoneId} priority=MESSAGE_PRIORITY_HIGH content=Finished docs.`,
+          created_at: '2026-12-08T20:15:00Z',
+        },
+        {
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          content: 'Waiting on Core Builder subagent.',
+          created_at: '2026-12-08T20:15:05Z',
+        },
+      ],
+      nowSec - 60,
+    );
+
+    // Running child subagent (currently executing a tool, no USER_INPUT)
+    writeAgyTranscript(
+      childRunningId,
+      [
+        { type: 'SYSTEM_MESSAGE', source: 'SYSTEM_SDK', content: 'SessionStart hook' },
+        {
+          type: 'SYSTEM_MESSAGE',
+          source: 'SYSTEM',
+          content: `[Message] timestamp=2026-12-08T20:10:06Z sender=${parentId} priority=MESSAGE_PRIORITY_HIGH content=Build CLI`,
+        },
+        {
+          type: 'PLANNER_RESPONSE',
+          status: 'DONE',
+          tool_calls: [{ name: 'mcp_agy-fast_fast_run_checks', args: {} }],
+        },
+      ],
+      nowSec - 5,
+    );
+
+    // Grandchild nested 2 hops deep -> still resolves all the way to parentId
+    writeAgyTranscript(
+      grandchildId,
+      [
+        {
+          type: 'SYSTEM_MESSAGE',
+          source: 'SYSTEM',
+          content: `[Message] timestamp=2026-12-08T20:11:00Z sender=${childRunningId} content=Nested helper`,
+        },
+        { type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Nested reply.' },
+      ],
+      nowSec - 10,
+    );
+
+    // Completed child subagent (final PLANNER_RESPONSE without tool_calls)
+    writeAgyTranscript(
+      childDoneId,
+      [
+        {
+          type: 'SYSTEM_MESSAGE',
+          source: 'SYSTEM',
+          content: `[Message] timestamp=2026-12-08T20:10:07Z sender=${parentId} content=Write docs`,
+        },
+        { type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Reported back to parent.' },
+      ],
+      nowSec - 30,
+    );
+
+    // 1. Canonical parent resolution (1-hop, 2-hop, and parent untouched)
+    expect(resolveCanonicalAgySession(childRunningId, roots)).toEqual({
+      sessionId: parentId,
+      wasSubagent: true,
+      subagentIds: [childRunningId],
+    });
+    expect(resolveCanonicalAgySession(grandchildId, roots)).toEqual({
+      sessionId: parentId,
+      wasSubagent: true,
+      subagentIds: [grandchildId, childRunningId],
+    });
+    expect(resolveCanonicalAgySession(parentId, roots)).toEqual({
+      sessionId: parentId,
+      wasSubagent: false,
+      subagentIds: [],
+    });
+
+    // 2. Cycle guard (A <-> B subagent cycle terminates cleanly without hanging)
+    const cycA = 'aaaa1111-1111-4111-8111-111111111111';
+    const cycB = 'bbbb2222-2222-4222-8222-222222222222';
+    writeAgyTranscript(
+      cycA,
+      [{ type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: `[Message] sender=${cycB} content=hi` }],
+      nowSec - 5,
+    );
+    writeAgyTranscript(
+      cycB,
+      [{ type: 'SYSTEM_MESSAGE', source: 'SYSTEM', content: `[Message] sender=${cycA} content=hi` }],
+      nowSec - 5,
+    );
+    expect(resolveCanonicalAgySession(cycA, roots).sessionId).toBe(cycB);
+
+    // 3. Discovery skips internal subagent transcripts and keeps only the real parent conversation
+    const discovered = await discoverNativeSessions(10, roots);
+    expect(discovered.map((s) => s.nativeSessionId)).toEqual([parentId]);
+    expect(discovered[0]?.title).toBe('Build global gpu-pool tool');
+
+    // 4. Active subagent detection sees 1 active child (childRunningId), ignoring finished childDoneId
+    const activeInfo = detectActiveAgySubagents(parentId, { roots, nowMs: nowSec * 1000 });
+    expect(activeInfo.activeCount).toBe(1);
+    expect(activeInfo.activeTool).toBe('run_checks');
+
+    // 5. Stale/abandoned subagent (>10m old) does NOT get stuck in working
+    const staleInfo = detectActiveAgySubagents(parentId, {
+      roots,
+      nowMs: (nowSec + 15 * 60) * 1000,
+    });
+    expect(staleInfo.activeCount).toBe(0);
+
+    // 6. Herdr enrichment fixes hijacked nativeSessionId -> parentId and upgrades done -> working
+    const agents: HerdrAgentInfo[] = [
+      {
+        paneId: 'wT:p1',
+        workspaceId: 'wT',
+        tabId: 'wT:t1',
+        agent: 'agy',
+        agentStatus: 'done',
+        cwd: '/workspace/vla',
+        focused: false,
+        nativeSessionId: childRunningId,
+      },
+      {
+        paneId: 'wT:p2',
+        workspaceId: 'wT',
+        tabId: 'wT:t2',
+        agent: 'agy',
+        agentStatus: 'blocked',
+        cwd: '/workspace/vla',
+        focused: false,
+        nativeSessionId: childRunningId,
+      },
+    ];
+    const panes: HerdrPaneInfo[] = [
+      {
+        paneId: 'wT:p1',
+        workspaceId: 'wT',
+        tabId: 'wT:t1',
+        cwd: '/workspace/vla',
+        focused: false,
+        agent: 'agy',
+        agentStatus: 'done',
+        nativeSessionId: childRunningId,
+      },
+    ];
+    const workspaces: HerdrWorkspaceInfo[] = [
+      {
+        workspaceId: 'wT',
+        label: 'realtime-vla-ood',
+        number: 1,
+        paneCount: 2,
+        tabCount: 2,
+        focused: false,
+        agentStatus: 'done',
+      },
+    ];
+
+    enrichHerdrSnapshotAgents(agents, panes, workspaces, { roots, nowMs: nowSec * 1000 });
+    expect(agents[0]?.nativeSessionId).toBe(parentId);
+    expect(agents[0]?.agentStatus).toBe('working');
+    expect(agents[0]?.activeTool).toBe('子代理 · run_checks');
+    expect(agents[0]?.lastPreview).toContain('Waiting on Core Builder');
+    expect(panes[0]?.nativeSessionId).toBe(parentId);
+    expect(panes[0]?.agentStatus).toBe('working');
+    expect(workspaces[0]?.agentStatus).toBe('working');
+    // Blocked agent keeps blocked status (never downgraded) while still resolving canonical parent ID
+    expect(agents[1]?.nativeSessionId).toBe(parentId);
+    expect(agents[1]?.agentStatus).toBe('blocked');
+
+    // 7. Once childRunningId finishes its final reply, status stays done while canonical parentId still resolves
+    writeAgyTranscript(
+      childRunningId,
+      [
+        {
+          type: 'SYSTEM_MESSAGE',
+          source: 'SYSTEM',
+          content: `[Message] timestamp=2026-12-08T20:10:06Z sender=${parentId} content=Build CLI`,
+        },
+        { type: 'PLANNER_RESPONSE', status: 'DONE', content: 'All done!' },
+      ],
+      nowSec - 2,
+    );
+    const afterDoneAgents: HerdrAgentInfo[] = [
+      {
+        paneId: 'wT:p1',
+        workspaceId: 'wT',
+        tabId: 'wT:t1',
+        agent: 'agy',
+        agentStatus: 'done',
+        cwd: '/workspace/vla',
+        focused: false,
+        nativeSessionId: childRunningId,
+      },
+    ];
+    enrichHerdrSnapshotAgents(afterDoneAgents, [], [], { roots, nowMs: nowSec * 1000 });
+    expect(afterDoneAgents[0]?.nativeSessionId).toBe(parentId);
+    expect(afterDoneAgents[0]?.agentStatus).toBe('done');
+    expect(afterDoneAgents[0]?.activeTool).toBeUndefined();
   });
 });
 

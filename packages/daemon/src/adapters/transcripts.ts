@@ -13,6 +13,13 @@ export interface NativeTranscriptRoots {
 
 const SAFE_NATIVE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 const MAX_DISCOVERY_READ_BYTES = 512 * 1024;
+const MAX_SUBAGENT_HEADER_BYTES = 64 * 1024;
+const MAX_SUBAGENT_PARENT_TAIL_BYTES = 256 * 1024;
+const MAX_SUBAGENT_CHILD_TAIL_BYTES = 32 * 1024;
+const MAX_SUBAGENT_RESOLVE_DEPTH = 5;
+const DEFAULT_SUBAGENT_ACTIVE_MAX_AGE_MS = 10 * 60 * 1000;
+const AGY_SUBAGENT_SENDER_RE = /\[Message\][^\n]*?\bsender=([a-zA-Z0-9][a-zA-Z0-9._-]{3,127})\b/;
+const AGY_SUBAGENT_SPAWN_RE = /"conversationId"\s*:\s*"([a-zA-Z0-9][a-zA-Z0-9._-]{3,127})"/;
 
 function isSafeNativeSessionId(id: string): boolean {
   return Boolean(id) && SAFE_NATIVE_ID_RE.test(id) && !id.includes('..');
@@ -175,6 +182,458 @@ function stringifyAny(val: unknown): string {
   }
 }
 
+function unquoteAgyArg(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === 'string') return parsed.trim() || undefined;
+    } catch {
+      return trimmed.slice(1, -1).trim() || undefined;
+    }
+  }
+  return trimmed;
+}
+
+function extractAgyIdsFromArg(val: unknown): string[] {
+  if (Array.isArray(val)) {
+    return val
+      .map((item) => unquoteAgyArg(item))
+      .filter((id): id is string => Boolean(id && isSafeNativeSessionId(id)));
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        return extractAgyIdsFromArg(parsed);
+      }
+      if (typeof parsed === 'string') {
+        return extractAgyIdsFromArg(parsed);
+      }
+    } catch {
+      // Fall through to regex extraction
+    }
+    const matches = trimmed.match(/[a-zA-Z0-9][a-zA-Z0-9._-]{3,127}/g) ?? [];
+    return matches.filter((id) => isSafeNativeSessionId(id));
+  }
+  return [];
+}
+
+interface AgyParentCacheEntry {
+  size: number;
+  mtimeMs: number;
+  parentId: string | null;
+}
+
+const agyParentCache = new Map<string, AgyParentCacheEntry>();
+
+function readAgySubagentParentId(filePath: string): string | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return null;
+  }
+  const cached = agyParentCache.get(filePath);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+    return cached.parentId;
+  }
+
+  let prefix: string;
+  try {
+    prefix = readBoundedPrefix(filePath, MAX_SUBAGENT_HEADER_BYTES);
+  } catch {
+    return null;
+  }
+
+  let parentId: string | null = null;
+  let inspected = 0;
+  for (const line of prefix.split('\n')) {
+    if (!line.trim()) continue;
+    inspected += 1;
+    if (inspected > 24) break;
+    let d: Record<string, unknown> | null = null;
+    try {
+      d = asRecord(JSON.parse(line));
+    } catch {
+      continue;
+    }
+    if (!d) continue;
+
+    const type = asString(d.type);
+    if (type === 'USER_INPUT' || type === 'user') {
+      parentId = null;
+      break;
+    }
+    if (type === 'SYSTEM_MESSAGE') {
+      const source = asString(d.source);
+      if (!source || source === 'SYSTEM') {
+        const match = (asString(d.content) ?? '').match(AGY_SUBAGENT_SENDER_RE);
+        if (match?.[1] && isSafeNativeSessionId(match[1])) {
+          parentId = match[1];
+          break;
+        }
+      }
+    } else if (type === 'PLANNER_RESPONSE' || type === 'assistant') {
+      break;
+    }
+  }
+
+  if (agyParentCache.size > 400) {
+    agyParentCache.clear();
+  }
+  agyParentCache.set(filePath, { size: stat.size, mtimeMs: stat.mtimeMs, parentId });
+  return parentId;
+}
+
+export interface ResolvedAgySession {
+  sessionId: string;
+  wasSubagent: boolean;
+  subagentIds: string[];
+}
+
+/**
+ * Resolve an AGY native session ID to its top-level parent user conversation
+ * when `herdr` or a caller points at a child subagent transcript.
+ */
+export function resolveCanonicalAgySession(
+  nativeSessionId: string,
+  roots?: NativeTranscriptRoots,
+): ResolvedAgySession {
+  if (!isSafeNativeSessionId(nativeSessionId)) {
+    return { sessionId: nativeSessionId, wasSubagent: false, subagentIds: [] };
+  }
+
+  let currentId = nativeSessionId;
+  const visited = new Set<string>([currentId]);
+  const subagentIds: string[] = [];
+
+  for (let depth = 0; depth < MAX_SUBAGENT_RESOLVE_DEPTH; depth += 1) {
+    const fp = findTranscriptPath('agy', currentId, roots);
+    if (!fp) break;
+    const parentId = readAgySubagentParentId(fp);
+    if (!parentId || visited.has(parentId)) break;
+    const parentPath = findTranscriptPath('agy', parentId, roots);
+    if (!parentPath) break;
+    subagentIds.push(currentId);
+    visited.add(parentId);
+    currentId = parentId;
+  }
+
+  return {
+    sessionId: currentId,
+    wasSubagent: currentId !== nativeSessionId,
+    subagentIds,
+  };
+}
+
+export interface ActiveAgySubagentInfo {
+  activeCount: number;
+  activeTool?: string;
+  latestActivityAt?: string;
+  latestMtimeMs?: number;
+}
+
+interface AgyChildTailSummary {
+  size: number;
+  mtimeMs: number;
+  lastType?: string;
+  lastStatus?: string;
+  lastHasToolCalls: boolean;
+  lastToolName?: string;
+  lastGenericContent: string;
+}
+
+interface AgyParentTailCacheEntry {
+  size: number;
+  mtimeMs: number;
+  states: Array<[string, 'running' | 'done']>;
+}
+
+const agyChildTailCache = new Map<string, AgyChildTailSummary>();
+const agyParentTailCache = new Map<string, AgyParentTailCacheEntry>();
+
+function readAgyChildTailSummary(childPath: string, stat: fs.Stats): AgyChildTailSummary {
+  const cached = agyChildTailCache.get(childPath);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+    return cached;
+  }
+
+  let tail: string;
+  try {
+    tail = readBoundedTail(childPath, MAX_SUBAGENT_CHILD_TAIL_BYTES);
+  } catch {
+    return {
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      lastHasToolCalls: false,
+      lastGenericContent: '',
+    };
+  }
+
+  let lastType: string | undefined;
+  let lastStatus: string | undefined;
+  let lastHasToolCalls = false;
+  let lastToolName: string | undefined;
+  let lastGenericContent = '';
+
+  for (const line of tail.split('\n')) {
+    if (!line.trim()) continue;
+    let d: Record<string, unknown> | null = null;
+    try {
+      d = asRecord(JSON.parse(line));
+    } catch {
+      continue;
+    }
+    if (!d) continue;
+
+    const type = asString(d.type);
+    if (!type) continue;
+    lastType = type;
+    lastStatus = asString(d.status);
+    lastHasToolCalls = false;
+    lastToolName = undefined;
+    lastGenericContent = '';
+
+    if (type === 'PLANNER_RESPONSE') {
+      if (Array.isArray(d.tool_calls) && d.tool_calls.length > 0) {
+        lastHasToolCalls = true;
+        const lastCall = asRecord(d.tool_calls[d.tool_calls.length - 1]);
+        const fn = asRecord(lastCall?.function);
+        lastToolName = asString(lastCall?.name) ?? asString(fn?.name);
+      }
+    } else if (type === 'GENERIC') {
+      lastGenericContent = asString(d.content) ?? '';
+    }
+  }
+
+  const summary: AgyChildTailSummary = {
+    size: stat.size,
+    mtimeMs: stat.mtimeMs,
+    lastType,
+    lastStatus,
+    lastHasToolCalls,
+    lastToolName,
+    lastGenericContent,
+  };
+  if (agyChildTailCache.size > 400) {
+    agyChildTailCache.clear();
+  }
+  agyChildTailCache.set(childPath, summary);
+  return summary;
+}
+
+function inspectAgySubagentRuntimeState(
+  childPath: string,
+  parentSessionId: string,
+  nowMs: number,
+  maxAgeMs: number,
+): { active: boolean; activeTool?: string; mtimeMs: number } {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(childPath);
+  } catch {
+    return { active: false, mtimeMs: 0 };
+  }
+  const ageMs = nowMs - stat.mtimeMs;
+  if (ageMs > maxAgeMs) {
+    return { active: false, mtimeMs: stat.mtimeMs };
+  }
+
+  const { lastType, lastStatus, lastHasToolCalls, lastToolName, lastGenericContent } =
+    readAgyChildTailSummary(childPath, stat);
+
+  if (!lastType) {
+    return { active: false, mtimeMs: stat.mtimeMs };
+  }
+
+  if (lastType === 'PLANNER_RESPONSE') {
+    if (lastHasToolCalls) {
+      return { active: true, activeTool: cleanToolDisplayName(lastToolName), mtimeMs: stat.mtimeMs };
+    }
+    if (lastStatus && lastStatus !== 'DONE') {
+      return { active: true, mtimeMs: stat.mtimeMs };
+    }
+    return { active: false, mtimeMs: stat.mtimeMs };
+  }
+
+  if (lastType === 'GENERIC' || lastType === 'ERROR_MESSAGE') {
+    if (
+      lastType === 'GENERIC' &&
+      lastGenericContent.includes(`Message sent to "${parentSessionId}"`) &&
+      ageMs > 15_000
+    ) {
+      return { active: false, mtimeMs: stat.mtimeMs };
+    }
+    return { active: true, mtimeMs: stat.mtimeMs };
+  }
+
+  if (lastType === 'SYSTEM_MESSAGE') {
+    return { active: true, mtimeMs: stat.mtimeMs };
+  }
+
+  return { active: false, mtimeMs: stat.mtimeMs };
+}
+
+function readAgyParentSubagentStates(
+  parentPath: string,
+  parentSessionId: string,
+): Array<[string, 'running' | 'done']> {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(parentPath);
+  } catch {
+    return [];
+  }
+  const cached = agyParentTailCache.get(parentPath);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+    return cached.states;
+  }
+
+  const subagentState = new Map<string, 'running' | 'done'>();
+  try {
+    const tail = readBoundedTail(parentPath, MAX_SUBAGENT_PARENT_TAIL_BYTES);
+    for (const line of tail.split('\n')) {
+      if (!line.trim()) continue;
+      let d: Record<string, unknown> | null = null;
+      try {
+        d = asRecord(JSON.parse(line));
+      } catch {
+        continue;
+      }
+      if (!d) continue;
+
+      const type = asString(d.type);
+      if (type === 'PLANNER_RESPONSE' && Array.isArray(d.tool_calls)) {
+        for (const rawCall of d.tool_calls) {
+          const call = asRecord(rawCall);
+          if (!call) continue;
+          const fn = asRecord(call.function);
+          const toolName = cleanToolDisplayName(asString(call.name) ?? asString(fn?.name));
+          const args = asRecord(call.args ?? call.input ?? call.arguments);
+          if (toolName === 'send_message' && args) {
+            const recipient = unquoteAgyArg(args.Recipient ?? args.recipient);
+            if (recipient && recipient !== parentSessionId && isSafeNativeSessionId(recipient)) {
+              subagentState.set(recipient, 'running');
+            }
+          } else if (toolName === 'manage_subagents' && args) {
+            const action = unquoteAgyArg(args.Action ?? args.action);
+            if (action === 'kill_all') {
+              for (const key of subagentState.keys()) {
+                subagentState.set(key, 'done');
+              }
+            } else if (action === 'kill') {
+              for (const id of extractAgyIdsFromArg(args.ConversationIds ?? args.conversationIds)) {
+                subagentState.set(id, 'done');
+              }
+            }
+          }
+        }
+      } else if (type === 'GENERIC') {
+        const content = asString(d.content) ?? '';
+        if (content.includes('conversationId')) {
+          const match = content.match(AGY_SUBAGENT_SPAWN_RE);
+          if (match?.[1] && match[1] !== parentSessionId && isSafeNativeSessionId(match[1])) {
+            subagentState.set(match[1], 'running');
+          }
+        }
+      } else if (type === 'SYSTEM_MESSAGE') {
+        const source = asString(d.source);
+        if (!source || source === 'SYSTEM') {
+          const match = (asString(d.content) ?? '').match(AGY_SUBAGENT_SENDER_RE);
+          if (match?.[1] && isSafeNativeSessionId(match[1])) {
+            subagentState.set(match[1], 'done');
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable parent transcript
+  }
+
+  const states = Array.from(subagentState.entries());
+  if (agyParentTailCache.size > 200) {
+    agyParentTailCache.clear();
+  }
+  agyParentTailCache.set(parentPath, { size: stat.size, mtimeMs: stat.mtimeMs, states });
+  return states;
+}
+
+/**
+ * Inspect a parent AGY transcript and any hinted child subagent IDs to
+ * determine whether child subagents are actively running in the background
+ * while the parent turn is idle waiting for reactive wakeup.
+ */
+export function detectActiveAgySubagents(
+  parentSessionId: string,
+  options?: {
+    hintedSubagentIds?: string[];
+    roots?: NativeTranscriptRoots;
+    nowMs?: number;
+    maxAgeMs?: number;
+  },
+): ActiveAgySubagentInfo {
+  if (!isSafeNativeSessionId(parentSessionId)) {
+    return { activeCount: 0 };
+  }
+
+  const roots = options?.roots;
+  const nowMs = options?.nowMs ?? Date.now();
+  const maxAgeMs = options?.maxAgeMs ?? DEFAULT_SUBAGENT_ACTIVE_MAX_AGE_MS;
+  const subagentState = new Map<string, 'running' | 'done'>();
+
+  const parentPath = findTranscriptPath('agy', parentSessionId, roots);
+  if (parentPath) {
+    for (const [id, st] of readAgyParentSubagentStates(parentPath, parentSessionId)) {
+      subagentState.set(id, st);
+    }
+  }
+
+  for (const hintedId of options?.hintedSubagentIds ?? []) {
+    if (hintedId && hintedId !== parentSessionId && isSafeNativeSessionId(hintedId)) {
+      if (!subagentState.has(hintedId)) {
+        subagentState.set(hintedId, 'running');
+      }
+    }
+  }
+
+  let activeCount = 0;
+  let latestMtimeMs = 0;
+  let activeTool: string | undefined;
+
+  for (const [childId, state] of subagentState.entries()) {
+    if (state !== 'running') continue;
+    const childPath = findTranscriptPath('agy', childId, roots);
+    if (!childPath) continue;
+    const runtime = inspectAgySubagentRuntimeState(childPath, parentSessionId, nowMs, maxAgeMs);
+    if (!runtime.active) continue;
+    activeCount += 1;
+    if (runtime.mtimeMs >= latestMtimeMs) {
+      latestMtimeMs = runtime.mtimeMs;
+      if (runtime.activeTool) {
+        activeTool = runtime.activeTool;
+      } else if (!activeTool) {
+        activeTool = undefined;
+      }
+    }
+  }
+
+  if (activeCount === 0) {
+    return { activeCount: 0 };
+  }
+
+  return {
+    activeCount,
+    activeTool,
+    latestMtimeMs: latestMtimeMs > 0 ? latestMtimeMs : undefined,
+    latestActivityAt: latestMtimeMs > 0 ? new Date(latestMtimeMs).toISOString() : undefined,
+  };
+}
+
 interface CandidateTranscript {
   engine: Exclude<AgentEngine, 'shell'>;
   filePath: string;
@@ -198,6 +657,8 @@ function inspectAgyMetadata(
   let cwd: string | undefined;
   let nativeSessionId = fallbackSessionId;
   let messageCount = 0;
+  let sawUserInput = false;
+  let hasSubagentSender = false;
 
   for (const line of content.split('\n')) {
     if (!line.trim()) continue;
@@ -222,6 +683,7 @@ function inspectAgyMetadata(
 
     const type = asString(d.type);
     if (type === 'USER_INPUT' || type === 'user') {
+      sawUserInput = true;
       messageCount += 1;
       if (!title) {
         const raw =
@@ -230,9 +692,18 @@ function inspectAgyMetadata(
             : extractTextFromBlocks(asRecord(d.message)?.content ?? d.content);
         title = cleanSnippet(raw);
       }
+    } else if (type === 'SYSTEM_MESSAGE' && !sawUserInput && !hasSubagentSender) {
+      const source = asString(d.source);
+      if ((!source || source === 'SYSTEM') && AGY_SUBAGENT_SENDER_RE.test(asString(d.content) ?? '')) {
+        hasSubagentSender = true;
+      }
     } else if (type === 'PLANNER_RESPONSE' || type === 'assistant') {
       messageCount += 1;
     }
+  }
+
+  if (hasSubagentSender && !sawUserInput) {
+    return null;
   }
 
   if (messageCount === 0 && !title) {
@@ -1149,8 +1620,8 @@ export function peekNativeTranscriptSummary(
     return {};
   }
 
-  const cacheKey = `${engine}:${nativeSessionId}`;
-  const cached = peekCache.get(cacheKey);
+  const cacheKey = roots ? '' : `${engine}:${nativeSessionId}`;
+  const cached = cacheKey ? peekCache.get(cacheKey) : undefined;
   let filePath = cached?.filePath && fs.existsSync(cached.filePath) ? cached.filePath : null;
   if (!filePath) {
     filePath = findTranscriptPath(engine, nativeSessionId, roots);
@@ -1165,6 +1636,7 @@ export function peekNativeTranscriptSummary(
   }
 
   if (
+    cacheKey &&
     cached &&
     cached.filePath === filePath &&
     cached.size === stat.size &&
@@ -1302,15 +1774,17 @@ export function peekNativeTranscriptSummary(
     lastActivityAt: new Date(stat.mtimeMs).toISOString(),
   };
 
-  if (peekCache.size > 200) {
-    peekCache.clear();
+  if (cacheKey) {
+    if (peekCache.size > 200) {
+      peekCache.clear();
+    }
+    peekCache.set(cacheKey, {
+      filePath,
+      size: stat.size,
+      mtimeMs: stat.mtimeMs,
+      result,
+    });
   }
-  peekCache.set(cacheKey, {
-    filePath,
-    size: stat.size,
-    mtimeMs: stat.mtimeMs,
-    result,
-  });
 
   return result;
 }

@@ -20,11 +20,14 @@ import {
   type ChatTimelineState,
 } from '../lib/chat-reducer';
 import {
+  classifyHerdrAgentGroup,
+  computeViewedTimestamp,
   countHerdrAgentGroups,
   countUnreadDoneAgents,
   groupHerdrAgents,
   groupHerdrAgentsByProject,
   groupManagedSessions,
+  isGroupCollapsedByDefault,
   type ConversationGroupId,
 } from '../lib/agent-groups';
 import { detectAgentChoicePrompt, hasPendingQuestionTool } from '../lib/agent-choice';
@@ -229,7 +232,8 @@ export function ChatTab({
 
   const toggleGroupCollapsed = useCallback((groupKey: string) => {
     setCollapsedGroups((prev) => {
-      const next = { ...prev, [groupKey]: !prev[groupKey] };
+      const current = prev[groupKey] ?? isGroupCollapsedByDefault(groupKey);
+      const next = { ...prev, [groupKey]: !current };
       saveCollapsedGroups(next);
       return next;
     });
@@ -451,11 +455,16 @@ export function ChatTab({
     () => herdrStatus?.agents.find((a) => a.paneId === activeHerdrTarget),
     [herdrStatus?.agents, activeHerdrTarget],
   );
+  const herdrAgentsRef = useRef<HerdrAgentInfo[]>(herdrStatus?.agents ?? []);
+  herdrAgentsRef.current = herdrStatus?.agents ?? [];
 
   // Android back gesture: only active when ChatTab is visible
   useAndroidBack(visible && Boolean(activeSessionId || activeHerdrTarget), () => {
     if (activeHerdrTarget) {
-      setViewedAtMap((prev) => markConversationViewed(prev, `herdr:${activeHerdrTarget}`));
+      const agent = herdrAgentsRef.current.find((a) => a.paneId === activeHerdrTarget);
+      setViewedAtMap((prev) =>
+        markConversationViewed(prev, `herdr:${activeHerdrTarget}`, computeViewedTimestamp(agent)),
+      );
     }
     setActiveSessionId(null);
     setActiveHerdrTarget(null);
@@ -470,10 +479,11 @@ export function ChatTab({
 
   const switchHerdrAgent = useCallback((paneId: string) => {
     const draftKey = buildConversationDraftKey('herdr', paneId);
+    const agent = herdrAgentsRef.current.find((a) => a.paneId === paneId);
     setActiveSessionId(null);
     setActiveHerdrTarget(paneId);
     setPromptTextState(draftMapRef.current[draftKey] ?? '');
-    setViewedAtMap((prev) => markConversationViewed(prev, draftKey));
+    setViewedAtMap((prev) => markConversationViewed(prev, draftKey, computeViewedTimestamp(agent)));
     setHerdrEvents([]);
     setHerdrScreenText('');
     setDismissedChoiceSig(null);
@@ -708,12 +718,19 @@ export function ChatTab({
     lastScrollTopRef.current = el.scrollTop;
   }, [scrollSig]);
 
+  const isTimelineScrollable = (): boolean => {
+    const el = scrollContainerRef.current;
+    return Boolean(el && el.scrollHeight - el.clientHeight > 24);
+  };
+
   const handleTimelineTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!isTimelineScrollable()) return;
     userDraggingScrollRef.current = true;
     touchStartYRef.current = e.touches[0]?.clientY ?? null;
   };
 
   const handleTimelineTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!isTimelineScrollable()) return;
     const startY = touchStartYRef.current;
     const curY = e.touches[0]?.clientY;
     // Finger moving downward means scrolling UP toward earlier history -> release auto-stick via ref
@@ -727,12 +744,19 @@ export function ChatTab({
   const handleTimelineTouchEnd = () => {
     userDraggingScrollRef.current = false;
     touchStartYRef.current = null;
+    if (!isTimelineScrollable()) {
+      if (!stickToBottomRef.current || !stickToBottom) {
+        setStick(true);
+      }
+      return;
+    }
     if (!stickToBottomRef.current && stickToBottom) {
       setStickToBottom(false);
     }
   };
 
   const handleTimelineWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!isTimelineScrollable()) return;
     if (e.deltaY < 0) {
       lastUpwardIntentAtRef.current = Date.now();
       if (stickToBottomRef.current) setStick(false);
@@ -742,6 +766,12 @@ export function ChatTab({
   const handleTimelineScroll = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
+    if (el.scrollHeight - el.clientHeight <= 24) {
+      if (!stickToBottomRef.current || !stickToBottom) {
+        setStick(true);
+      }
+      return;
+    }
     const currentTop = el.scrollTop;
     const scrollingUp = currentTop < lastScrollTopRef.current - 2;
     const scrollingDown = currentTop > lastScrollTopRef.current + 2;
@@ -1319,21 +1349,30 @@ export function ChatTab({
         (a.lastPreview || '').toLowerCase().includes(q),
     );
   }, [liveAgents, agentQuery]);
-  const agentGroupCounts = useMemo(() => countHerdrAgentGroups(searchedLiveAgents), [searchedLiveAgents]);
+  const agentGroupCounts = useMemo(
+    () => countHerdrAgentGroups(searchedLiveAgents, viewedAtMap),
+    [searchedLiveAgents, viewedAtMap],
+  );
   const effectiveAgentFilter: ConversationGroupId | 'all' =
     agentGroupFilter === 'all' || agentGroupCounts.some((g) => g.meta.id === agentGroupFilter)
       ? agentGroupFilter
       : 'all';
   const groupedLiveAgents = useMemo(
-    () => groupHerdrAgents(searchedLiveAgents, effectiveAgentFilter),
-    [searchedLiveAgents, effectiveAgentFilter],
+    () => groupHerdrAgents(searchedLiveAgents, effectiveAgentFilter, viewedAtMap),
+    [searchedLiveAgents, effectiveAgentFilter, viewedAtMap],
   );
   const projectGroupedLiveAgents = useMemo(
-    () => groupHerdrAgentsByProject(searchedLiveAgents, effectiveAgentFilter),
-    [searchedLiveAgents, effectiveAgentFilter],
+    () => groupHerdrAgentsByProject(searchedLiveAgents, effectiveAgentFilter, viewedAtMap),
+    [searchedLiveAgents, effectiveAgentFilter, viewedAtMap],
   );
   const unreadDoneCount = useMemo(
     () => countUnreadDoneAgents(liveAgents, viewedAtMap),
+    [liveAgents, viewedAtMap],
+  );
+  const unreviewedDoneCount = useMemo(
+    () =>
+      liveAgents.filter((a) => classifyHerdrAgentGroup(a, viewedAtMap[`herdr:${a.paneId}`]) === 'done')
+        .length,
     [liveAgents, viewedAtMap],
   );
 
@@ -1575,7 +1614,13 @@ export function ChatTab({
           openHerdrTerminal();
         }}
         onBack={() => {
-          setViewedAtMap((prev) => markConversationViewed(prev, `herdr:${activeHerdrTarget}`));
+          setViewedAtMap((prev) =>
+            markConversationViewed(
+              prev,
+              `herdr:${activeHerdrTarget}`,
+              computeViewedTimestamp(activeHerdrAgent),
+            ),
+          );
           setActiveHerdrTarget(null);
           setHerdrEvents([]);
           setHerdrScreenText('');
@@ -1604,6 +1649,7 @@ export function ChatTab({
         groupedLiveAgents={groupedLiveAgents}
         projectGroupedLiveAgents={projectGroupedLiveAgents}
         unreadDoneCount={unreadDoneCount}
+        unreviewedDoneCount={unreviewedDoneCount}
         agentGroupBy={agentGroupBy}
         agentSearchOpen={agentSearchOpen}
         agentQuery={agentQuery}
@@ -1619,11 +1665,19 @@ export function ChatTab({
         sessionQuery={sessionQuery}
         confirmDeleteId={confirmDeleteId}
         onMarkAllDoneRead={() => {
-          const doneKeys = liveAgents
-            .filter((a) => a.agentStatus === 'done')
-            .map((a) => buildConversationDraftKey('herdr', a.paneId));
-          setViewedAtMap((prev) => markManyConversationsViewed(prev, doneKeys));
-          onToast?.('已全部标为已读', 'info');
+          const doneAgents = liveAgents.filter((a) => a.agentStatus === 'done');
+          const maxTs = doneAgents.reduce(
+            (acc, agent) => Math.max(acc, computeViewedTimestamp(agent)),
+            Date.now(),
+          );
+          const doneKeys = doneAgents.map((a) => buildConversationDraftKey('herdr', a.paneId));
+          setViewedAtMap((prev) => markManyConversationsViewed(prev, doneKeys, maxTs));
+          onToast?.('已全部移至「已阅」', 'info');
+        }}
+        onMarkAgentRead={(agent) => {
+          const key = buildConversationDraftKey('herdr', agent.paneId);
+          setViewedAtMap((prev) => markConversationViewed(prev, key, computeViewedTimestamp(agent)));
+          void triggerHaptic('light');
         }}
         onToggleAgentSearch={() => {
           setAgentSearchOpen((v) => {
