@@ -12,6 +12,14 @@ if (demoMode) {
 
 if (!demoMode && !Capacitor.isNativePlatform() && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let notifiedUpdate = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || notifiedUpdate) return;
+      notifiedUpdate = true;
+      window.dispatchEvent(new CustomEvent('pocketdeck:sw-updated'));
+    });
+
     navigator.serviceWorker
       .register('/sw.js', { updateViaCache: 'none' })
       .then((reg) => {

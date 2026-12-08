@@ -127,6 +127,14 @@ export function App() {
       if (rootEl) rootEl.style.height = '';
     };
   }, []);
+  const [swUpdateReady, setSwUpdateReady] = useState(false);
+
+  useEffect(() => {
+    const onSwUpdated = () => setSwUpdateReady(true);
+    window.addEventListener('pocketdeck:sw-updated', onSwUpdated);
+    return () => window.removeEventListener('pocketdeck:sw-updated', onSwUpdated);
+  }, []);
+
   const [terminalMounted, setTerminalMounted] = useState(false);
   const [pendingTerminalTarget, setPendingTerminalTarget] = useState<TerminalAttachTarget | null>(null);
   const [pendingAgentTarget, setPendingAgentTarget] = useState<string | null>(() => {
@@ -300,6 +308,8 @@ export function App() {
     },
     [api, activeServer, measureLatency],
   );
+
+  const handleRefreshServerInfoForce = useCallback(() => refreshServerInfo(true), [refreshServerInfo]);
 
   const refreshHerdr = useCallback(async () => {
     if (!api) return;
@@ -596,6 +606,33 @@ export function App() {
         </div>
       </header>
 
+      {/* Subtle 1-Tap PWA Update Ready Banner (for standalone Edge/Chrome PWAs without address bar) */}
+      {swUpdateReady && (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-1.5 text-xs"
+          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+        >
+          <span className="truncate font-medium">发现新版本，点击即可生效</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--entry)] active:opacity-80"
+            >
+              立即更新
+            </button>
+            <button
+              type="button"
+              onClick={() => setSwUpdateReady(false)}
+              className="flex h-6 w-6 items-center justify-center rounded-full active:bg-current/10"
+              aria-label="稍后更新"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Subtle Dismissible Live Demo Banner */}
       {demoMode && !demoBannerDismissed && (
         <div
@@ -780,7 +817,7 @@ export function App() {
             onUpsertServer={handleUpsertServer}
             onDeleteServer={handleDeleteServer}
             onOpenTerminal={handleOpenTerminal}
-            onRefreshInfo={() => refreshServerInfo(true)}
+            onRefreshInfo={handleRefreshServerInfoForce}
             focusAliasSeq={focusAliasSeq}
           />
         </div>

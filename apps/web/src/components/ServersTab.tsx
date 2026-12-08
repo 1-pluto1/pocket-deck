@@ -266,9 +266,10 @@ export function ServersTab({
   useEffect(() => {
     if (!visible) return;
     void refreshHealthAll();
+    void onRefreshInfo();
     void loadNotify();
     void getLocalNotificationStatus().then(setLocalPerm);
-  }, [visible, refreshHealthAll, loadNotify]);
+  }, [visible, refreshHealthAll, onRefreshInfo, loadNotify]);
 
   const copyText = (key: string, value: string) => {
     navigator.clipboard
@@ -414,17 +415,6 @@ export function ServersTab({
           <div className="mb-2 flex items-center justify-between">
             <h2 className="font-head text-lg font-bold text-[var(--primary)]">节点</h2>
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  void refreshHealthAll();
-                  void onRefreshInfo();
-                }}
-                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)]"
-                aria-label="刷新"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </button>
               <button
                 type="button"
                 onClick={() => void openQrModal()}
