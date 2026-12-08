@@ -55,6 +55,11 @@ import {
 } from '../lib/workspace-picker';
 import { diagnoseConnectionError } from '../lib/connection-help';
 import { notifyAgentEvent } from '../lib/notifications';
+import {
+  evaluateHerdrNotificationEvents,
+  evaluateSystemHealthAlerts,
+  type TrackedAgentSnapshot,
+} from '../lib/notify-rules';
 import { renderMarkdownToHtml } from '../lib/markdown';
 import type { ChatSession, HerdrAgentInfo } from '@pocket-deck/shared';
 import type { AssistantStep } from '../lib/chat-reducer';
@@ -752,5 +757,116 @@ describe('notifications: Android Edge PWA ServiceWorkerRegistration.showNotifica
       (globalThis as { Notification?: unknown }).Notification = prevNotif;
       Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
     }
+  });
+
+  it('emits high-signal alerts for blocked, done, fast background reply, crashed pane, and critical disk/RAM', () => {
+    const prevMap = new Map<string, TrackedAgentSnapshot>();
+    const mk = (
+      paneId: string,
+      agentStatus: HerdrAgentInfo['agentStatus'],
+      lastActivityAt?: string,
+      lastPreview?: string,
+    ): HerdrAgentInfo => ({
+      paneId,
+      workspaceId: 'w1',
+      workspaceLabel: paneId === 'w1:p1' ? 'pocket-deck' : 'vla-ood',
+      tabId: 't1',
+      agent: 'agy',
+      agentStatus,
+      cwd: '/workspace/demo',
+      focused: false,
+      lastActivityAt,
+      lastPreview,
+    });
+
+    // Initial seed emits nothing
+    expect(
+      evaluateHerdrNotificationEvents({
+        prevMap,
+        nextAgents: [
+          mk('w1:p1', 'working', '2026-12-08T10:00:00Z'),
+          mk('w1:p2', 'done', '2026-12-08T10:00:00Z'),
+        ],
+        initialized: false,
+        documentHidden: false,
+        activeChatPaneId: 'w1:p1',
+      }),
+    ).toEqual([]);
+
+    // 1. w1:p1 finishes while user IS staring at w1:p1 -> forceWhenVisible = false
+    //    w1:p3 newly appears blocked -> alerts immediately with forceWhenVisible = true
+    const ev1 = evaluateHerdrNotificationEvents({
+      prevMap,
+      nextAgents: [
+        mk('w1:p1', 'done', '2026-12-08T10:01:00Z', 'All tests pass'),
+        mk('w1:p2', 'done', '2026-12-08T10:00:00Z'),
+        mk('w1:p3', 'blocked', '2026-12-08T10:01:05Z', 'Approve command?'),
+      ],
+      initialized: true,
+      documentHidden: false,
+      activeChatPaneId: 'w1:p1',
+    });
+    expect(ev1).toHaveLength(2);
+    expect(ev1[0]).toMatchObject({ kind: 'done', agentTarget: 'w1:p1', forceWhenVisible: false });
+    expect(ev1[1]).toMatchObject({ kind: 'blocked', agentTarget: 'w1:p3', forceWhenVisible: true });
+
+    // 2. While backgrounded: w1:p2 completes a fast turn (done->done + newer mtime) AND blocked w1:p3 crashes/disappears
+    const ev2 = evaluateHerdrNotificationEvents({
+      prevMap,
+      nextAgents: [
+        mk('w1:p1', 'done', '2026-12-08T10:01:00Z'),
+        mk('w1:p2', 'done', '2026-12-08T10:02:00Z', 'New reply ready'),
+      ],
+      initialized: true,
+      documentHidden: true,
+      activeChatPaneId: 'w1:p1',
+    });
+    expect(ev2.map((e) => `${e.kind}:${e.title}`)).toEqual([
+      'done:有新回复 · vla-ood',
+      'error:会话已退出 · vla-ood',
+    ]);
+
+    // 3. Host disk/RAM critical alerts (>=95%) fire once and respect cooldown
+    const cooldowns = new Map<string, number>();
+    const serverInfo = {
+      version: '0.3.1',
+      hostname: 'box',
+      platform: 'linux',
+      arch: 'x64',
+      defaultCwd: '/workspace',
+      allowedRoot: '/workspace',
+      workspaces: [],
+      engines: [],
+      sshHosts: [],
+      tailscale: { available: false, online: false, peers: [] },
+      herdr: { available: true, running: true, sessions: [], workspaces: [], agents: [], panes: [] },
+      system: {
+        cpuCount: 8,
+        loadAvg: [1, 1, 1] as [number, number, number],
+        memTotalBytes: 100,
+        memUsedBytes: 96,
+        diskTotalBytes: 100,
+        diskUsedBytes: 97,
+        uptimeSec: 1000,
+        gpus: [],
+        tmuxSessions: [],
+      },
+    };
+    const a1 = evaluateSystemHealthAlerts({
+      serverInfo,
+      nodeLabel: 'GCP_Tokyo',
+      cooldownMap: cooldowns,
+      nowMs: 1_000_000,
+    });
+    expect(a1.map((a) => a.title)).toEqual(['磁盘空间告急 · GCP_Tokyo', '内存占用过高 · GCP_Tokyo']);
+    // Within cooldown -> suppressed
+    expect(
+      evaluateSystemHealthAlerts({
+        serverInfo,
+        nodeLabel: 'GCP_Tokyo',
+        cooldownMap: cooldowns,
+        nowMs: 1_060_000,
+      }),
+    ).toEqual([]);
   });
 });

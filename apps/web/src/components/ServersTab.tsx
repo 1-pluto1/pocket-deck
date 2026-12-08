@@ -814,26 +814,31 @@ export function ServersTab({
                 </div>
 
                 {localPrefs.enabled && (
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <label className="flex h-9 items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3">
-                      <span className="text-[var(--secondary)]">审批提醒</span>
-                      <input
-                        type="checkbox"
-                        checked={localPrefs.notifyOnBlocked}
-                        onChange={(e) => updateLocalPref({ notifyOnBlocked: e.target.checked })}
-                        className="h-4 w-4 accent-[var(--accent)]"
-                      />
-                    </label>
-                    <label className="flex h-9 items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3">
-                      <span className="text-[var(--secondary)]">完成提醒</span>
-                      <input
-                        type="checkbox"
-                        checked={localPrefs.notifyOnDone}
-                        onChange={(e) => updateLocalPref({ notifyOnDone: e.target.checked })}
-                        className="h-4 w-4 accent-[var(--accent)]"
-                      />
-                    </label>
-                  </div>
+                  <>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <label className="flex h-9 items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3">
+                        <span className="text-[var(--secondary)]">审批提醒</span>
+                        <input
+                          type="checkbox"
+                          checked={localPrefs.notifyOnBlocked}
+                          onChange={(e) => updateLocalPref({ notifyOnBlocked: e.target.checked })}
+                          className="h-4 w-4 accent-[var(--accent)]"
+                        />
+                      </label>
+                      <label className="flex h-9 items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3">
+                        <span className="text-[var(--secondary)]">完成提醒</span>
+                        <input
+                          type="checkbox"
+                          checked={localPrefs.notifyOnDone}
+                          onChange={(e) => updateLocalPref({ notifyOnDone: e.target.checked })}
+                          className="h-4 w-4 accent-[var(--accent)]"
+                        />
+                      </label>
+                    </div>
+                    <p className="px-0.5 text-[11px] leading-relaxed text-[var(--secondary)]">
+                      自动覆盖：等待审批、任务完成/新回复、运行中会话异常退出、节点断连及磁盘/内存 ≥95% 告急。
+                    </p>
+                  </>
                 )}
 
                 {localNotifyBanner && (

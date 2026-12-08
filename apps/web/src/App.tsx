@@ -15,12 +15,17 @@ import {
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
-import type { HerdrAgentStatus, HerdrStatus, ServerInfo, ServerProfile } from '@pocket-deck/shared';
+import type { HerdrAgentInfo, HerdrStatus, ServerInfo, ServerProfile } from '@pocket-deck/shared';
 import { useAndroidBack } from './lib/android-bridge';
 import { useBrowserFullscreen } from './lib/fullscreen';
 import { DEMO_SERVER_PROFILE, isDemoMode } from './lib/demo-mode';
 import { PocketDeckApi, detectSameOriginBaseUrl, parsePairingUri, probeHealth } from './lib/api';
 import { notifyAgentEvent } from './lib/notifications';
+import {
+  evaluateHerdrNotificationEvents,
+  evaluateSystemHealthAlerts,
+  type TrackedAgentSnapshot,
+} from './lib/notify-rules';
 import { forceReloadWebApp } from './lib/pwa-update';
 import { diagnoseConnectionError, type ConnectionDiagnosis } from './lib/connection-help';
 import { applyTheme, loadThemePref, resolveTheme, type ResolvedTheme, type ThemePref } from './lib/theme';
@@ -177,7 +182,35 @@ export function App() {
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [activeCwd, setActiveCwd] = useState<string>('');
 
-  const prevHerdrStatesRef = useRef<Map<string, HerdrAgentStatus>>(new Map());
+  const prevHerdrStatesRef = useRef<Map<string, TrackedAgentSnapshot>>(new Map());
+  const herdrBaselineReadyRef = useRef(false);
+  const activeChatPaneIdRef = useRef<string | null>(null);
+  const activeTabRef = useRef<MainTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const systemAlertCooldownRef = useRef<Map<string, number>>(new Map());
+  const consecutiveOfflineRef = useRef(0);
+  const lastOfflineNotifyAtRef = useRef(0);
+  const wasOnlineRef = useRef(false);
+
+  const handleActivePaneChange = useCallback((paneId: string | null) => {
+    activeChatPaneIdRef.current = paneId;
+  }, []);
+
+  const dispatchHerdrTransitions = useCallback((agents: HerdrAgentInfo[]) => {
+    const docHidden = typeof document !== 'undefined' && document.hidden;
+    const viewedPane = activeTabRef.current === 'chat' ? activeChatPaneIdRef.current : null;
+    const events = evaluateHerdrNotificationEvents({
+      prevMap: prevHerdrStatesRef.current,
+      nextAgents: agents,
+      initialized: herdrBaselineReadyRef.current,
+      documentHidden: docHidden,
+      activeChatPaneId: viewedPane,
+    });
+    herdrBaselineReadyRef.current = true;
+    for (const ev of events) {
+      void notifyAgentEvent(ev);
+    }
+  }, []);
 
   // Handle URL query params (?pair=... or ?token=...) and same-origin auto-detect on boot
   useEffect(() => {
@@ -271,6 +304,9 @@ export function App() {
     setOfflineDiag(null);
     setLatencyMs(null);
     prevHerdrStatesRef.current.clear();
+    herdrBaselineReadyRef.current = false;
+    consecutiveOfflineRef.current = 0;
+    wasOnlineRef.current = false;
   }, [activeServer?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleChangeCwd = useCallback(
@@ -289,14 +325,21 @@ export function App() {
       try {
         const info = await api.getInfo(fresh);
         setOnlineState('online');
+        wasOnlineRef.current = true;
+        consecutiveOfflineRef.current = 0;
         setOfflineDiag(null);
         setServerInfo(info);
         setHerdrStatus(info.herdr);
-        const prevMap = prevHerdrStatesRef.current;
-        for (const agent of info.herdr.agents) {
-          if (!prevMap.has(agent.paneId)) {
-            prevMap.set(agent.paneId, agent.agentStatus);
-          }
+        dispatchHerdrTransitions(info.herdr.agents);
+
+        const nodeLabel = activeServer ? getServerDisplayName(activeServer, info.alias) : info.hostname;
+        const sysAlerts = evaluateSystemHealthAlerts({
+          serverInfo: info,
+          nodeLabel,
+          cooldownMap: systemAlertCooldownRef.current,
+        });
+        for (const alert of sysAlerts) {
+          void notifyAgentEvent(alert);
         }
         // Measure true network RTT via lightweight /api/health over the warm connection
         void measureLatency();
@@ -325,10 +368,26 @@ export function App() {
         setOnlineState('offline');
         setLatencyMs(null);
         const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
-        setOfflineDiag(diagnoseConnectionError(err, label));
+        const diag = diagnoseConnectionError(err, label);
+        setOfflineDiag(diag);
+        consecutiveOfflineRef.current += 1;
+        const now = Date.now();
+        if (
+          wasOnlineRef.current &&
+          consecutiveOfflineRef.current >= 2 &&
+          now - lastOfflineNotifyAtRef.current >= 5 * 60 * 1000
+        ) {
+          lastOfflineNotifyAtRef.current = now;
+          void notifyAgentEvent({
+            title: `节点断连 · ${label}`,
+            body: diag.title,
+            kind: 'error',
+            forceWhenVisible: true,
+          });
+        }
       }
     },
-    [api, activeServer, measureLatency],
+    [api, activeServer, measureLatency, dispatchHerdrTransitions],
   );
 
   const handleRefreshServerInfoForce = useCallback(() => refreshServerInfo(true), [refreshServerInfo]);
@@ -337,35 +396,29 @@ export function App() {
     if (!api) return;
     try {
       const next = await api.getHerdrStatus();
+      consecutiveOfflineRef.current = 0;
+      wasOnlineRef.current = true;
       setHerdrStatus(next);
-
-      // Watch for Herdr transitions working -> blocked | done
-      const prevMap = prevHerdrStatesRef.current;
-      for (const agent of next.agents) {
-        const prev = prevMap.get(agent.paneId);
-        if (prev && prev !== agent.agentStatus) {
-          if (agent.agentStatus === 'blocked') {
-            void notifyAgentEvent({
-              title: `等待审批 · ${agent.workspaceLabel || agent.paneId}`,
-              body: agent.lastPreview || `${agent.agent} 正在等待你的确认操作`,
-              kind: 'blocked',
-              agentTarget: agent.paneId,
-            });
-          } else if (prev === 'working' && (agent.agentStatus === 'done' || agent.agentStatus === 'idle')) {
-            void notifyAgentEvent({
-              title: `已完成 · ${agent.workspaceLabel || agent.paneId}`,
-              body: agent.lastPreview || `${agent.agent} 已完成当前任务`,
-              kind: 'done',
-              agentTarget: agent.paneId,
-            });
-          }
-        }
-        prevMap.set(agent.paneId, agent.agentStatus);
-      }
+      dispatchHerdrTransitions(next.agents);
     } catch {
-      // ignore polling hiccup
+      consecutiveOfflineRef.current += 1;
+      const now = Date.now();
+      if (
+        wasOnlineRef.current &&
+        consecutiveOfflineRef.current >= 3 &&
+        now - lastOfflineNotifyAtRef.current >= 5 * 60 * 1000
+      ) {
+        lastOfflineNotifyAtRef.current = now;
+        const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
+        void notifyAgentEvent({
+          title: `节点断连 · ${label}`,
+          body: '无法连接到服务器守护进程，请检查网络或隧道状态',
+          kind: 'error',
+          forceWhenVisible: true,
+        });
+      }
     }
-  }, [api]);
+  }, [api, activeServer, dispatchHerdrTransitions]);
 
   // Initial load & visibility-aware Herdr polling + online/foreground instant wakeup
   useEffect(() => {
@@ -775,6 +828,7 @@ export function App() {
             onRefreshHerdr={refreshHerdr}
             onOpenTerminal={handleOpenTerminal}
             onDetailModeChange={setChatInDetail}
+            onActivePaneChange={handleActivePaneChange}
           />
         </div>
 

@@ -6,6 +6,8 @@ import { loadLocalNotifyPrefs } from './storage';
 const CHANNEL_ID = 'pocketdeck-agents';
 let channelInitialized = false;
 let notifCounter = 100;
+const recentNotifyDedup = new Map<string, number>();
+const NOTIFY_DEDUP_WINDOW_MS = 10_000;
 
 export function isNativePlatform(): boolean {
   try {
@@ -236,6 +238,17 @@ export async function notifyAgentEvent(params: {
   if (!prefs.enabled) return;
   if (params.kind === 'done' && !prefs.notifyOnDone) return;
   if (params.kind === 'blocked' && !prefs.notifyOnBlocked) return;
+
+  const dedupKey = `${params.kind}:${params.agentTarget || ''}:${params.title}:${params.body}`;
+  const now = Date.now();
+  const prevTs = recentNotifyDedup.get(dedupKey);
+  if (prevTs && now - prevTs < NOTIFY_DEDUP_WINDOW_MS) {
+    return;
+  }
+  if (recentNotifyDedup.size > 60) {
+    recentNotifyDedup.clear();
+  }
+  recentNotifyDedup.set(dedupKey, now);
 
   await triggerHaptic(params.kind === 'done' ? 'success' : params.kind === 'blocked' ? 'warning' : 'error');
 

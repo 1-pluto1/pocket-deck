@@ -89,6 +89,7 @@ interface ChatTabProps {
   onRefreshHerdr: () => Promise<void>;
   onOpenTerminal: (target: TerminalAttachTarget) => void;
   onDetailModeChange?: (inDetail: boolean) => void;
+  onActivePaneChange?: (paneId: string | null) => void;
 }
 
 export function ChatTab({
@@ -107,6 +108,7 @@ export function ChatTab({
   onRefreshHerdr,
   onOpenTerminal,
   onDetailModeChange,
+  onActivePaneChange,
 }: ChatTabProps) {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
@@ -409,9 +411,10 @@ export function ChatTab({
             if (msg.event.payload.type === 'turn_end') {
               const kind = msg.event.payload.status === 'error' ? 'error' : 'done';
               void notifyAgentEvent({
-                title: kind === 'error' ? `${msg.session.title} 出错` : `${msg.session.title} 已完成`,
+                title: kind === 'error' ? `执行出错 · ${msg.session.title}` : `已完成 · ${msg.session.title}`,
                 body: msg.event.payload.error || msg.session.lastPreview || '点击查看结果',
                 kind,
+                forceWhenVisible: !visible || kind === 'error',
               });
             }
           } else if (msg.type === 'session_update') {
@@ -465,6 +468,9 @@ export function ChatTab({
   useEffect(() => {
     onDetailModeChange?.(inConversationDetail);
   }, [inConversationDetail, onDetailModeChange]);
+  useEffect(() => {
+    onActivePaneChange?.(activeHerdrTarget);
+  }, [activeHerdrTarget, onActivePaneChange]);
 
   // Android back gesture: only active when ChatTab is visible
   useAndroidBack(visible && inConversationDetail, () => {
