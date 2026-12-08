@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/logo.png" alt="PocketDeck Logo" width="112" height="112" />
+  <img src="docs/assets/logo.jpg" alt="PocketDeck Logo" width="112" height="112" />
   <h1>PocketDeck</h1>
   <p><strong>简单、自托管的手机端 AI Coding Agent 遥控器（Claude Code / Codex / AGY）。</strong></p>
   <p><a href="README.md">English</a> | <strong>简体中文</strong></p>
