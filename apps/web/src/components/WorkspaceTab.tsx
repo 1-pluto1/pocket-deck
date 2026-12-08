@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { ChevronDown, FolderGit2, RefreshCw } from 'lucide-react';
 import type { FileEntry, GitStatusResponse, HerdrStatus, ServerInfo, Snippet } from '@pocket-deck/shared';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
-import { isStaleWorkspacePath, removeRecentWorkspace } from '../lib/workspace-picker';
+import {
+  buildWorkspaceSuggestions,
+  getPathBasename,
+  isStaleWorkspacePath,
+  loadRecentWorkspaces,
+  pruneStaleRecentWorkspaces,
+  recordRecentWorkspace,
+  removeRecentWorkspace,
+  shortenPathForDisplay,
+} from '../lib/workspace-picker';
+import { DirectoryPickerSheet } from './DirectoryPicker';
 import {
   loadCodeFontSize,
   loadCodeWrap,
@@ -81,6 +91,8 @@ export function WorkspaceTab({
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [snippetsLoading, setSnippetsLoading] = useState(false);
   const [snippetResults, setSnippetResults] = useState<Record<string, SnippetResultEntry>>({});
+  const [dirPickerOpen, setDirPickerOpen] = useState(false);
+  const [recentWorkspaces, setRecentWorkspaces] = useState<string[]>(() => loadRecentWorkspaces());
 
   const workspaceValidationCtx = useMemo(
     () => ({
@@ -92,23 +104,27 @@ export function WorkspaceTab({
     [serverInfo?.defaultCwd, serverInfo?.allowedRoot, serverInfo?.workspaces, herdrStatus?.agents],
   );
 
-  const workspaceOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const a of herdrStatus?.agents ?? []) {
-      if (a.cwd) set.add(a.cwd);
-    }
-    if (activeCwd && !isStaleWorkspacePath(activeCwd, workspaceValidationCtx)) {
-      set.add(activeCwd);
-    }
-    if (serverInfo?.defaultCwd) set.add(serverInfo.defaultCwd);
-    for (const w of serverInfo?.workspaces ?? []) set.add(w);
-    return Array.from(set);
-  }, [activeCwd, serverInfo, herdrStatus?.agents, workspaceValidationCtx]);
+  useEffect(() => {
+    if (!serverInfo) return;
+    setRecentWorkspaces(pruneStaleRecentWorkspaces(workspaceValidationCtx));
+  }, [serverInfo, workspaceValidationCtx]);
 
   const cwd =
     activeCwd && !isStaleWorkspacePath(activeCwd, workspaceValidationCtx)
       ? activeCwd
       : herdrStatus?.agents?.[0]?.cwd || serverInfo?.defaultCwd || '';
+
+  const workspaceSuggestions = useMemo(
+    () =>
+      buildWorkspaceSuggestions({
+        activeCwd: cwd,
+        defaultCwd: serverInfo?.defaultCwd,
+        workspaces: serverInfo?.workspaces,
+        agentCwds: (herdrStatus?.agents ?? []).map((a) => a.cwd),
+        recentCwds: recentWorkspaces,
+      }),
+    [cwd, serverInfo?.defaultCwd, serverInfo?.workspaces, herdrStatus?.agents, recentWorkspaces],
+  );
 
   const fallbackIfMissingDir = useCallback(
     (err: unknown): boolean => {
@@ -118,7 +134,7 @@ export function WorkspaceTab({
       }
       const fallback = herdrStatus?.agents?.[0]?.cwd || serverInfo?.defaultCwd || '';
       if (cwd && fallback && fallback !== cwd) {
-        removeRecentWorkspace(cwd);
+        setRecentWorkspaces(removeRecentWorkspace(cwd));
         onChangeCwd(fallback);
         return true;
       }
@@ -252,15 +268,15 @@ export function WorkspaceTab({
     setGitStatus(null);
   };
 
-  // Android back gesture: only active when WorkspaceTab is visible
-  useAndroidBack(visible && Boolean(subTab === 'files' && relPath && !previewFile), () => {
+  // Android back gesture: only active when WorkspaceTab is visible (and directory sheet is closed)
+  useAndroidBack(visible && !dirPickerOpen && Boolean(subTab === 'files' && relPath && !previewFile), () => {
     const segs = relPath.split('/').filter(Boolean);
     void loadDir(segs.slice(0, -1).join('/'));
   });
-  useAndroidBack(visible && Boolean(subTab === 'files' && previewFile), () => {
+  useAndroidBack(visible && !dirPickerOpen && Boolean(subTab === 'files' && previewFile), () => {
     setPreviewFile(null);
   });
-  useAndroidBack(visible && Boolean(subTab === 'git' && selectedDiffFile), closeDiff);
+  useAndroidBack(visible && !dirPickerOpen && Boolean(subTab === 'git' && selectedDiffFile), closeDiff);
 
   // Full-height file reader view
   if (subTab === 'files' && previewFile) {
@@ -308,17 +324,23 @@ export function WorkspaceTab({
       {/* Clean Selector + Pluto Pill Tabs */}
       <div className="pd-bar space-y-2.5 border-b px-4 py-2.5">
         <div className="flex items-center gap-2">
-          <select
-            value={cwd}
-            onChange={(e) => switchCwd(e.target.value)}
-            className="h-9 min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--entry)] px-3 font-mono text-xs text-[var(--primary)] focus:border-[var(--accent)] focus:outline-none"
+          <button
+            type="button"
+            onClick={() => setDirPickerOpen(true)}
+            className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-full border border-[var(--border)] bg-[var(--entry)] px-3 text-left transition active:border-[var(--accent)] active:bg-[var(--accent-soft)]/30"
+            aria-label="切换项目目录"
           >
-            {workspaceOptions.map((w) => (
-              <option key={w} value={w}>
-                {w.replace(/^\/(?:home|Users)\/[^/]+/, '~')}
-              </option>
-            ))}
-          </select>
+            <FolderGit2 className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+            <div className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span className="font-head shrink-0 truncate text-[14px] font-bold text-[var(--primary)]">
+                {getPathBasename(cwd) || '选择项目目录'}
+              </span>
+              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--secondary)]">
+                {shortenPathForDisplay(cwd)}
+              </span>
+            </div>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--secondary)]" />
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -391,6 +413,20 @@ export function WorkspaceTab({
           )}
         </div>
       </div>
+      {/* Sketch-Paper Directory Picker Bottom Sheet */}
+      <DirectoryPickerSheet
+        api={api}
+        open={dirPickerOpen}
+        visible={visible}
+        value={cwd}
+        browseRoot={serverInfo?.allowedRoot || serverInfo?.defaultCwd || ''}
+        suggestions={workspaceSuggestions}
+        onSelect={(nextPath) => {
+          setRecentWorkspaces(recordRecentWorkspace(nextPath));
+          switchCwd(nextPath);
+        }}
+        onClose={() => setDirPickerOpen(false)}
+      />
     </div>
   );
 }
