@@ -2,9 +2,10 @@
 
 All notable changes to PocketDeck are documented here.
 
-## [Unreleased]
+## [v0.3.2] - 2026-12-08
 
 ### Added
+- **1-Tap Copy on Sent User Messages**: Added a quiet `复制` button under every sent user message bubble (matching assistant replies) plus a legacy `execCommand('copy')` fallback so 1-tap copy also works over non-HTTPS LAN / Tailscale HTTP origins.
 - **Clickable `file://#L` Code Chips in Chat**: Tapping any `file://` chip in Markdown replies opens the target file directly in the `Projects` reader scrolled and highlighted at the referenced line range, with `←` / Android Back returning seamlessly to the conversation (graceful clipboard-copy toast fallback if unavailable).
 - **1-Tap Composer Stop (`Esc`) for Live Agents**: While a Herdr agent is working and the composer input is empty, the right action button switches to a red Stop (`Esc`) button; typing a steering draft automatically restores Send.
 - **Structured PWA System Notifications & Generic External Notify Inbox**:

@@ -79,7 +79,7 @@ describe('Interactive Live Demo Mode runtime', () => {
 
     const health = await api.health();
     expect(health.ok).toBe(true);
-    expect(health.version).toBe('0.3.1');
+    expect(health.version).toBe('0.3.2');
     expect(health.hostname).toBe('tokyo-demo-box');
     expect(health.alias).toBe('Dev Box (Demo)');
     expect(health.latencyMs).toBeGreaterThanOrEqual(1);
