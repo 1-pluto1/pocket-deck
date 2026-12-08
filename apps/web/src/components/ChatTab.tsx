@@ -50,6 +50,7 @@ import { sanitizeDisplayText } from '../lib/timeline-groups';
 import {
   buildWorkspaceSuggestions,
   loadRecentWorkspaces,
+  pruneStaleRecentWorkspaces,
   recordRecentWorkspace,
 } from '../lib/workspace-picker';
 import { notifyAgentEvent, triggerHaptic } from '../lib/notifications';
@@ -197,6 +198,18 @@ export function ChatTab({
   const [spawnError, setSpawnError] = useState<string | null>(null);
   const [dirPickerTarget, setDirPickerTarget] = useState<'spawn' | 'session' | null>(null);
   const [recentWorkspaces, setRecentWorkspaces] = useState<string[]>(() => loadRecentWorkspaces());
+
+  useEffect(() => {
+    if (!serverInfo) return;
+    setRecentWorkspaces(
+      pruneStaleRecentWorkspaces({
+        defaultCwd: serverInfo.defaultCwd,
+        allowedRoot: serverInfo.allowedRoot,
+        workspaces: serverInfo.workspaces,
+        agentCwds: (herdrStatus?.agents ?? []).map((a) => a.cwd),
+      }),
+    );
+  }, [serverInfo, herdrStatus?.agents]);
 
   // Managed sessions search filter, triage grouping & unread
   const [sessionQuery, setSessionQuery] = useState('');

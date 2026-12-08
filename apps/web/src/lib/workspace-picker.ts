@@ -146,3 +146,88 @@ export function recordRecentWorkspace(dirPath: string): string[] {
   }
   return next;
 }
+
+export function removeRecentWorkspace(dirPath: string): string[] {
+  const norm = normalizeDirPath(dirPath);
+  const existing = loadRecentWorkspaces();
+  if (!norm) return existing;
+  const next = existing.filter((p) => p !== norm);
+  if (next.length !== existing.length) {
+    try {
+      window.localStorage.setItem(RECENT_WORKSPACES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}
+
+export interface WorkspaceValidationContext {
+  defaultCwd?: string;
+  allowedRoot?: string;
+  workspaces?: string[];
+  agentCwds?: string[];
+}
+
+/**
+ * Detects cached/persisted workspace paths that can no longer exist on the host
+ * (e.g., directories moved into `oss/` or `research/`, deleted, or outside `allowedRoot`).
+ */
+export function isStaleWorkspacePath(dirPath: string, ctx: WorkspaceValidationContext): boolean {
+  const target = normalizeDirPath(dirPath);
+  if (!target) return false;
+
+  const known = new Set<string>();
+  const root = normalizeDirPath(ctx.defaultCwd ?? '');
+  const allowed = normalizeDirPath(ctx.allowedRoot ?? '');
+  if (root) known.add(root);
+  for (const w of ctx.workspaces ?? []) {
+    const n = normalizeDirPath(w);
+    if (n) known.add(n);
+  }
+  for (const a of ctx.agentCwds ?? []) {
+    const n = normalizeDirPath(a);
+    if (n) known.add(n);
+  }
+
+  if (known.has(target)) return false;
+
+  if (allowed) {
+    const allowedPrefix = allowed === '/' ? '/' : `${allowed}/`;
+    if (target !== allowed && !target.startsWith(allowedPrefix)) {
+      return true;
+    }
+  }
+
+  // `discoverWorkspaces` enumerates every existing top-level non-hidden directory directly under `defaultCwd`.
+  // If a saved path sits directly under `defaultCwd` (or under a top-level folder missing from `workspaces`),
+  // we know it was moved or removed.
+  if (root && (ctx.workspaces?.length ?? 0) > 0) {
+    const rootPrefix = root === '/' ? '/' : `${root}/`;
+    if (target.startsWith(rootPrefix)) {
+      const rel = target.slice(rootPrefix.length);
+      const topSegment = rel.split('/')[0];
+      if (topSegment && !topSegment.startsWith('.')) {
+        const topPath = root === '/' ? `/${topSegment}` : `${root}/${topSegment}`;
+        if (!known.has(topPath)) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+export function pruneStaleRecentWorkspaces(ctx: WorkspaceValidationContext): string[] {
+  const existing = loadRecentWorkspaces();
+  const next = existing.filter((p) => !isStaleWorkspacePath(p, ctx));
+  if (next.length !== existing.length) {
+    try {
+      window.localStorage.setItem(RECENT_WORKSPACES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }
+  return next;
+}

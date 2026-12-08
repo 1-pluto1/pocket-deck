@@ -35,6 +35,7 @@ import {
   saveSelectedCwd,
   upsertServer,
 } from './lib/storage';
+import { isStaleWorkspacePath, pruneStaleRecentWorkspaces } from './lib/workspace-picker';
 import { ChatTab } from './components/ChatTab';
 import { PairingSheet } from './components/PairingSheet';
 import { ServersTab } from './components/ServersTab';
@@ -255,9 +256,18 @@ export function App() {
         ) {
           setServers(renameServer(activeServer.id, info.alias));
         }
-        if (!loadSelectedCwd(activeServer?.id)) {
-          setActiveCwd(info.defaultCwd);
-          if (activeServer) saveSelectedCwd(info.defaultCwd, activeServer.id);
+        const workspaceCtx = {
+          defaultCwd: info.defaultCwd,
+          allowedRoot: info.allowedRoot,
+          workspaces: info.workspaces,
+          agentCwds: info.herdr.agents.map((a) => a.cwd),
+        };
+        pruneStaleRecentWorkspaces(workspaceCtx);
+        const savedCwd = loadSelectedCwd(activeServer?.id);
+        if (!savedCwd || isStaleWorkspacePath(savedCwd, workspaceCtx)) {
+          const fallbackCwd = info.herdr.agents[0]?.cwd || info.defaultCwd;
+          setActiveCwd(fallbackCwd);
+          if (activeServer) saveSelectedCwd(fallbackCwd, activeServer.id);
         }
       } catch (err) {
         setOnlineState('offline');

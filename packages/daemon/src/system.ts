@@ -461,18 +461,39 @@ export function discoverWorkspaces(defaultCwd: string, allowedRoot?: string): st
     dirs.add(resolvedDefault);
   }
   try {
-    const entries = fs.readdirSync(resolvedDefault, { withFileTypes: true });
+    const entries = fs
+      .readdirSync(resolvedDefault, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
       const candidate = path.join(resolvedDefault, entry.name);
-      if (!allowedRoot || isPathWithinRoot(candidate, allowedRoot)) {
-        dirs.add(candidate);
+      if (allowedRoot && !isPathWithinRoot(candidate, allowedRoot)) continue;
+      dirs.add(candidate);
+
+      // For grouping folders (e.g. oss/, research/) that are not Git repos themselves,
+      // also surface immediate child Git repositories (depth 2).
+      if (!fs.existsSync(path.join(candidate, '.git'))) {
+        try {
+          const children = fs
+            .readdirSync(candidate, { withFileTypes: true })
+            .sort((a, b) => a.name.localeCompare(b.name));
+          for (const child of children) {
+            if (!child.isDirectory() || child.name.startsWith('.')) continue;
+            const nested = path.join(candidate, child.name);
+            if (allowedRoot && !isPathWithinRoot(nested, allowedRoot)) continue;
+            if (fs.existsSync(path.join(nested, '.git'))) {
+              dirs.add(nested);
+            }
+          }
+        } catch {
+          // Ignore unreadable nested directory
+        }
       }
     }
   } catch {
     // Ignore unreadable root
   }
-  return Array.from(dirs).slice(0, 30);
+  return Array.from(dirs).slice(0, 60);
 }
 
 export async function getSystemMetrics(defaultCwd: string, force = false): Promise<SystemMetrics> {

@@ -9,6 +9,11 @@ import {
 } from '../lib/chat-reducer';
 import { escapeHtml, renderMarkdownToHtml } from '../lib/markdown';
 import { detectCodeLanguage, highlightCodeLines } from '../lib/code-highlight';
+import {
+  isStaleWorkspacePath,
+  pruneStaleRecentWorkspaces,
+  recordRecentWorkspace,
+} from '../lib/workspace-picker';
 import { dedupeSshHosts, getGpuHostCandidates } from '../lib/ssh-hosts';
 import {
   getServerDisplayName,
@@ -359,5 +364,32 @@ describe('pairing URI and URL normalization', () => {
     expect(lines[2]!.some((t) => t.kind === 'kw' && t.text === 'const')).toBe(true);
     expect(lines[2]!.some((t) => t.kind === 'str' && t.text === '"hi"')).toBe(true);
     expect(lines[2]!.some((t) => t.kind === 'num' && t.text === '42')).toBe(true);
+  });
+
+  it('prunes stale migrated workspace paths from cached suggestions while keeping valid nested dirs', () => {
+    const ctx = {
+      defaultCwd: '/workspace',
+      allowedRoot: '/workspace',
+      workspaces: [
+        '/workspace',
+        '/workspace/oss',
+        '/workspace/oss/pocket-deck',
+        '/workspace/research',
+        '/workspace/research/demo',
+      ],
+      agentCwds: ['/workspace/oss/pocket-deck'],
+    };
+
+    expect(isStaleWorkspacePath('/workspace/pocket-deck', ctx)).toBe(true);
+    expect(isStaleWorkspacePath('/workspace/old-dir/sub', ctx)).toBe(true);
+    expect(isStaleWorkspacePath('/other/repo', ctx)).toBe(true);
+    expect(isStaleWorkspacePath('/workspace/oss/pocket-deck', ctx)).toBe(false);
+    expect(isStaleWorkspacePath('/workspace/oss/pocket-deck/apps/web', ctx)).toBe(false);
+
+    window.localStorage.clear();
+    recordRecentWorkspace('/workspace/pocket-deck');
+    recordRecentWorkspace('/workspace/oss/pocket-deck');
+    const pruned = pruneStaleRecentWorkspaces(ctx);
+    expect(pruned).toEqual(['/workspace/oss/pocket-deck']);
   });
 });

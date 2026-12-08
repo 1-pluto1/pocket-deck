@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import type { FileEntry, GitStatusResponse, HerdrStatus, ServerInfo, Snippet } from '@pocket-deck/shared';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
+import { isStaleWorkspacePath, removeRecentWorkspace } from '../lib/workspace-picker';
 import {
   loadCodeFontSize,
   loadCodeWrap,
@@ -81,18 +82,50 @@ export function WorkspaceTab({
   const [snippetsLoading, setSnippetsLoading] = useState(false);
   const [snippetResults, setSnippetResults] = useState<Record<string, SnippetResultEntry>>({});
 
+  const workspaceValidationCtx = useMemo(
+    () => ({
+      defaultCwd: serverInfo?.defaultCwd,
+      allowedRoot: serverInfo?.allowedRoot,
+      workspaces: serverInfo?.workspaces,
+      agentCwds: (herdrStatus?.agents ?? []).map((a) => a.cwd),
+    }),
+    [serverInfo?.defaultCwd, serverInfo?.allowedRoot, serverInfo?.workspaces, herdrStatus?.agents],
+  );
+
   const workspaceOptions = useMemo(() => {
     const set = new Set<string>();
     for (const a of herdrStatus?.agents ?? []) {
       if (a.cwd) set.add(a.cwd);
     }
-    if (activeCwd) set.add(activeCwd);
+    if (activeCwd && !isStaleWorkspacePath(activeCwd, workspaceValidationCtx)) {
+      set.add(activeCwd);
+    }
     if (serverInfo?.defaultCwd) set.add(serverInfo.defaultCwd);
     for (const w of serverInfo?.workspaces ?? []) set.add(w);
     return Array.from(set);
-  }, [activeCwd, serverInfo, herdrStatus?.agents]);
+  }, [activeCwd, serverInfo, herdrStatus?.agents, workspaceValidationCtx]);
 
-  const cwd = activeCwd || serverInfo?.defaultCwd || '';
+  const cwd =
+    activeCwd && !isStaleWorkspacePath(activeCwd, workspaceValidationCtx)
+      ? activeCwd
+      : herdrStatus?.agents?.[0]?.cwd || serverInfo?.defaultCwd || '';
+
+  const fallbackIfMissingDir = useCallback(
+    (err: unknown): boolean => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/does not exist|enoent|not a directory|outside allowed/i.test(msg)) {
+        return false;
+      }
+      const fallback = herdrStatus?.agents?.[0]?.cwd || serverInfo?.defaultCwd || '';
+      if (cwd && fallback && fallback !== cwd) {
+        removeRecentWorkspace(cwd);
+        onChangeCwd(fallback);
+        return true;
+      }
+      return false;
+    },
+    [cwd, herdrStatus?.agents, serverInfo?.defaultCwd, onChangeCwd],
+  );
 
   const loadGit = useCallback(async () => {
     if (!cwd) return;
@@ -106,11 +139,12 @@ export function WorkspaceTab({
         setDiffText('');
       }
     } catch (err) {
+      if (fallbackIfMissingDir(err)) return;
       setGitError(err instanceof Error ? err.message : '无法加载 Git 状态');
     } finally {
       setGitLoading(false);
     }
-  }, [api, cwd]);
+  }, [api, cwd, fallbackIfMissingDir]);
 
   const openFileDiff = useCallback(
     async (filePath?: string) => {
@@ -151,12 +185,13 @@ export function WorkspaceTab({
         setFileQuery('');
         setPreviewFile(null);
       } catch (err) {
+        if (!nextRel && fallbackIfMissingDir(err)) return;
         setFilesError(err instanceof Error ? err.message : '读取目录失败');
       } finally {
         setFilesLoading(false);
       }
     },
-    [api, cwd],
+    [api, cwd, fallbackIfMissingDir],
   );
 
   const openFile = async (entry: FileEntry) => {
