@@ -218,8 +218,8 @@ export async function sendTestLocalNotification(): Promise<{
   }
 
   const shown = await showWebSystemNotification({
-    title: 'PocketDeck 通知测试',
-    body: 'Edge 系统通知已就绪，点击横幅可直接返回对话。',
+    title: '[PocketDeck] 通知测试',
+    body: '系统通知已就绪（格式：[来源] 原因 + 内容缩略），点击横幅可直达对应页面。',
     kind: 'done',
   });
   return shown

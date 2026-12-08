@@ -139,26 +139,34 @@ export const handleSystemRoutes: ApiRouteHandler = async (req, res, reqUrl, meth
   if (method === 'POST' && pathname === '/api/notify/event') {
     const body = await readJsonBody<Partial<NotifyEventSubmitRequest>>(req);
     const title = typeof body.title === 'string' ? body.title.trim() : '';
-    if (!title) {
-      throw new HttpError('Notification title is required', 400);
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (!title && !reason) {
+      throw new HttpError('Notification title or reason is required', 400);
     }
     const event = notifyInbox.push({
-      title,
+      title: title || reason,
       body: typeof body.body === 'string' ? body.body : '',
       level: body.level,
       source: body.source,
+      reason: reason || undefined,
+      summary: typeof body.summary === 'string' ? body.summary : undefined,
       agentTarget: body.agentTarget,
     });
 
     const nodeLabel = getNodeLabel(config);
     const shouldForward = body.dispatchExternal !== false;
+    const who =
+      event.source && event.reason && event.title !== event.reason
+        ? `${event.source} · ${event.title}`
+        : event.source || '外部工具';
+    const why = event.reason || event.title;
+    const formattedTitle = `[${who}] ${why}`;
+    const formattedBody = event.summary || event.body || `${who} 触发通知`;
+
     const external = shouldForward
       ? await notifyAll({
-          title:
-            event.source && !event.title.includes(event.source)
-              ? `${event.title} · ${event.source}`
-              : event.title,
-          body: event.body || event.source || 'External event notification',
+          title: formattedTitle,
+          body: formattedBody,
           priority: event.level === 'error' || event.level === 'warn' ? 'high' : 'default',
           status:
             event.level === 'error'

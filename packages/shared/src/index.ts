@@ -168,6 +168,8 @@ export interface ExternalNotifyEvent {
   body: string;
   level: NotifyEventLevel;
   source?: string;
+  reason?: string;
+  summary?: string;
   agentTarget?: string;
 }
 
@@ -176,6 +178,8 @@ export interface NotifyEventSubmitRequest {
   body?: string;
   level?: NotifyEventLevel;
   source?: string;
+  reason?: string;
+  summary?: string;
   agentTarget?: string;
   dispatchExternal?: boolean;
 }

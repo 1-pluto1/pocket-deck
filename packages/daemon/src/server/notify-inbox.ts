@@ -32,11 +32,15 @@ export class NotifyInbox {
     body?: string;
     level?: unknown;
     source?: unknown;
+    reason?: unknown;
+    summary?: unknown;
     agentTarget?: unknown;
   }): ExternalNotifyEvent {
     const title = clampText(input.title, 120);
     const body = clampText(input.body ?? '', 500);
     const source = clampText(input.source ?? '', 48) || undefined;
+    const reason = clampText(input.reason ?? '', 48) || undefined;
+    const summary = clampText(input.summary ?? '', 240) || undefined;
     const rawTarget = clampText(input.agentTarget ?? '', 64);
     const agentTarget = rawTarget && SAFE_AGENT_TARGET_RE.test(rawTarget) ? rawTarget : undefined;
 
@@ -48,6 +52,8 @@ export class NotifyInbox {
       body,
       level: normalizeLevel(input.level),
       ...(source ? { source } : {}),
+      ...(reason ? { reason } : {}),
+      ...(summary ? { summary } : {}),
       ...(agentTarget ? { agentTarget } : {}),
     };
     this.events.push(event);

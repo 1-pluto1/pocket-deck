@@ -58,6 +58,7 @@ import {
   recordRecentWorkspace,
 } from '../lib/workspace-picker';
 import { notifyAgentEvent, triggerHaptic } from '../lib/notifications';
+import { formatStructuredNotification } from '../lib/notify-rules';
 import { DirectoryPickerSheet } from './DirectoryPicker';
 import type { TerminalAttachTarget } from './TerminalTab';
 import { ImportNativeSessionsModal, NewSessionModal, SpawnHerdrModal } from './chat/ChatModals';
@@ -407,9 +408,15 @@ export function ChatTab({
             });
             if (msg.event.payload.type === 'turn_end') {
               const kind = msg.event.payload.status === 'error' ? 'error' : 'done';
+              const formatted = formatStructuredNotification({
+                source: msg.session.engine,
+                targetLabel: msg.session.title,
+                reason: kind === 'error' ? '执行出错' : '任务完成',
+                summary: msg.event.payload.error || msg.session.lastPreview,
+                fallbackSummary: kind === 'error' ? '执行遇到异常，点击查看日志' : '点击查看结果',
+              });
               void notifyAgentEvent({
-                title: kind === 'error' ? `执行出错 · ${msg.session.title}` : `已完成 · ${msg.session.title}`,
-                body: msg.event.payload.error || msg.session.lastPreview || '点击查看结果',
+                ...formatted,
                 kind,
                 forceWhenVisible: !visible || kind === 'error',
               });

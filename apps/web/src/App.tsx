@@ -18,6 +18,8 @@ import { notifyAgentEvent } from './lib/notifications';
 import {
   evaluateHerdrNotificationEvents,
   evaluateSystemHealthAlerts,
+  formatExternalNotifyEvent,
+  formatStructuredNotification,
   type TrackedAgentSnapshot,
 } from './lib/notify-rules';
 import { forceReloadWebApp } from './lib/pwa-update';
@@ -345,9 +347,14 @@ export function App() {
           now - lastOfflineNotifyAtRef.current >= 5 * 60 * 1000
         ) {
           lastOfflineNotifyAtRef.current = now;
+          const formatted = formatStructuredNotification({
+            source: '节点',
+            targetLabel: label,
+            reason: '连接断开',
+            summary: diag.title,
+          });
           void notifyAgentEvent({
-            title: `节点断连 · ${label}`,
-            body: diag.title,
+            ...formatted,
             kind: 'error',
             forceWhenVisible: true,
           });
@@ -375,18 +382,10 @@ export function App() {
         const res = await api.getNotifyEvents(lastNotifyEventIdRef.current);
         lastNotifyEventIdRef.current = Math.max(lastNotifyEventIdRef.current, res.latestId);
         for (const ev of res.events) {
-          const kind = ev.level === 'error' ? 'error' : ev.level === 'warn' ? 'blocked' : 'done';
-          const title = ev.source && !ev.title.includes(ev.source) ? `${ev.title} · ${ev.source}` : ev.title;
-          const body = ev.body || ev.source || '收到外部工具提醒';
-          void notifyAgentEvent({
-            title,
-            body,
-            kind,
-            agentTarget: ev.agentTarget,
-            forceWhenVisible: true,
-          });
+          const formatted = formatExternalNotifyEvent(ev);
+          void notifyAgentEvent(formatted);
           if (typeof document !== 'undefined' && !document.hidden) {
-            showToast(title, ev.level === 'error' || ev.level === 'warn' ? 'warn' : 'info');
+            showToast(formatted.title, ev.level === 'error' || ev.level === 'warn' ? 'warn' : 'info');
           }
         }
       } catch {
@@ -417,9 +416,14 @@ export function App() {
       ) {
         lastOfflineNotifyAtRef.current = now;
         const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
+        const formatted = formatStructuredNotification({
+          source: '节点',
+          targetLabel: label,
+          reason: '连接断开',
+          summary: '无法连接到守护进程，请检查网络或隧道状态',
+        });
         void notifyAgentEvent({
-          title: `节点断连 · ${label}`,
-          body: '无法连接到服务器守护进程，请检查网络或隧道状态',
+          ...formatted,
           kind: 'error',
           forceWhenVisible: true,
         });

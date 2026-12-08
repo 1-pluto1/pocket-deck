@@ -58,6 +58,8 @@ import { notifyAgentEvent } from '../lib/notifications';
 import {
   evaluateHerdrNotificationEvents,
   evaluateSystemHealthAlerts,
+  formatExternalNotifyEvent,
+  formatStructuredNotification,
   type TrackedAgentSnapshot,
 } from '../lib/notify-rules';
 import { renderMarkdownToHtml } from '../lib/markdown';
@@ -807,8 +809,20 @@ describe('notifications: Android Edge PWA ServiceWorkerRegistration.showNotifica
       activeChatPaneId: 'w1:p1',
     });
     expect(ev1).toHaveLength(2);
-    expect(ev1[0]).toMatchObject({ kind: 'done', agentTarget: 'w1:p1', forceWhenVisible: false });
-    expect(ev1[1]).toMatchObject({ kind: 'blocked', agentTarget: 'w1:p3', forceWhenVisible: true });
+    expect(ev1[0]).toMatchObject({
+      kind: 'done',
+      title: '[AGY · pocket-deck] 任务完成',
+      body: 'All tests pass',
+      agentTarget: 'w1:p1',
+      forceWhenVisible: false,
+    });
+    expect(ev1[1]).toMatchObject({
+      kind: 'blocked',
+      title: '[AGY · vla-ood] 需要审批',
+      body: 'Approve command?',
+      agentTarget: 'w1:p3',
+      forceWhenVisible: true,
+    });
 
     // 2. While backgrounded: w1:p2 completes a fast turn (done->done + newer mtime) AND blocked w1:p3 crashes/disappears
     const ev2 = evaluateHerdrNotificationEvents({
@@ -822,9 +836,39 @@ describe('notifications: Android Edge PWA ServiceWorkerRegistration.showNotifica
       activeChatPaneId: 'w1:p1',
     });
     expect(ev2.map((e) => `${e.kind}:${e.title}`)).toEqual([
-      'done:有新回复 · vla-ood',
-      'error:会话已退出 · vla-ood',
+      'done:[AGY · vla-ood] 有新回复',
+      'error:[AGY · vla-ood] 异常退出',
     ]);
+
+    // 2b. External tool structured formatting (`[source · target] reason` + cleaned summary)
+    expect(
+      formatExternalNotifyEvent({
+        id: 7,
+        timestamp: '2026-12-08T10:03:00Z',
+        source: 'gpu-pool',
+        title: 'P072_v12',
+        reason: '任务失败',
+        summary: '```bash\nOOM\n``` GPU 1 **exit 137**',
+        body: '',
+        level: 'error',
+      }),
+    ).toMatchObject({
+      title: '[gpu-pool · P072_v12] 任务失败',
+      body: '[代码] GPU 1 exit 137',
+      kind: 'error',
+      forceWhenVisible: true,
+    });
+    expect(
+      formatStructuredNotification({
+        source: 'claude',
+        targetLabel: 'demo',
+        reason: '需要审批',
+        summary: '检查 [server.ts](file:///ws/server.ts) 改动',
+      }),
+    ).toEqual({
+      title: '[Claude · demo] 需要审批',
+      body: '检查 server.ts 改动',
+    });
 
     // 3. Host disk/RAM critical alerts (>=95%) fire once and respect cooldown
     const cooldowns = new Map<string, number>();
@@ -858,7 +902,7 @@ describe('notifications: Android Edge PWA ServiceWorkerRegistration.showNotifica
       cooldownMap: cooldowns,
       nowMs: 1_000_000,
     });
-    expect(a1.map((a) => a.title)).toEqual(['磁盘空间告急 · GCP_Tokyo', '内存占用过高 · GCP_Tokyo']);
+    expect(a1.map((a) => a.title)).toEqual(['[节点 · GCP_Tokyo] 磁盘告急', '[节点 · GCP_Tokyo] 内存告急']);
     // Within cooldown -> suppressed
     expect(
       evaluateSystemHealthAlerts({

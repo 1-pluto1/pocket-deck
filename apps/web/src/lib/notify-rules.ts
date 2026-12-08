@@ -1,4 +1,4 @@
-import type { HerdrAgentInfo, HerdrAgentStatus, ServerInfo } from '@pocket-deck/shared';
+import type { ExternalNotifyEvent, HerdrAgentInfo, HerdrAgentStatus, ServerInfo } from '@pocket-deck/shared';
 import { sanitizeDisplayText } from './timeline-groups';
 
 export interface TrackedAgentSnapshot {
@@ -22,18 +22,83 @@ const RESOURCE_CRITICAL_PCT = 95;
 const DISK_ALERT_COOLDOWN_MS = 60 * 60 * 1000;
 const RAM_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
 
+const ENGINE_DISPLAY_NAMES: Record<string, string> = {
+  agy: 'AGY',
+  claude: 'Claude',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  shell: 'Shell',
+};
+
+export function formatNotifySourceName(raw?: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return 'PocketDeck';
+  return ENGINE_DISPLAY_NAMES[clean.toLowerCase()] ?? clean;
+}
+
+/**
+ * Strip ANSI escapes, Markdown syntax, file:// links, and code blocks into a crisp
+ * single-line summary suitable for mobile notification banners.
+ */
+export function summarizeNotifyContent(raw: string | undefined, fallback: string, maxLen = 78): string {
+  const cleaned = sanitizeDisplayText(raw || '')
+    .replace(/```[\s\S]*?```/g, '[代码]')
+    .replace(/\[([^\]]+)\]\((?:file:\/\/|https?:\/\/)[^)]+\)/g, '$1')
+    .replace(/[#>*_`~]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return fallback;
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
+
+/**
+ * Unified 3-part notification format so every banner immediately answers:
+ *   Line 1 (title): `[谁 / 来源] 为什么弹窗`
+ *   Line 2 (body):  `内容缩略`
+ */
+export function formatStructuredNotification(params: {
+  source: string;
+  targetLabel?: string;
+  reason: string;
+  summary?: string;
+  fallbackSummary?: string;
+}): { title: string; body: string } {
+  const sourceLabel = formatNotifySourceName(params.source);
+  const target = (params.targetLabel || '').trim();
+  const reason = (params.reason || '提醒').trim();
+  const who =
+    target && target.toLowerCase() !== sourceLabel.toLowerCase() ? `${sourceLabel} · ${target}` : sourceLabel;
+  const title = `[${who}] ${reason}`;
+  const body = summarizeNotifyContent(params.summary, params.fallbackSummary || `${who}：${reason}`);
+  return { title, body };
+}
+
+export function formatExternalNotifyEvent(ev: ExternalNotifyEvent): AgentNotificationEvent {
+  const kind: AgentNotificationEvent['kind'] =
+    ev.level === 'error' ? 'error' : ev.level === 'warn' ? 'blocked' : 'done';
+  const hasExplicitReason = Boolean(ev.reason?.trim());
+  const source = ev.source?.trim() || '外部工具';
+  const targetLabel = hasExplicitReason && ev.title !== ev.reason ? ev.title : undefined;
+  const reason = hasExplicitReason ? ev.reason!.trim() : ev.title;
+  const formatted = formatStructuredNotification({
+    source,
+    targetLabel,
+    reason,
+    summary: ev.summary || ev.body,
+    fallbackSummary: `${source} 触发状态提醒`,
+  });
+  return {
+    ...formatted,
+    kind,
+    agentTarget: ev.agentTarget,
+    forceWhenVisible: true,
+  };
+}
+
 function parseIsoMs(iso?: string): number {
   if (!iso) return 0;
   const ts = Date.parse(iso);
   return Number.isFinite(ts) ? ts : 0;
-}
-
-function cleanNotifyPreview(raw: string | undefined, fallback: string): string {
-  const cleaned = sanitizeDisplayText(raw || '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return fallback;
-  return cleaned.length > 90 ? `${cleaned.slice(0, 89)}…` : cleaned;
 }
 
 /**
@@ -64,9 +129,15 @@ export function evaluateHerdrNotificationEvents(params: {
 
     if (initialized) {
       if (agent.agentStatus === 'blocked' && prev?.status !== 'blocked') {
+        const formatted = formatStructuredNotification({
+          source: agent.agent,
+          targetLabel: label,
+          reason: '需要审批',
+          summary: agent.lastPreview,
+          fallbackSummary: '正在等待你确认操作，点击直达处理',
+        });
         events.push({
-          title: `等待审批 · ${label}`,
-          body: cleanNotifyPreview(agent.lastPreview, `${agent.agent} 正在等待你的确认操作`),
+          ...formatted,
           kind: 'blocked',
           agentTarget: agent.paneId,
           forceWhenVisible: !viewingThisPane,
@@ -75,9 +146,15 @@ export function evaluateHerdrNotificationEvents(params: {
         prev?.status === 'working' &&
         (agent.agentStatus === 'done' || agent.agentStatus === 'idle')
       ) {
+        const formatted = formatStructuredNotification({
+          source: agent.agent,
+          targetLabel: label,
+          reason: '任务完成',
+          summary: agent.lastPreview,
+          fallbackSummary: '已完成当前轮次，点击查看结果',
+        });
         events.push({
-          title: `已完成 · ${label}`,
-          body: cleanNotifyPreview(agent.lastPreview, `${agent.agent} 已完成当前任务`),
+          ...formatted,
           kind: 'done',
           agentTarget: agent.paneId,
           forceWhenVisible: !viewingThisPane,
@@ -90,9 +167,15 @@ export function evaluateHerdrNotificationEvents(params: {
         nextActivityMs > prev.lastActivityMs + FAST_TURN_MIN_DELTA_MS
       ) {
         // Caught a fast turn that went done -> working -> done between background poll ticks
+        const formatted = formatStructuredNotification({
+          source: agent.agent,
+          targetLabel: label,
+          reason: '有新回复',
+          summary: agent.lastPreview,
+          fallbackSummary: '完成了新一轮回复，点击查看',
+        });
         events.push({
-          title: `有新回复 · ${label}`,
-          body: cleanNotifyPreview(agent.lastPreview, `${agent.agent} 完成了新一轮回复`),
+          ...formatted,
           kind: 'done',
           agentTarget: agent.paneId,
           forceWhenVisible: false,
@@ -111,9 +194,14 @@ export function evaluateHerdrNotificationEvents(params: {
   for (const [paneId, prev] of Array.from(prevMap.entries())) {
     if (nextIds.has(paneId)) continue;
     if (initialized && (prev.status === 'working' || prev.status === 'blocked')) {
+      const formatted = formatStructuredNotification({
+        source: prev.agent,
+        targetLabel: prev.label,
+        reason: '异常退出',
+        fallbackSummary: '运行中的会话已结束或意外断开，请检查原因',
+      });
       events.push({
-        title: `会话已退出 · ${prev.label}`,
-        body: `运行中的 ${prev.agent} 会话已结束或异常断开`,
+        ...formatted,
         kind: 'error',
         forceWhenVisible: true,
       });
@@ -147,9 +235,14 @@ export function evaluateSystemHealthAlerts(params: {
       (lastAlert === undefined || nowMs - lastAlert >= DISK_ALERT_COOLDOWN_MS)
     ) {
       cooldownMap.set(key, nowMs);
+      const formatted = formatStructuredNotification({
+        source: '节点',
+        targetLabel: nodeLabel,
+        reason: '磁盘告急',
+        summary: `磁盘已使用 ${diskPct}%，请及时清理以免写入失败`,
+      });
       alerts.push({
-        title: `磁盘空间告急 · ${nodeLabel}`,
-        body: `磁盘已使用 ${diskPct}%，请及时清理以免 Agent 写入失败`,
+        ...formatted,
         kind: 'error',
         forceWhenVisible: true,
       });
@@ -165,9 +258,14 @@ export function evaluateSystemHealthAlerts(params: {
       (lastAlert === undefined || nowMs - lastAlert >= RAM_ALERT_COOLDOWN_MS)
     ) {
       cooldownMap.set(key, nowMs);
+      const formatted = formatStructuredNotification({
+        source: '节点',
+        targetLabel: nodeLabel,
+        reason: '内存告急',
+        summary: `内存已使用 ${memPct}%，存在 OOM 风险`,
+      });
       alerts.push({
-        title: `内存占用过高 · ${nodeLabel}`,
-        body: `内存已使用 ${memPct}%，存在 OOM 风险`,
+        ...formatted,
         kind: 'error',
         forceWhenVisible: true,
       });
