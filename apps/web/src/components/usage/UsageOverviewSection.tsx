@@ -369,6 +369,7 @@ export function UsageOverviewSection({
         {overviewChartTab === 'tps' ? (
           <TpsTrendChart
             series={tpsSeries}
+            isCompactViewport={isCompactViewport}
             activeDate={activeChartDate}
             onHoverDate={onHoverDate}
             onTogglePinDate={(d) => onSelectDate(d, true)}
@@ -388,6 +389,7 @@ export function UsageOverviewSection({
         ) : (
           <StackedDailyChart
             chart={stackedDailyChart}
+            isCompactViewport={isCompactViewport}
             splitOptions={splitOptions}
             onChangeSplit={onChangeSplit}
             activeSeriesKey={activeSeriesKey}

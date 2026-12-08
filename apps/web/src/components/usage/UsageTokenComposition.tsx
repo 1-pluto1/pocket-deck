@@ -34,10 +34,14 @@ export function UsageTokenComposition({ stats }: UsageTokenCompositionProps) {
       <div className="pd-usage-comp-legend">
         {compSegments.map((seg) => (
           <div key={seg.cls} className="pd-usage-comp-item">
-            <span className={`pd-usage-dot ${seg.cls}`} aria-hidden="true" />
-            <span>{seg.label}</span>
-            <strong title={`${fmtInt(seg.value)} tokens`}>{fmtTok(seg.value)}</strong>
-            <span>({fmtPct(seg.value, compTotal)})</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className={`pd-usage-dot ${seg.cls}`} aria-hidden="true" />
+              <span>{seg.label}</span>
+            </span>
+            <span className="inline-flex items-baseline gap-1 tabular-nums">
+              <strong title={`${fmtInt(seg.value)} tokens`}>{fmtTok(seg.value)}</strong>
+              <span className="text-[11px] opacity-80">{fmtPct(seg.value, compTotal)}</span>
+            </span>
           </div>
         ))}
       </div>

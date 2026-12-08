@@ -152,11 +152,11 @@ export function useUsageViewModel({
 
   const splitOptions = useMemo(() => {
     const opts: Array<{ value: DailySplitBy; label: string }> = [
-      { value: 'model', label: '按模型' },
-      { value: 'harness', label: '按工具' },
+      { value: 'model', label: '模型' },
+      { value: 'harness', label: '工具' },
     ];
     if (canSplitByMachine) {
-      opts.push({ value: 'machine', label: '按机器' });
+      opts.push({ value: 'machine', label: '机器' });
     }
     return opts;
   }, [canSplitByMachine]);

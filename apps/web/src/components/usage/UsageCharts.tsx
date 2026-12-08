@@ -52,6 +52,7 @@ function tierFillColor(tier: ReturnType<typeof classifySpeedTier>): string {
 
 interface StackedDailyChartProps {
   chart: StackedDailyChartData;
+  isCompactViewport?: boolean;
   splitOptions: Array<{ value: DailySplitBy; label: string }>;
   onChangeSplit: (next: DailySplitBy) => void;
   activeSeriesKey: string | null;
@@ -64,6 +65,7 @@ interface StackedDailyChartProps {
 
 export function StackedDailyChart({
   chart,
+  isCompactViewport = false,
   splitOptions,
   onChangeSplit,
   activeSeriesKey,
@@ -81,17 +83,17 @@ export function StackedDailyChart({
   const { days, series, scaleTop, scaleMid, metric, splitBy, peakDate } = chart;
   const n = days.length;
 
-  const W = 720;
-  const H = 176;
-  const padL = 46;
-  const padR = 10;
-  const padT = 22;
+  const W = isCompactViewport ? 360 : 720;
+  const H = isCompactViewport ? 168 : 176;
+  const padL = isCompactViewport ? 38 : 46;
+  const padR = isCompactViewport ? 8 : 10;
+  const padT = 20;
   const padB = 24;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
   const slot = n > 0 ? plotW / n : plotW;
   const gap = n > 20 ? Math.max(1.5, Math.min(3, slot * 0.18)) : Math.max(4, Math.min(12, slot * 0.28));
-  const barW = Math.min(28, Math.max(3, slot - gap));
+  const barW = Math.min(isCompactViewport ? 24 : 28, Math.max(3, slot - gap));
 
   const activeDate = hoveredDate || pinnedDate;
   const calloutDate = activeDate || peakDate;
@@ -114,60 +116,7 @@ export function StackedDailyChart({
 
   return (
     <div className="pd-usage-chart-wrap">
-      {/* still.fail-inspired Legend + Split Switcher Row */}
-      <div className="pd-usage-split-bar">
-        <div className="pd-usage-legend" role="list" aria-label="柱状图分项图例">
-          {series.map((s) => {
-            const canPick = !s.isOther;
-            const isSelected = canPick && activeSeriesKey === s.key;
-            const isDimmed = Boolean(activeSeriesKey) && !isSelected;
-            const displayVal = pinnedDate && s.pinnedValue !== undefined ? s.pinnedValue : s.value;
-            return (
-              <button
-                key={s.key}
-                type="button"
-                disabled={!canPick}
-                aria-pressed={canPick ? isSelected : undefined}
-                onClick={() => canPick && onToggleSeries(splitBy, s.key)}
-                className={`pd-usage-legend-item ${isSelected ? 'is-selected' : ''} ${
-                  isDimmed ? 'is-dimmed' : ''
-                } ${canPick ? 'is-clickable' : ''}`}
-                title={canPick ? `点击只看 ${s.label}` : '其余分项合计'}
-              >
-                <span
-                  className="pd-usage-legend-dot"
-                  style={{
-                    backgroundColor: isDimmed ? 'var(--tertiary)' : seriesColorVar(s.colorIdx, s.isOther),
-                  }}
-                  aria-hidden="true"
-                />
-                <span className="pd-usage-legend-name">{s.label}</span>
-                <span className="pd-usage-legend-val">
-                  {metric === 'cost' ? fmtUsd(displayVal, true) : fmtTok(displayVal)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {splitOptions.length > 1 && (
-          <div className="pd-usage-tabs pd-usage-tabs-sm" role="group" aria-label="柱状图拆分维度">
-            {splitOptions.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                aria-pressed={splitBy === opt.value}
-                onClick={() => onChangeSplit(opt.value)}
-                className={`pd-usage-tab ${splitBy === opt.value ? 'is-active' : ''}`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Interactive SVG Stacked Daily Bar Chart */}
+      {/* Interactive SVG Stacked Daily Bar Chart (placed immediately under header) */}
       <svg
         ref={svgRef}
         className="pd-usage-svg pd-usage-scrub-svg"
@@ -367,6 +316,70 @@ export function StackedDailyChart({
           );
         })}
       </svg>
+
+      {/* Aligned Split Header + 2-Column Legend Grid Below Chart */}
+      {series.length > 0 && (
+        <div className="pd-usage-legend-section">
+          {splitOptions.length > 1 && (
+            <div className="pd-usage-split-bar">
+              <span className="text-[11.5px] font-medium text-[var(--secondary)]">分项</span>
+              <div
+                className="pd-usage-tabs pd-usage-tabs-sm shrink-0"
+                role="group"
+                aria-label="柱状图拆分维度"
+              >
+                {splitOptions.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={splitBy === opt.value}
+                    onClick={() => onChangeSplit(opt.value)}
+                    className={`pd-usage-tab whitespace-nowrap ${splitBy === opt.value ? 'is-active' : ''}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="pd-usage-legend" role="list" aria-label="柱状图分项图例">
+            {series.map((s) => {
+              const canPick = !s.isOther;
+              const isSelected = canPick && activeSeriesKey === s.key;
+              const isDimmed = Boolean(activeSeriesKey) && !isSelected;
+              const displayVal = pinnedDate && s.pinnedValue !== undefined ? s.pinnedValue : s.value;
+              return (
+                <button
+                  key={s.key}
+                  type="button"
+                  disabled={!canPick}
+                  aria-pressed={canPick ? isSelected : undefined}
+                  onClick={() => canPick && onToggleSeries(splitBy, s.key)}
+                  className={`pd-usage-legend-item ${isSelected ? 'is-selected' : ''} ${
+                    isDimmed ? 'is-dimmed' : ''
+                  } ${canPick ? 'is-clickable' : ''}`}
+                  title={canPick ? `点击只看 ${s.label}` : '其余分项合计'}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span
+                      className="pd-usage-legend-dot"
+                      style={{
+                        backgroundColor: isDimmed ? 'var(--tertiary)' : seriesColorVar(s.colorIdx, s.isOther),
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span className="pd-usage-legend-name">{s.label}</span>
+                  </span>
+                  <span className="pd-usage-legend-val shrink-0">
+                    {metric === 'cost' ? fmtUsd(displayVal, true) : fmtTok(displayVal)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -446,10 +459,10 @@ export function YearActivityChart({
   return (
     <div className="pd-usage-chart-wrap">
       <div className="pd-usage-year-head">
-        <p className="pd-usage-readout mb-0" aria-live="polite">
+        <p className="pd-usage-readout mb-0 min-w-0 flex-1 truncate" aria-live="polite">
           {readoutText}
         </p>
-        <div className="pd-usage-tabs pd-usage-tabs-sm" role="group" aria-label="年度活动视图">
+        <div className="pd-usage-tabs pd-usage-tabs-sm shrink-0" role="group" aria-label="年度活动视图">
           {YEAR_MODE_OPTS.map(([val, label]) => (
             <button
               key={val}
@@ -614,12 +627,19 @@ export function YearActivityChart({
 
 interface TpsTrendChartProps {
   series: DailyTpsPoint[];
+  isCompactViewport?: boolean;
   activeDate: string | null;
   onHoverDate: (date: string | null) => void;
   onTogglePinDate: (date: string) => void;
 }
 
-export function TpsTrendChart({ series, activeDate, onHoverDate, onTogglePinDate }: TpsTrendChartProps) {
+export function TpsTrendChart({
+  series,
+  isCompactViewport = false,
+  activeDate,
+  onHoverDate,
+  onTogglePinDate,
+}: TpsTrendChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   if (series.length === 0) {
@@ -630,11 +650,11 @@ export function TpsTrendChart({ series, activeDate, onHoverDate, onTogglePinDate
     );
   }
 
-  const W = 720;
-  const H = 176;
-  const padL = 46;
-  const padR = 14;
-  const padT = 22;
+  const W = isCompactViewport ? 360 : 720;
+  const H = isCompactViewport ? 168 : 176;
+  const padL = isCompactViewport ? 32 : 46;
+  const padR = isCompactViewport ? 8 : 14;
+  const padT = 20;
   const padB = 24;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
@@ -829,9 +849,8 @@ export function TpsTrendChart({ series, activeDate, onHoverDate, onTogglePinDate
         })}
       </svg>
 
-      <div className="pd-usage-axis">
-        <span>{series[0]?.date}</span>
-        <span className="inline-flex flex-wrap items-center gap-3">
+      <div className="pd-usage-axis justify-center">
+        <span className="inline-flex flex-wrap items-center justify-center gap-x-3 gap-y-1">
           <span className="inline-flex items-center gap-1">
             <span className="pd-usage-tier-dot tier-fast" aria-hidden="true" />
             <span>≥150 极速</span>
@@ -844,9 +863,8 @@ export function TpsTrendChart({ series, activeDate, onHoverDate, onTogglePinDate
             <span className="pd-usage-tier-dot tier-slow" aria-hidden="true" />
             <span>&lt;60 偏慢</span>
           </span>
-          <span className="opacity-75">虚线顶为 P90 (tok/s)</span>
+          <span className="opacity-70">· 虚线 P90</span>
         </span>
-        <span>{series[series.length - 1]?.date}</span>
       </div>
     </div>
   );
