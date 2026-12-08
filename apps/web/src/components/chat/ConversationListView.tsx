@@ -32,8 +32,6 @@ export interface ConversationListViewProps {
   effectiveAgentFilter: ConversationGroupId | 'all';
   groupedLiveAgents: Array<{ meta: ConversationGroupMeta; items: HerdrAgentInfo[] }>;
   projectGroupedLiveAgents: ProjectGroupBucket[];
-  unreadDoneCount: number;
-  unreviewedDoneCount: number;
   agentGroupBy: AgentGroupByMode;
   agentSearchOpen: boolean;
   agentQuery: string;
@@ -48,7 +46,6 @@ export interface ConversationListViewProps {
   managedOpen: boolean;
   sessionQuery: string;
   confirmDeleteId: string | null;
-  onMarkAllDoneRead: () => void;
   onMarkAgentRead: (agent: HerdrAgentInfo) => void;
   onToggleAgentSearch: () => void;
   onChangeAgentQuery: (q: string) => void;
@@ -76,8 +73,6 @@ export function ConversationListView({
   effectiveAgentFilter,
   groupedLiveAgents,
   projectGroupedLiveAgents,
-  unreadDoneCount,
-  unreviewedDoneCount,
   agentGroupBy,
   agentSearchOpen,
   agentQuery,
@@ -92,7 +87,6 @@ export function ConversationListView({
   managedOpen,
   sessionQuery,
   confirmDeleteId,
-  onMarkAllDoneRead,
   onMarkAgentRead,
   onToggleAgentSearch,
   onChangeAgentQuery,
@@ -238,21 +232,9 @@ export function ConversationListView({
       <section>
         <div className="mb-2 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-2">
-            <h2 className="font-head text-xl font-bold text-[var(--primary)]">在线 Agents</h2>
+            <h2 className="font-head text-xl font-bold text-[var(--primary)]">对话</h2>
             {herdrStatus?.running && (
               <span className="font-mono text-xs text-[var(--secondary)]">{liveAgents.length}</span>
-            )}
-            {unreviewedDoneCount > 0 && (
-              <button
-                type="button"
-                onClick={onMarkAllDoneRead}
-                className="rounded-full px-2 py-0.5 text-[10.5px] font-medium active:opacity-75"
-                style={{ backgroundColor: 'var(--ok-soft)', color: 'var(--ok)' }}
-              >
-                {unreadDoneCount > 0
-                  ? `${unreadDoneCount} 新完成 · 全部已阅`
-                  : `${unreviewedDoneCount} 已完成 · 全部已阅`}
-              </button>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -521,7 +503,7 @@ export function ConversationListView({
           className="flex w-full items-center justify-between py-1.5 text-left"
         >
           <div className="flex items-baseline gap-2">
-            <span className="font-head text-sm font-bold text-[var(--secondary)]">历史与独立会话</span>
+            <span className="font-head text-sm font-bold text-[var(--secondary)]">历史会话</span>
             {sessions.length > 0 && (
               <span className="font-mono text-[11px] text-[var(--secondary)]">{sessions.length}</span>
             )}
@@ -559,7 +541,7 @@ export function ConversationListView({
               <div className="py-5 text-center text-xs text-[var(--secondary)]">加载中…</div>
             ) : filteredSessions.length === 0 ? (
               <div className="border-y border-[var(--border)] py-5 text-center text-xs text-[var(--secondary)]">
-                {sessions.length === 0 ? '暂无历史或独立会话' : '未找到匹配的会话'}
+                {sessions.length === 0 ? '暂无历史会话' : '未找到匹配的会话'}
               </div>
             ) : (
               <div className="space-y-3">

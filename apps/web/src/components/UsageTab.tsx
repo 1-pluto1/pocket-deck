@@ -228,15 +228,6 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
     setHoveredDate(null);
   }, []);
 
-  const sourceBadge =
-    data?.feed.source === 'remote' || data?.feed.source === 'merged'
-      ? '远程多端'
-      : data?.feed.source === 'local'
-        ? '本机扫描'
-        : loading
-          ? '加载中'
-          : '等待数据';
-
   const syncTimestamp = activeMachine?.updatedAt || data?.feed.updatedAt || data?.speed.scannedAt;
   const pricingList = data?.pricing ?? [];
 
@@ -245,31 +236,25 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
       <div className="pd-usage-container mx-auto w-full max-w-4xl px-4 pt-3 pb-10 sm:px-6">
         {/* Top Page Title & Action Row */}
         <div className="pd-usage-header">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-              <h1 className="font-head text-[24px] font-bold leading-tight text-[var(--primary)] sm:text-[28px]">
-                用量与速度
-              </h1>
-              <span className="pd-usage-source-pill">{sourceBadge}</span>
-            </div>
-          </div>
+          <h1 className="font-head shrink-0 whitespace-nowrap text-[22px] font-bold leading-tight text-[var(--primary)] sm:text-[26px]">
+            用量与速度
+          </h1>
 
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => void loadUsage(true)}
               disabled={refreshing || loading}
-              className="pd-usage-toggle"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)] disabled:opacity-45"
               title="刷新用量与本机测速"
               aria-label="刷新用量数据"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>刷新</span>
             </button>
             <button
               type="button"
               onClick={() => setSettingsOpen((v) => !v)}
-              className={`pd-usage-toggle ${settingsOpen ? 'is-active' : ''}`}
+              className={`pd-usage-toggle whitespace-nowrap ${settingsOpen ? 'is-active' : ''}`}
               aria-expanded={settingsOpen}
               aria-label="数据源设置"
             >

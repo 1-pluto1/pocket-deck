@@ -705,7 +705,8 @@ describe('UsageTab visibility lifecycle & rendering', () => {
     });
     expect(getUsageSpy).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('用量与速度');
-    expect(container.textContent).toContain('本机扫描');
+    expect(container.textContent).not.toContain('本机扫描');
+    expect(container.textContent).toContain('数据源');
     expect(container.textContent).toContain('gemini-4-neon');
     expect(container.textContent).toContain('168 tok/s');
     expect(container.textContent).toContain('1 运行中');

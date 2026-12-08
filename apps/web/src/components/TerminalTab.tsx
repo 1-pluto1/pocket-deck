@@ -598,19 +598,8 @@ export function TerminalTab({
               e.preventDefault();
               handleSubmitCmd(true);
             }}
-            className="flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--entry)] p-1 pl-2"
+            className="flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--entry)] p-1 pl-3.5"
           >
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => togglePcKeyboard(true)}
-              className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2 text-[11px] font-medium text-[var(--accent)] active:opacity-75"
-              title="切换回电脑键盘"
-              aria-label="切换回电脑键盘"
-            >
-              <Keyboard className="h-3.5 w-3.5" />
-              <span>PC</span>
-            </button>
             <input
               ref={cmdInputRef}
               type="text"

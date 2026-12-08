@@ -60,7 +60,7 @@ export const CONVERSATION_GROUP_META: Record<ConversationGroupId, ConversationGr
   },
   idle: {
     id: 'idle',
-    label: '待命 / 空闲',
+    label: '待命',
     shortLabel: '待命',
     colorVar: 'var(--secondary)',
     softBgVar: 'var(--code-bg)',

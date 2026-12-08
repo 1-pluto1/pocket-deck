@@ -20,10 +20,8 @@ import {
   type ChatTimelineState,
 } from '../lib/chat-reducer';
 import {
-  classifyHerdrAgentGroup,
   computeViewedTimestamp,
   countHerdrAgentGroups,
-  countUnreadDoneAgents,
   groupHerdrAgents,
   groupHerdrAgentsByProject,
   groupManagedSessions,
@@ -43,7 +41,6 @@ import {
   loadDraftMap,
   loadViewedAtMap,
   markConversationViewed,
-  markManyConversationsViewed,
   saveAgentGroupBy,
   saveCollapsedGroups,
   saveConversationDraft,
@@ -1365,16 +1362,6 @@ export function ChatTab({
     () => groupHerdrAgentsByProject(searchedLiveAgents, effectiveAgentFilter, viewedAtMap),
     [searchedLiveAgents, effectiveAgentFilter, viewedAtMap],
   );
-  const unreadDoneCount = useMemo(
-    () => countUnreadDoneAgents(liveAgents, viewedAtMap),
-    [liveAgents, viewedAtMap],
-  );
-  const unreviewedDoneCount = useMemo(
-    () =>
-      liveAgents.filter((a) => classifyHerdrAgentGroup(a, viewedAtMap[`herdr:${a.paneId}`]) === 'done')
-        .length,
-    [liveAgents, viewedAtMap],
-  );
 
   const blockedPaneSig = useMemo(
     () =>
@@ -1648,8 +1635,6 @@ export function ChatTab({
         effectiveAgentFilter={effectiveAgentFilter}
         groupedLiveAgents={groupedLiveAgents}
         projectGroupedLiveAgents={projectGroupedLiveAgents}
-        unreadDoneCount={unreadDoneCount}
-        unreviewedDoneCount={unreviewedDoneCount}
         agentGroupBy={agentGroupBy}
         agentSearchOpen={agentSearchOpen}
         agentQuery={agentQuery}
@@ -1664,16 +1649,6 @@ export function ChatTab({
         managedOpen={managedOpen}
         sessionQuery={sessionQuery}
         confirmDeleteId={confirmDeleteId}
-        onMarkAllDoneRead={() => {
-          const doneAgents = liveAgents.filter((a) => a.agentStatus === 'done');
-          const maxTs = doneAgents.reduce(
-            (acc, agent) => Math.max(acc, computeViewedTimestamp(agent)),
-            Date.now(),
-          );
-          const doneKeys = doneAgents.map((a) => buildConversationDraftKey('herdr', a.paneId));
-          setViewedAtMap((prev) => markManyConversationsViewed(prev, doneKeys, maxTs));
-          onToast?.('已全部移至「已阅」', 'info');
-        }}
         onMarkAgentRead={(agent) => {
           const key = buildConversationDraftKey('herdr', agent.paneId);
           setViewedAtMap((prev) => markConversationViewed(prev, key, computeViewedTimestamp(agent)));

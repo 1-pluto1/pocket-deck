@@ -321,43 +321,11 @@ export function WorkspaceTab({
   // Browse view (Git changed files / File tree / Snippets)
   return (
     <div className="flex h-full flex-col bg-transparent">
-      {/* Clean Selector + Pluto Pill Tabs */}
-      <div className="pd-bar space-y-2.5 border-b px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setDirPickerOpen(true)}
-            className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-full border border-[var(--border)] bg-[var(--entry)] px-3 text-left transition active:border-[var(--accent)] active:bg-[var(--accent-soft)]/30"
-            aria-label="切换项目目录"
-          >
-            <FolderGit2 className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-            <div className="flex min-w-0 flex-1 items-baseline gap-2">
-              <span className="font-head shrink-0 truncate text-[14px] font-bold text-[var(--primary)]">
-                {getPathBasename(cwd) || '选择项目目录'}
-              </span>
-              <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--secondary)]">
-                {shortenPathForDisplay(cwd)}
-              </span>
-            </div>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--secondary)]" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (subTab === 'git') void loadGit();
-              else if (subTab === 'files') void loadDir(relPath);
-              else void loadSnippets();
-            }}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
-            aria-label="刷新"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        <div className="pd-pill-group">
+      {/* Single-Row Compact Tabs + Directory Picker */}
+      <div className="pd-bar flex items-center gap-1.5 border-b px-3 py-2 sm:px-4">
+        <div className="pd-pill-group shrink-0 !p-0.5">
           {[
-            { id: 'git' as const, label: 'Git Diff' },
+            { id: 'git' as const, label: 'Diff' },
             { id: 'files' as const, label: '文件' },
             { id: 'snippets' as const, label: '命令' },
           ].map((tab) => (
@@ -365,12 +333,42 @@ export function WorkspaceTab({
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`pd-pill-tab ${subTab === tab.id ? 'is-active' : ''}`}
+              className={`pd-pill-tab whitespace-nowrap !px-2.5 !py-1 !text-[11.5px] ${subTab === tab.id ? 'is-active' : ''}`}
             >
               {tab.label}
             </button>
           ))}
         </div>
+
+        <button
+          type="button"
+          onClick={() => setDirPickerOpen(true)}
+          className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--entry)] px-2.5 text-left transition active:border-[var(--accent)] active:bg-[var(--accent-soft)]/30"
+          aria-label="切换项目目录"
+          title={shortenPathForDisplay(cwd)}
+        >
+          <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <span className="font-head min-w-0 flex-1 truncate text-[12.5px] font-bold text-[var(--primary)]">
+            {getPathBasename(cwd) || '选择目录'}
+          </span>
+          <span className="hidden max-w-[45%] min-w-0 truncate font-mono text-[11px] text-[var(--secondary)] sm:inline">
+            {shortenPathForDisplay(cwd)}
+          </span>
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--secondary)]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (subTab === 'git') void loadGit();
+            else if (subTab === 'files') void loadDir(relPath);
+            else void loadSnippets();
+          }}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+          aria-label="刷新"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       {/* Content */}

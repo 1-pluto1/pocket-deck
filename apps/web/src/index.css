@@ -815,10 +815,10 @@
 
 .pd-usage-header {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
+  gap: 8px;
   padding: 2px 0 14px;
 }
 
