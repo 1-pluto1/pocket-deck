@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   applyTerminalScrollStep,
+  computePxPerScrollStep,
+  computeTouchVelocity,
   encodeAlternateScrollKey,
   resolveTerminalScrollMode,
   type TerminalScrollTarget,
@@ -82,5 +84,27 @@ describe('terminal-scroll mobile helpers', () => {
     const sendInput = vi.fn();
     applyTerminalScrollStep(term, 'up', 2, 0, 0, sendInput);
     expect(sendInput).toHaveBeenCalledWith('\x1bOA\x1bOA');
+  });
+
+  it('calibrates step sensitivity per mode and computes jitter-resistant sliding-window touch velocity', () => {
+    // Mouse mode uses a wider pixel threshold (~1.9x row height) because remote TUIs scroll ~3 lines per wheel tick
+    const mouseStep = computePxPerScrollStep('mouse', 15);
+    const viewportStep = computePxPerScrollStep('viewport', 15);
+    expect(mouseStep).toBeGreaterThan(viewportStep);
+    expect(mouseStep).toBeGreaterThanOrEqual(22);
+
+    // Smooth flick with a trailing 0px finger-lift frame still retains accurate sliding-window velocity
+    const samples = [
+      { y: 100, ts: 1000 },
+      { y: 130, ts: 1020 },
+      { y: 165, ts: 1045 },
+      { y: 165, ts: 1060 }, // lift jitter frame
+    ];
+    const vel = computeTouchVelocity(samples, 1068);
+    expect(vel).toBeGreaterThan(0.9);
+    expect(vel).toBeLessThan(1.3);
+
+    // Pausing > 80ms before lifting kills fling velocity cleanly
+    expect(computeTouchVelocity(samples, 1200)).toBe(0);
   });
 });

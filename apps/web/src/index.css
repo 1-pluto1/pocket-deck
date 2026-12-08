@@ -301,9 +301,11 @@
 .xterm {
   padding: 6px 8px;
   touch-action: none;
+  overscroll-behavior: contain;
 }
 
 .xterm-viewport {
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--tertiary) transparent;
 }

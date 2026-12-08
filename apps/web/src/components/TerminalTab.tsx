@@ -243,10 +243,24 @@ export function TerminalTab({
     termRef.current = term;
     fitRef.current = fit;
 
-    const dataDisp = term.onData((data) => {
+    let pendingInputBuf = '';
+    let inputFlushScheduled = false;
+    const flushPendingInput = () => {
+      inputFlushScheduled = false;
+      if (!pendingInputBuf) return;
+      const chunk = pendingInputBuf;
+      pendingInputBuf = '';
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'input', data } satisfies TerminalClientMsg));
+        ws.send(JSON.stringify({ type: 'input', data: chunk } satisfies TerminalClientMsg));
+      }
+    };
+
+    const dataDisp = term.onData((data) => {
+      pendingInputBuf += data;
+      if (!inputFlushScheduled) {
+        inputFlushScheduled = true;
+        queueMicrotask(flushPendingInput);
       }
     });
 
