@@ -814,7 +814,7 @@ export function App() {
                 badge: blockedAgentsCount > 0 ? 'warn' : workingAgentsCount > 0 ? 'accent' : null,
               },
               { id: 'terminal' as const, label: '终端', icon: TerminalIcon, badge: null },
-              { id: 'workspace' as const, label: '代码', icon: FolderGit2, badge: null },
+              { id: 'workspace' as const, label: '项目', icon: FolderGit2, badge: null },
               { id: 'usage' as const, label: '用量', icon: BarChart3, badge: null },
               { id: 'servers' as const, label: '节点', icon: Server, badge: null },
             ].map((item) => {
