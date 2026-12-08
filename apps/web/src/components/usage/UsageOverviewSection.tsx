@@ -1,20 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ChevronRight, X } from 'lucide-react';
-import type { DailyTpsPoint, ModelPriceRate, UsageMachineFeed, UsageRow } from '@pocket-deck/shared';
+import type { ModelPriceRate, UsageMachineFeed, UsageRow } from '@pocket-deck/shared';
 import {
   fmtInt,
-  fmtMs,
   fmtRatePct,
   fmtTok,
-  fmtTps,
-  fmtTpsNum,
   fmtUsd,
-  formatDailyTpsReadout,
   formatShortMd,
   machineDisplayLabel,
-  speedTierLabel,
   type DailySplitBy,
-  type FilteredSpeedHeadline,
   type LedgerSummary,
   type PeriodDelta,
   type StackedDailyChartData,
@@ -23,7 +17,7 @@ import {
   type UsageRange,
   type YearActivityMode,
 } from '../../lib/usage-analytics';
-import { StackedDailyChart, TpsTrendChart, YearActivityChart } from './UsageCharts';
+import { StackedDailyChart, YearActivityChart } from './UsageCharts';
 import { UsagePricingSheet } from './UsagePricingSheet';
 import type { MachineUsageSummary } from './types';
 
@@ -50,7 +44,6 @@ export interface UsageOverviewSectionProps {
   isCompactViewport: boolean;
   displayStats: LedgerSummary;
   periodDelta: PeriodDelta;
-  speedHeadline: FilteredSpeedHeadline;
   pricingList: ModelPriceRate[];
   activeModelSet: Set<string>;
   pricingOpen: boolean;
@@ -73,7 +66,6 @@ export interface UsageOverviewSectionProps {
   onChangeSplit: (next: DailySplitBy) => void;
   activeSeriesKey: string | null;
   onToggleSeries: (splitBy: DailySplitBy, key: string) => void;
-  tpsSeries: DailyTpsPoint[];
   onHoverDate: (date: string | null) => void;
   onSelectDate: (date: string | null, toggle?: boolean) => void;
   machineTotals: MachineUsageSummary[];
@@ -87,7 +79,6 @@ export function UsageOverviewSection({
   isCompactViewport,
   displayStats,
   periodDelta,
-  speedHeadline,
   pricingList,
   activeModelSet,
   pricingOpen,
@@ -110,27 +101,16 @@ export function UsageOverviewSection({
   onChangeSplit,
   activeSeriesKey,
   onToggleSeries,
-  tpsSeries,
   onHoverDate,
   onSelectDate,
   machineTotals,
   harnessBuckets,
 }: UsageOverviewSectionProps) {
-  const [overviewChartTab, setOverviewChartTab] = useState<'trend' | 'tps'>('trend');
   const [yearMode, setYearMode] = useState<YearActivityMode>('daily');
 
   const activeChartDate = hoveredDate || pinnedDate;
 
   const overviewReadout = useMemo(() => {
-    if (overviewChartTab === 'tps') {
-      const target = activeChartDate
-        ? tpsSeries.find((p) => p.date === activeChartDate)
-        : tpsSeries[tpsSeries.length - 1];
-      if (!target) {
-        return activeChartDate ? `${activeChartDate} · 无测速样本` : '暂无测速趋势数据';
-      }
-      return formatDailyTpsReadout(target, target.date);
-    }
     if (activeChartDate) {
       const dayPt = stackedDailyChart.days.find((d) => d.date === activeChartDate);
       if (dayPt) {
@@ -145,7 +125,7 @@ export function UsageOverviewSection({
       }
     }
     return '按日趋势';
-  }, [overviewChartTab, activeChartDate, tpsSeries, stackedDailyChart, todayYmd, metric]);
+  }, [activeChartDate, stackedDailyChart, todayYmd, metric]);
 
   const promptTotal = displayStats.inputTokens + displayStats.cacheReadTokens + displayStats.cacheWriteTokens;
   const spanDays =
@@ -227,15 +207,15 @@ export function UsageOverviewSection({
           </div>
         </div>
 
-        {/* Right compact 4-stat strip (still.fail tiles layout) */}
+        {/* Pure 3-stat usage strip */}
         <div className="pd-usage-hero-tiles">
           <div className="pd-usage-tile">
             <span className="pd-usage-tile-val">{fmtTok(promptTotal)}</span>
             <span className="pd-usage-tile-lbl">输入</span>
             <span className="pd-usage-tile-sub">
               {displayStats.inputTokens + displayStats.cacheReadTokens > 0
-                ? `缓存命中 ${fmtRatePct(displayStats.cacheHitRate)}`
-                : '无缓存读取'}
+                ? `缓存 ${fmtRatePct(displayStats.cacheHitRate)}`
+                : '无缓存'}
             </span>
           </div>
 
@@ -249,33 +229,11 @@ export function UsageOverviewSection({
 
           <div className="pd-usage-tile">
             <span className="pd-usage-tile-val">{fmtInt(displayStats.turns)}</span>
-            <span className="pd-usage-tile-lbl">调用轮次</span>
+            <span className="pd-usage-tile-lbl">轮次</span>
             <span className="pd-usage-tile-sub">
               {pinnedDate || range === 'today'
                 ? `${fmtInt(displayStats.sessions)} 会话`
-                : `日均 ${fmtInt(avgCallsPerDay)} 次`}
-            </span>
-          </div>
-
-          <div className="pd-usage-tile">
-            <span className="pd-usage-tile-val inline-flex items-center gap-1.5">
-              {speedHeadline.tier !== 'none' && (
-                <span
-                  className={`pd-usage-tier-dot tier-${speedHeadline.tier}`}
-                  title={speedTierLabel(speedHeadline.tier)}
-                />
-              )}
-              <span>{speedHeadline.p50Tps ? fmtTps(speedHeadline.p50Tps) : '—'}</span>
-            </span>
-            <span className="pd-usage-tile-lbl">中位速 P50</span>
-            <span className="pd-usage-tile-sub">
-              {speedHeadline.p50Tps
-                ? speedHeadline.avgTtftMs !== undefined
-                  ? `P90 ${fmtTpsNum(speedHeadline.p90Tps)} · TTFT ${fmtMs(speedHeadline.avgTtftMs)}`
-                  : speedHeadline.recent1hSamples > 0 && speedHeadline.recent1hP50Tps
-                    ? `P90 ${fmtTpsNum(speedHeadline.p90Tps)} · 近1h ${fmtTpsNum(speedHeadline.recent1hP50Tps)}`
-                    : `P90 ${fmtTpsNum(speedHeadline.p90Tps)} · n=${fmtInt(speedHeadline.samples)}`
-                : '暂无样本'}
+                : `日均 ${fmtInt(avgCallsPerDay)}`}
             </span>
           </div>
         </div>
@@ -327,54 +285,9 @@ export function UsageOverviewSection({
         </div>
       )}
 
-      {/* Embedded Trend / Annual Activity Visualization */}
+      {/* Pure Usage Trend / Annual Activity Visualization */}
       <div className="pd-usage-overview-chart">
-        <div className="pd-usage-chart-bar-head">
-          {range !== 'all' || overviewChartTab === 'tps' ? (
-            <p className="pd-usage-readout mb-0 min-w-0 flex-1 truncate" aria-live="polite">
-              {overviewReadout}
-            </p>
-          ) : (
-            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--secondary)]">
-              年度活跃
-            </span>
-          )}
-
-          <div className="pd-usage-tabs pd-usage-tabs-sm shrink-0" role="group" aria-label="图表模式">
-            <button
-              type="button"
-              aria-pressed={overviewChartTab === 'trend'}
-              onClick={() => {
-                setOverviewChartTab('trend');
-                onHoverDate(null);
-              }}
-              className={`pd-usage-tab whitespace-nowrap ${overviewChartTab === 'trend' ? 'is-active' : ''}`}
-            >
-              {range === 'all' ? '热力' : '按日'}
-            </button>
-            <button
-              type="button"
-              aria-pressed={overviewChartTab === 'tps'}
-              onClick={() => {
-                setOverviewChartTab('tps');
-                onHoverDate(null);
-              }}
-              className={`pd-usage-tab whitespace-nowrap ${overviewChartTab === 'tps' ? 'is-active' : ''}`}
-            >
-              TPS
-            </button>
-          </div>
-        </div>
-
-        {overviewChartTab === 'tps' ? (
-          <TpsTrendChart
-            series={tpsSeries}
-            isCompactViewport={isCompactViewport}
-            activeDate={activeChartDate}
-            onHoverDate={onHoverDate}
-            onTogglePinDate={(d) => onSelectDate(d, true)}
-          />
-        ) : range === 'all' ? (
+        {range === 'all' ? (
           <YearActivityChart
             rows={scopedAllTimeRows}
             metric={metric}
@@ -387,18 +300,26 @@ export function UsageOverviewSection({
             onTogglePinDate={(d) => onSelectDate(d, true)}
           />
         ) : (
-          <StackedDailyChart
-            chart={stackedDailyChart}
-            isCompactViewport={isCompactViewport}
-            splitOptions={splitOptions}
-            onChangeSplit={onChangeSplit}
-            activeSeriesKey={activeSeriesKey}
-            onToggleSeries={onToggleSeries}
-            pinnedDate={pinnedDate}
-            hoveredDate={hoveredDate}
-            onHoverDate={onHoverDate}
-            onSelectDate={onSelectDate}
-          />
+          <>
+            <div className="pd-usage-chart-bar-head">
+              <p className="pd-usage-readout mb-0 min-w-0 flex-1 truncate" aria-live="polite">
+                {overviewReadout}
+              </p>
+            </div>
+
+            <StackedDailyChart
+              chart={stackedDailyChart}
+              isCompactViewport={isCompactViewport}
+              splitOptions={splitOptions}
+              onChangeSplit={onChangeSplit}
+              activeSeriesKey={activeSeriesKey}
+              onToggleSeries={onToggleSeries}
+              pinnedDate={pinnedDate}
+              hoveredDate={hoveredDate}
+              onHoverDate={onHoverDate}
+              onSelectDate={onSelectDate}
+            />
+          </>
         )}
       </div>
 

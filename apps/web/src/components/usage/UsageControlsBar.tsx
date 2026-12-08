@@ -27,6 +27,7 @@ export interface UsageControlsBarProps {
   onSelectRange: (range: UsageRange) => void;
   metric: UsageMetric;
   onSelectMetric: (metric: UsageMetric) => void;
+  showMetricToggle?: boolean;
   machineTotals: MachineUsageSummary[];
   activeMachine: UsageMachineFeed | null;
   allMachinesTotalTokens: number;
@@ -40,6 +41,7 @@ export function UsageControlsBar({
   onSelectRange,
   metric,
   onSelectMetric,
+  showMetricToggle = true,
   machineTotals,
   activeMachine,
   allMachinesTotalTokens,
@@ -149,19 +151,21 @@ export function UsageControlsBar({
           </div>
         )}
 
-        <div className="pd-usage-tabs shrink-0" role="group" aria-label="度量指标">
-          {METRIC_OPTIONS.map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              aria-pressed={metric === val}
-              onClick={() => onSelectMetric(val)}
-              className={`pd-usage-tab whitespace-nowrap ${metric === val ? 'is-active' : ''}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {showMetricToggle && (
+          <div className="pd-usage-tabs shrink-0" role="group" aria-label="度量指标">
+            {METRIC_OPTIONS.map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                aria-pressed={metric === val}
+                onClick={() => onSelectMetric(val)}
+                className={`pd-usage-tab whitespace-nowrap ${metric === val ? 'is-active' : ''}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

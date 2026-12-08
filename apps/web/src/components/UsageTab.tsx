@@ -3,18 +3,13 @@ import { Loader2, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import type { HerdrStatus, UsageDashboardResponse } from '@pocket-deck/shared';
 import type { PocketDeckApi } from '../lib/api';
 import { useAndroidBack } from '../lib/android-bridge';
-import {
-  formatSyncTime,
-  type DailySplitBy,
-  type LeaderboardSort,
-  type UsageMetric,
-  type UsageRange,
-} from '../lib/usage-analytics';
+import { formatSyncTime, type DailySplitBy, type UsageMetric, type UsageRange } from '../lib/usage-analytics';
 import { UsageBreakdownSection } from './usage/UsageBreakdownSection';
 import { UsageControlsBar } from './usage/UsageControlsBar';
 import { UsageFeedSettingsDrawer } from './usage/UsageFeedSettingsDrawer';
 import { UsageLivePaceSection } from './usage/UsageLivePaceSection';
 import { UsageOverviewSection } from './usage/UsageOverviewSection';
+import { UsageSpeedSection } from './usage/UsageSpeedSection';
 import { UsageTokenComposition } from './usage/UsageTokenComposition';
 import { useUsageViewModel } from './usage/useUsageViewModel';
 
@@ -38,11 +33,11 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Operational controls
+  // Primary view separation: pure Usage (spend/tokens) vs pure Speed (TPS/latency)
+  const [viewTab, setViewTab] = useState<'usage' | 'speed'>('usage');
   const [range, setRange] = useState<UsageRange>('7d');
   const [metric, setMetric] = useState<UsageMetric>('cost');
   const [splitBy, setSplitBy] = useState<DailySplitBy>('model');
-  const [sortBy, setSortBy] = useState<LeaderboardSort>('tps');
 
   // Filters & single-day drilldown
   const [machineFilter, setMachineFilter] = useState<string | null>(null);
@@ -165,7 +160,6 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
     stackedDailyChart,
     activeSeriesKey,
     harnessBreakdownStats,
-    harnessSpeedMap,
     leaderboard,
     speedHeadline,
     tpsSeries,
@@ -177,12 +171,14 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
     range,
     metric,
     splitBy,
-    sortBy,
+    sortBy: viewTab === 'speed' ? 'tps' : metric === 'cost' ? 'cost' : 'tokens',
     machineFilter,
     harnessFilter,
     modelFilter,
     pinnedDate,
   });
+
+  const speedModelCount = leaderboard.filter((r) => r.hasSpeed).length;
 
   // Handlers
   const handleSelectRange = useCallback((nextRange: UsageRange) => {
@@ -240,11 +236,35 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
   return (
     <div className="scrollbar-thin h-full w-full overflow-y-auto overflow-x-hidden">
       <div className="pd-usage-container mx-auto w-full max-w-4xl px-4 pt-3 pb-10 sm:px-6">
-        {/* Top Page Title & Action Row */}
+        {/* Top Primary Switcher ([ 用量 | 速度 ]) & Action Row */}
         <div className="pd-usage-header">
-          <h1 className="font-head shrink-0 whitespace-nowrap text-[22px] font-bold leading-tight text-[var(--primary)] sm:text-[26px]">
-            用量与速度
-          </h1>
+          <div className="pd-usage-tabs pd-usage-view-tabs shrink-0" role="tablist" aria-label="统计视图">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewTab === 'usage'}
+              onClick={() => {
+                setViewTab('usage');
+                setHoveredDate(null);
+              }}
+              className={`pd-usage-tab whitespace-nowrap ${viewTab === 'usage' ? 'is-active' : ''}`}
+            >
+              用量
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewTab === 'speed'}
+              onClick={() => {
+                setViewTab('speed');
+                setPricingOpen(false);
+                setHoveredDate(null);
+              }}
+              className={`pd-usage-tab whitespace-nowrap ${viewTab === 'speed' ? 'is-active' : ''}`}
+            >
+              速度
+            </button>
+          </div>
 
           <div className="flex shrink-0 items-center gap-2">
             <button
@@ -286,12 +306,13 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
           </div>
         )}
 
-        {/* Controls Bar: Range · Machine (multi-host only) · Metric */}
+        {/* Controls Bar: Range · Machine (multi-host only) · Metric (usage view only) */}
         <UsageControlsBar
           range={range}
           onSelectRange={handleSelectRange}
           metric={metric}
           onSelectMetric={setMetric}
+          showMetricToggle={viewTab === 'usage'}
           machineTotals={machineTotals}
           activeMachine={activeMachine}
           allMachinesTotalTokens={allMachinesTotalTokens}
@@ -304,7 +325,7 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
         {loading && !data ? (
           <div className="pd-usage-loading flex items-center justify-center gap-2">
             <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
-            <span>正在汇总用量与速度…</span>
+            <span>正在汇总统计数据…</span>
           </div>
         ) : error && !data ? (
           <div className="pd-usage-empty space-y-2">
@@ -313,7 +334,7 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
               重试
             </button>
           </div>
-        ) : (
+        ) : viewTab === 'usage' ? (
           <>
             <UsageOverviewSection
               range={range}
@@ -322,7 +343,6 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
               isCompactViewport={isCompactViewport}
               displayStats={displayStats}
               periodDelta={periodDelta}
-              speedHeadline={speedHeadline}
               pricingList={pricingList}
               activeModelSet={activeModelSet}
               pricingOpen={pricingOpen}
@@ -345,7 +365,6 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
               onChangeSplit={setSplitBy}
               activeSeriesKey={activeSeriesKey}
               onToggleSeries={toggleSeriesFromLegend}
-              tpsSeries={tpsSeries}
               onHoverDate={setHoveredDate}
               onSelectDate={handleSelectDate}
               machineTotals={machineTotals}
@@ -355,12 +374,54 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
             <UsageTokenComposition stats={displayStats} />
 
             <UsageBreakdownSection
+              viewMode="usage"
               metric={metric}
-              sortBy={sortBy}
-              onChangeSortBy={setSortBy}
               leaderboard={leaderboard}
               harnessBuckets={harnessBreakdownStats.byHarness}
-              harnessSpeedMap={harnessSpeedMap}
+              machineTotals={machineTotals}
+              activeMachine={activeMachine}
+              harnessFilter={harnessFilter}
+              modelFilter={modelFilter}
+              expandedModel={expandedModel}
+              onToggleExpandModel={toggleExpandModel}
+              onToggleModelFilter={toggleModelFilter}
+              onToggleHarnessFilter={toggleHarnessFilter}
+              onToggleMachineFilter={toggleMachineFilter}
+            />
+
+            <p className="pd-usage-footnote">
+              UTC+8 按日统计 · 参考价目估算{syncTimestamp ? ` · 同步 ${formatSyncTime(syncTimestamp)}` : ''}
+            </p>
+          </>
+        ) : (
+          <>
+            <UsageSpeedSection
+              range={range}
+              todayYmd={todayYmd}
+              isCompactViewport={isCompactViewport}
+              speedHeadline={speedHeadline}
+              speedModelCount={speedModelCount}
+              hasActiveFilter={hasActiveFilter}
+              pinnedDate={pinnedDate}
+              hoveredDate={hoveredDate}
+              activeMachine={activeMachine}
+              harnessFilter={harnessFilter}
+              modelFilter={modelFilter}
+              onClearPinnedDate={() => setPinnedDate(null)}
+              onToggleMachineFilter={toggleMachineFilter}
+              onToggleHarnessFilter={toggleHarnessFilter}
+              onToggleModelFilter={toggleModelFilter}
+              onClearAllFilters={clearAllFilters}
+              tpsSeries={tpsSeries}
+              onHoverDate={setHoveredDate}
+              onSelectDate={handleSelectDate}
+            />
+
+            <UsageBreakdownSection
+              viewMode="speed"
+              metric={metric}
+              leaderboard={leaderboard}
+              harnessBuckets={harnessBreakdownStats.byHarness}
               machineTotals={machineTotals}
               activeMachine={activeMachine}
               harnessFilter={harnessFilter}
@@ -378,9 +439,9 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
               filteredRecentSamples={filteredRecentSamples}
             />
 
-            {/* Compact Footnote */}
             <p className="pd-usage-footnote">
-              UTC+8 按日统计 · 参考价目估算{syncTimestamp ? ` · 同步 ${formatSyncTime(syncTimestamp)}` : ''}
+              有效步速采自本机日志（剔除 &lt;2s 或 &lt;150 tok 短步）
+              {syncTimestamp ? ` · 同步 ${formatSyncTime(syncTimestamp)}` : ''}
             </p>
           </>
         )}

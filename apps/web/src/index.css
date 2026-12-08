@@ -1742,6 +1742,17 @@
 }
 
 /* still.fail-inspired Overview Hero, Split Legend, Pricing Sheet, Summary & Live Pace (Pluto paper style) */
+.pd-usage-view-tabs {
+  padding: 3px;
+}
+
+.pd-usage-view-tabs .pd-usage-tab {
+  padding: 4.5px 15px;
+  font-family: var(--font-head);
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .pd-usage-tabs-sm {
   padding: 2px;
 }
@@ -1850,8 +1861,8 @@
 
 .pd-usage-hero-tiles {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, auto));
-  gap: 10px 22px;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  gap: 10px 24px;
   align-items: start;
 }
 
@@ -2330,8 +2341,8 @@
 
   .pd-usage-hero-tiles {
     width: 100%;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 16px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 10px;
     padding-top: 10px;
     border-top: 1px dashed var(--border);
   }

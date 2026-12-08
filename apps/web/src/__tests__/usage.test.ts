@@ -704,12 +704,25 @@ describe('UsageTab visibility lifecycle & rendering', () => {
       );
     });
     expect(getUsageSpy).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain('用量与速度');
+    expect(container.textContent).toContain('用量');
+    expect(container.textContent).toContain('速度');
     expect(container.textContent).not.toContain('本机扫描');
     expect(container.textContent).toContain('数据源');
     expect(container.textContent).toContain('gemini-4-neon');
-    expect(container.textContent).toContain('168 tok/s');
     expect(container.textContent).not.toContain('全部机器');
+    // Default Usage view stays pure (no TPS speed metrics mixed in)
+    expect(container.textContent).not.toContain('168 tok/s');
+
+    // Switching to Speed view renders pure TPS leaderboard and hides spend/tokens clutter
+    const speedTabBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '速度',
+    );
+    expect(speedTabBtn).toBeDefined();
+    await act(async () => {
+      speedTabBtn!.click();
+    });
+    expect(container.textContent).toContain('168 tok/s');
+    expect(container.textContent).not.toContain('Token 构成');
 
     await act(async () => {
       root.unmount();
@@ -890,7 +903,7 @@ describe('UsageTab visibility lifecycle & rendering', () => {
       );
     });
 
-    // Pricing button opens inline pricing table
+    // Pricing button opens inline pricing table in Usage view
     const priceBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('价目表'),
     );
@@ -901,20 +914,28 @@ describe('UsageTab visibility lifecycle & rendering', () => {
     expect(container.textContent).toContain('参考价目表');
     expect(container.textContent).toContain('$10');
 
-    // Live pace recent sample appears at bottom
-    expect(container.textContent).toContain('近期测速');
-    expect(container.textContent).toContain('233 tok/s');
-    expect(container.textContent).toContain('流式');
-
-    // Switch breakdown tab to 工具
+    // Switch breakdown tab to 工具 inside Usage view
     const harnessTabBtn = Array.from(container.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === '工具',
+      (b) => b.textContent?.trim() === '工具' && b.getAttribute('aria-pressed') !== null,
     );
     expect(harnessTabBtn).toBeDefined();
     await act(async () => {
       harnessTabBtn!.click();
     });
     expect(container.textContent).toContain('Antigravity');
+
+    // Switch to Speed tab -> pure speed view shows recent speed samples & hides pricing
+    const speedTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
+      (b) => b.textContent?.trim() === '速度',
+    );
+    expect(speedTab).toBeDefined();
+    await act(async () => {
+      speedTab!.click();
+    });
+    expect(container.textContent).toContain('近期测速');
+    expect(container.textContent).toContain('233 tok/s');
+    expect(container.textContent).toContain('流式');
+    expect(container.textContent).not.toContain('参考价目表');
 
     await act(async () => {
       root.unmount();
