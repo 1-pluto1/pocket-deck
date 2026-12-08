@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketdeck-shell-v61';
+const CACHE_NAME = 'pocketdeck-shell-v62';
 const FONT_CACHE_NAME = 'pocketdeck-fonts-v1';
 const SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/apple-touch-icon.png'];
 
