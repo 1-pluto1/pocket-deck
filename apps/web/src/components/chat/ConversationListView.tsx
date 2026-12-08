@@ -37,7 +37,6 @@ export interface ConversationListViewProps {
   collapsedGroups: Record<string, boolean>;
   draftMap: Record<string, string>;
   viewedAtMap: Record<string, number>;
-  blockedPreviews: Record<string, string>;
   sessions: ChatSession[];
   sessionsLoading: boolean;
   filteredSessions: ChatSession[];
@@ -54,7 +53,6 @@ export interface ConversationListViewProps {
   onChangeAgentGroupFilter: (filter: ConversationGroupId | 'all') => void;
   onToggleGroupCollapsed: (groupKey: string) => void;
   onOpenHerdrAgent: (paneId: string) => void;
-  onSendBlockedQuickKey: (paneId: string, keys: string[], label: string) => void;
   onToggleManagedOpen: () => void;
   onChangeSessionQuery: (q: string) => void;
   onOpenImportDrawer: () => void;
@@ -77,7 +75,6 @@ export function ConversationListView({
   collapsedGroups,
   draftMap,
   viewedAtMap,
-  blockedPreviews,
   sessions,
   sessionsLoading,
   filteredSessions,
@@ -94,7 +91,6 @@ export function ConversationListView({
   onChangeAgentGroupFilter,
   onToggleGroupCollapsed,
   onOpenHerdrAgent,
-  onSendBlockedQuickKey,
   onToggleManagedOpen,
   onChangeSessionQuery,
   onOpenImportDrawer,
@@ -112,7 +108,6 @@ export function ConversationListView({
     const hasDraft = Boolean(draftMap[draftKey]?.trim());
     const unreadDone = isAgentUnreadDone(agent, viewedAtMap[draftKey]);
     const canQuickReview = groupId === 'done';
-    const blockedSnippet = blocked ? blockedPreviews[agent.paneId] : undefined;
 
     return (
       <div key={agent.paneId} className="border-b border-[var(--border)]">
@@ -191,34 +186,6 @@ export function ConversationListView({
             </button>
           )}
         </div>
-
-        {blocked && (
-          <div className="space-y-2 pb-3 pl-5">
-            {blockedSnippet && (
-              <pre className="scrollbar-thin max-h-20 overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-[var(--border)] bg-[var(--code-bg)] px-2.5 py-1.5 font-mono text-[10.5px] leading-snug text-[var(--content)]">
-                {blockedSnippet}
-              </pre>
-            )}
-            <div className="flex items-center gap-1.5">
-              {[
-                { label: '确认', keys: ['enter'], bg: 'var(--ok-soft)', fg: 'var(--ok)' },
-                { label: '选 1', keys: ['1'], bg: 'var(--code-bg)', fg: 'var(--primary)' },
-                { label: '选 2', keys: ['2'], bg: 'var(--code-bg)', fg: 'var(--primary)' },
-                { label: '取消', keys: ['esc'], bg: 'var(--danger-soft)', fg: 'var(--danger)' },
-              ].map((btn) => (
-                <button
-                  key={btn.label}
-                  type="button"
-                  onClick={() => onSendBlockedQuickKey(agent.paneId, btn.keys, btn.label)}
-                  className="h-8 flex-1 rounded-full font-mono text-xs font-medium active:opacity-75"
-                  style={{ backgroundColor: btn.bg, color: btn.fg }}
-                >
-                  {btn.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     );
   };

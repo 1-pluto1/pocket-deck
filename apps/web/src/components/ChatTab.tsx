@@ -51,7 +51,6 @@ import {
   saveConversationDraft,
   type AgentGroupByMode,
 } from '../lib/drafts';
-import { sanitizeDisplayText } from '../lib/timeline-groups';
 import {
   buildWorkspaceSuggestions,
   loadRecentWorkspaces,
@@ -233,7 +232,6 @@ export function ChatTab({
   const [draftMap, setDraftMap] = useState<Record<string, string>>(() => loadDraftMap());
   const draftMapRef = useRef(draftMap);
   draftMapRef.current = draftMap;
-  const [blockedPreviews, setBlockedPreviews] = useState<Record<string, string>>({});
   const [activeCwdDirtyCount, setActiveCwdDirtyCount] = useState<number | null>(null);
 
   const toggleGroupCollapsed = useCallback((groupKey: string) => {
@@ -329,7 +327,6 @@ export function ChatTab({
     setAgentQuery('');
     setAgentGroupFilter('all');
     setDirPickerTarget(null);
-    setBlockedPreviews({});
     setActiveCwdDirtyCount(null);
     void loadSessions();
   }, [loadSessions]);
@@ -1378,59 +1375,6 @@ export function ChatTab({
     [searchedLiveAgents, effectiveAgentFilter, viewedAtMap],
   );
 
-  const blockedPaneSig = useMemo(
-    () =>
-      liveAgents
-        .filter((a) => a.agentStatus === 'blocked')
-        .slice(0, 3)
-        .map((a) => `${a.paneId}@${a.lastActivityAt ?? ''}`)
-        .join('|'),
-    [liveAgents],
-  );
-
-  // Lazily load compact live approval context for blocked agents in View C (strictly gated by visible)
-  useEffect(() => {
-    if (!visible || activeSessionId || activeHerdrTarget) return;
-    if (!blockedPaneSig) {
-      setBlockedPreviews({});
-      return;
-    }
-    const blockedIds = blockedPaneSig
-      .split('|')
-      .map((s) => s.split('@')[0] ?? '')
-      .filter(Boolean);
-    if (blockedIds.length === 0) return;
-
-    let cancelled = false;
-    void Promise.all(
-      blockedIds.map(async (paneId) => {
-        try {
-          const res = await api.getHerdrScreen(paneId, 14, 'visible');
-          if (!res.ok || !res.text) return [paneId, ''] as const;
-          const lines = sanitizeDisplayText(res.text)
-            .split('\n')
-            .map((l) => l.replace(/[│┃┌┐└┘├┤┬┴┼╭╮╰╯]+/g, ' ').trim())
-            .filter((l) => l && !/^[-=_~─═━·•* ]+$/.test(l))
-            .slice(-3);
-          return [paneId, lines.join('\n')] as const;
-        } catch {
-          return [paneId, ''] as const;
-        }
-      }),
-    ).then((entries) => {
-      if (cancelled) return;
-      const next: Record<string, string> = {};
-      for (const [paneId, text] of entries) {
-        if (text) next[paneId] = text;
-      }
-      setBlockedPreviews(next);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [api, visible, activeSessionId, activeHerdrTarget, blockedPaneSig]);
-
   // Fetch lightweight dirty file count for View B direct Git/Diff button (strictly gated by visible)
   useEffect(() => {
     const cwd = activeHerdrAgent?.cwd;
@@ -1656,7 +1600,6 @@ export function ChatTab({
         collapsedGroups={collapsedGroups}
         draftMap={draftMap}
         viewedAtMap={viewedAtMap}
-        blockedPreviews={blockedPreviews}
         sessions={sessions}
         sessionsLoading={sessionsLoading}
         filteredSessions={filteredSessions}
@@ -1692,18 +1635,6 @@ export function ChatTab({
         onChangeAgentGroupFilter={setAgentGroupFilter}
         onToggleGroupCollapsed={toggleGroupCollapsed}
         onOpenHerdrAgent={switchHerdrAgent}
-        onSendBlockedQuickKey={(paneId, keys, label) => {
-          void (async () => {
-            await triggerHaptic('medium');
-            const res = await api.sendHerdrKeys(paneId, keys);
-            if (res.ok) {
-              onToast?.(`已发送 ${label}`, 'ok');
-            } else {
-              onToast?.(res.error || '发送失败', 'warn');
-            }
-            setTimeout(() => void onRefreshHerdr(), 400);
-          })();
-        }}
         onToggleManagedOpen={() => setManagedOpen((v) => !v)}
         onChangeSessionQuery={setSessionQuery}
         onOpenImportDrawer={() => void openImportDrawer()}
