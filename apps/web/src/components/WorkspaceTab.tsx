@@ -1,0 +1,367 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import type {
+  FileEntry,
+  GitStatusResponse,
+  HerdrStatus,
+  ServerInfo,
+  Snippet,
+} from '@pocket-deck/shared';
+import { useAndroidBack } from '../lib/android-bridge';
+import type { PocketDeckApi } from '../lib/api';
+import {
+  loadCodeFontSize,
+  loadCodeWrap,
+  saveCodeFontSize,
+  saveCodeWrap,
+  type PreviewFile,
+} from './workspace/diff-utils';
+import { FileBrowserView } from './workspace/FileBrowserView';
+import { FilePreviewView } from './workspace/FilePreviewView';
+import { GitDiffReader, GitStatusList } from './workspace/GitDiffView';
+import { SnippetsView, type SnippetResultEntry } from './workspace/SnippetsView';
+
+interface WorkspaceTabProps {
+  api: PocketDeckApi;
+  serverInfo: ServerInfo | null;
+  herdrStatus?: HerdrStatus | null;
+  activeCwd: string;
+  visible?: boolean;
+  onChangeCwd: (cwd: string) => void;
+  onAskAgent?: (promptDraft: string) => void;
+}
+
+type SubTab = 'git' | 'files' | 'snippets';
+
+export function WorkspaceTab({
+  api,
+  serverInfo,
+  herdrStatus,
+  activeCwd,
+  visible = true,
+  onChangeCwd,
+  onAskAgent,
+}: WorkspaceTabProps) {
+  const [subTab, setSubTab] = useState<SubTab>('git');
+
+  // Shared reader display preferences (code defaults to horizontal scroll; docs wrap cleanly)
+  const [codeFontSize, setCodeFontSize] = useState<number>(() => loadCodeFontSize());
+  const [codeWrap, setCodeWrap] = useState<boolean>(() => loadCodeWrap());
+  const [docWrap, setDocWrap] = useState<boolean>(true);
+  const [renderMd, setRenderMd] = useState<boolean>(true);
+
+  const updateFontSize = (delta: number) => {
+    setCodeFontSize((cur) => {
+      const next = Math.max(11, Math.min(17, cur + delta));
+      saveCodeFontSize(next);
+      return next;
+    });
+  };
+
+  const toggleWrap = () => {
+    setCodeWrap((cur) => {
+      const next = !cur;
+      saveCodeWrap(next);
+      return next;
+    });
+  };
+
+  // Git state
+  const [gitStatus, setGitStatus] = useState<GitStatusResponse | null>(null);
+  const [gitLoading, setGitLoading] = useState(false);
+  const [gitError, setGitError] = useState<string | null>(null);
+  const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
+  const [diffText, setDiffText] = useState<string>('');
+  const [diffLoading, setDiffLoading] = useState(false);
+
+  // Files state
+  const [relPath, setRelPath] = useState('');
+  const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [fileQuery, setFileQuery] = useState('');
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesError, setFilesError] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
+
+  // Snippets state (persisted across sub-tab switches)
+  const [snippets, setSnippets] = useState<Snippet[]>([]);
+  const [snippetsLoading, setSnippetsLoading] = useState(false);
+  const [snippetResults, setSnippetResults] = useState<Record<string, SnippetResultEntry>>({});
+
+  const workspaceOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of herdrStatus?.agents ?? []) {
+      if (a.cwd) set.add(a.cwd);
+    }
+    if (activeCwd) set.add(activeCwd);
+    if (serverInfo?.defaultCwd) set.add(serverInfo.defaultCwd);
+    for (const w of serverInfo?.workspaces ?? []) set.add(w);
+    return Array.from(set);
+  }, [activeCwd, serverInfo, herdrStatus?.agents]);
+
+  const cwd = activeCwd || serverInfo?.defaultCwd || '';
+
+  const loadGit = useCallback(async () => {
+    if (!cwd) return;
+    setGitLoading(true);
+    setGitError(null);
+    try {
+      const status = await api.getGitStatus(cwd);
+      setGitStatus(status);
+      if (status.files.length === 0) {
+        setSelectedDiffFile(null);
+        setDiffText('');
+      }
+    } catch (err) {
+      setGitError(err instanceof Error ? err.message : '无法加载 Git 状态');
+    } finally {
+      setGitLoading(false);
+    }
+  }, [api, cwd]);
+
+  const openFileDiff = useCallback(
+    async (filePath?: string) => {
+      if (!cwd) return;
+      setSelectedDiffFile(filePath ?? '__ALL__');
+      setDiffLoading(true);
+      setDiffText('');
+      try {
+        const res = await api.getGitDiff(cwd, filePath);
+        setDiffText(res.diff);
+      } catch (err) {
+        setDiffText(err instanceof Error ? err.message : '加载 Diff 失败');
+      } finally {
+        setDiffLoading(false);
+      }
+    },
+    [api, cwd],
+  );
+
+  const closeDiff = useCallback(() => {
+    setSelectedDiffFile(null);
+    setDiffText('');
+  }, []);
+
+  const loadDir = useCallback(
+    async (nextRel: string) => {
+      if (!cwd) return;
+      setFilesLoading(true);
+      setFilesError(null);
+      try {
+        const res = await api.listFiles(cwd, nextRel);
+        const sorted = [...res.entries].sort((a, b) => {
+          if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+          return a.name.localeCompare(b.name);
+        });
+        setRelPath(res.rel);
+        setEntries(sorted);
+        setFileQuery('');
+        setPreviewFile(null);
+      } catch (err) {
+        setFilesError(err instanceof Error ? err.message : '读取目录失败');
+      } finally {
+        setFilesLoading(false);
+      }
+    },
+    [api, cwd],
+  );
+
+  const openFile = async (entry: FileEntry) => {
+    if (!cwd) return;
+    if (entry.isDir) {
+      await loadDir(entry.path);
+      return;
+    }
+    setFilesLoading(true);
+    setFilesError(null);
+    try {
+      const data = await api.getFileContent(cwd, entry.path);
+      setPreviewFile({
+        rel: entry.path,
+        mimeType: data.mimeType,
+        isBinary: data.isBinary,
+        sizeBytes: data.sizeBytes,
+        content: data.content,
+        rawUrl: api.getRawFileUrl(cwd, entry.path, data.rawUrl),
+      });
+    } catch (err) {
+      setFilesError(err instanceof Error ? err.message : '预览文件失败');
+    } finally {
+      setFilesLoading(false);
+    }
+  };
+
+  const loadSnippets = useCallback(async () => {
+    setSnippetsLoading(true);
+    try {
+      const list = await api.listSnippets();
+      setSnippets(list);
+    } catch {
+      // ignore
+    } finally {
+      setSnippetsLoading(false);
+    }
+  }, [api]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (subTab === 'git') {
+      void loadGit();
+    } else if (subTab === 'files') {
+      void loadDir(relPath);
+    } else {
+      void loadSnippets();
+    }
+  }, [visible, subTab, cwd]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const switchCwd = (nextCwd: string) => {
+    onChangeCwd(nextCwd);
+    setRelPath('');
+    setFileQuery('');
+    setPreviewFile(null);
+    setSelectedDiffFile(null);
+    setDiffText('');
+    setGitStatus(null);
+  };
+
+  // Android back gesture: only active when WorkspaceTab is visible
+  useAndroidBack(visible && Boolean(subTab === 'files' && relPath && !previewFile), () => {
+    const segs = relPath.split('/').filter(Boolean);
+    void loadDir(segs.slice(0, -1).join('/'));
+  });
+  useAndroidBack(visible && Boolean(subTab === 'files' && previewFile), () => {
+    setPreviewFile(null);
+  });
+  useAndroidBack(visible && Boolean(subTab === 'git' && selectedDiffFile), closeDiff);
+
+  // Full-height file reader view
+  if (subTab === 'files' && previewFile) {
+    return (
+      <FilePreviewView
+        file={previewFile}
+        cwd={cwd}
+        codeFontSize={codeFontSize}
+        codeWrap={codeWrap}
+        docWrap={docWrap}
+        renderMd={renderMd}
+        onClose={() => setPreviewFile(null)}
+        onToggleRenderMd={() => setRenderMd((v) => !v)}
+        onToggleCodeWrap={toggleWrap}
+        onToggleDocWrap={() => setDocWrap((v) => !v)}
+        onUpdateFontSize={updateFontSize}
+        onAskAgent={onAskAgent}
+      />
+    );
+  }
+
+  // Full-height git diff reader view
+  if (subTab === 'git' && selectedDiffFile) {
+    return (
+      <GitDiffReader
+        cwd={cwd}
+        gitStatus={gitStatus}
+        selectedDiffFile={selectedDiffFile}
+        diffText={diffText}
+        diffLoading={diffLoading}
+        codeFontSize={codeFontSize}
+        codeWrap={codeWrap}
+        onClose={closeDiff}
+        onSelectFileDiff={(filePath) => void openFileDiff(filePath)}
+        onToggleWrap={toggleWrap}
+        onUpdateFontSize={updateFontSize}
+        onAskAgent={onAskAgent}
+      />
+    );
+  }
+
+  // Browse view (Git changed files / File tree / Snippets)
+  return (
+    <div className="flex h-full flex-col bg-transparent">
+      {/* Clean Selector + Pluto Pill Tabs */}
+      <div className="pd-bar space-y-2.5 border-b px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <select
+            value={cwd}
+            onChange={(e) => switchCwd(e.target.value)}
+            className="h-9 min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--entry)] px-3 font-mono text-xs text-[var(--primary)] focus:border-[var(--accent)] focus:outline-none"
+          >
+            {workspaceOptions.map((w) => (
+              <option key={w} value={w}>
+                {w.replace(/^\/(?:home|Users)\/[^/]+/, '~')}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => {
+              if (subTab === 'git') void loadGit();
+              else if (subTab === 'files') void loadDir(relPath);
+              else void loadSnippets();
+            }}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+            aria-label="刷新"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="pd-pill-group">
+          {[
+            { id: 'git' as const, label: 'Git Diff' },
+            { id: 'files' as const, label: '文件' },
+            { id: 'snippets' as const, label: '命令' },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSubTab(tab.id)}
+              className={`pd-pill-tab ${subTab === tab.id ? 'is-active' : ''}`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Content */}
+      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 py-4 pb-8">
+        <div className="mx-auto max-w-2xl">
+          {subTab === 'git' && (
+            <GitStatusList
+              cwd={cwd}
+              gitStatus={gitStatus}
+              gitLoading={gitLoading}
+              gitError={gitError}
+              onOpenFileDiff={(filePath) => void openFileDiff(filePath)}
+              onAskAgent={onAskAgent}
+            />
+          )}
+
+          {subTab === 'files' && (
+            <FileBrowserView
+              relPath={relPath}
+              entries={entries}
+              fileQuery={fileQuery}
+              loading={filesLoading}
+              error={filesError}
+              onFileQueryChange={setFileQuery}
+              onLoadDir={(nextRel) => void loadDir(nextRel)}
+              onOpenFile={(entry) => void openFile(entry)}
+            />
+          )}
+
+          {subTab === 'snippets' && (
+            <SnippetsView
+              api={api}
+              cwd={cwd}
+              snippets={snippets}
+              loading={snippetsLoading}
+              results={snippetResults}
+              onSnippetsChange={setSnippets}
+              onResultsChange={setSnippetResults}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

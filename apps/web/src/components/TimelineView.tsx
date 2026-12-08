@@ -1,0 +1,823 @@
+import { memo, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  FileText,
+  Image as ImageIcon,
+} from 'lucide-react';
+import type { AssistantStep, TimelineItem, ToolCallBlock, TurnTimelineItem } from '../lib/chat-reducer';
+import {
+  buildTurnBlocks,
+  describeToolCall,
+  formatUsageCompact,
+  formatUsageTooltip,
+  sanitizeDisplayText,
+  summarizeActivityBlock,
+  type DescribedToolCall,
+  type TurnActivityItem,
+} from '../lib/timeline-groups';
+import { MarkdownView } from './MarkdownView';
+
+export type ThinkingDisplayMode = 'auto' | 'expanded' | 'collapsed';
+
+interface TimelineViewProps {
+  items: TimelineItem[];
+  emptyTitle?: string;
+  emptySubtitle?: string;
+  thinkingMode?: ThinkingDisplayMode;
+  isActiveStream?: boolean;
+}
+
+const MAX_INLINE_LINES = 24;
+const MAX_INLINE_CHARS = 1800;
+
+function clampInlineBlock(
+  text: string,
+  expanded: boolean,
+): { display: string; truncated: boolean; totalLines: number } {
+  const lines = text.split('\n');
+  const totalLines = lines.length;
+  if (expanded) {
+    return { display: text, truncated: false, totalLines };
+  }
+  if (totalLines <= MAX_INLINE_LINES && text.length <= MAX_INLINE_CHARS) {
+    return { display: text, truncated: false, totalLines };
+  }
+  const byLines = lines.slice(0, MAX_INLINE_LINES).join('\n');
+  const display =
+    byLines.length > MAX_INLINE_CHARS ? `${byLines.slice(0, MAX_INLINE_CHARS)}…` : byLines;
+  return { display, truncated: true, totalLines };
+}
+
+function firstLinePreview(text: string, maxLen = 54): string {
+  const clean = sanitizeDisplayText(text).replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
+}
+
+function DiffStatsInline({ stats }: { stats?: { added: number; removed: number } }) {
+  if (!stats || (stats.added === 0 && stats.removed === 0)) return null;
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px]">
+      {stats.added > 0 && <span className="text-[var(--ok)]">+{stats.added}</span>}
+      {stats.removed > 0 && <span className="text-[var(--danger)]">-{stats.removed}</span>}
+    </span>
+  );
+}
+
+function ToolDetailDrawer({
+  tool,
+  detail,
+}: {
+  tool: ToolCallBlock;
+  detail: DescribedToolCall;
+}) {
+  const [showFullOutput, setShowFullOutput] = useState(false);
+  const cleanedOutput = tool.output !== undefined ? sanitizeDisplayText(tool.output).trim() : '';
+  const hasDiff = Boolean(detail.diffHunks && detail.diffHunks.length > 0);
+  const showMultiFileHeaders =
+    hasDiff &&
+    new Set(detail.diffHunks!.map((h) => h.file).filter(Boolean)).size > 1;
+
+  if (!hasDiff && !detail.command && !detail.cleanParams && !cleanedOutput) {
+    return null;
+  }
+
+  const cmdOutClamp = clampInlineBlock(cleanedOutput, showFullOutput);
+  const genericBody = detail.cleanParams
+    ? `${detail.cleanParams}${cleanedOutput ? `\n\n${cleanedOutput}` : ''}`
+    : cleanedOutput;
+  const genericClamp = clampInlineBlock(genericBody, showFullOutput);
+  const diffErrClamp = clampInlineBlock(cleanedOutput, showFullOutput);
+
+  return (
+    <div className="mt-1.5 mb-2 min-w-0 space-y-1.5">
+      {hasDiff && (
+        <div className="pd-mini-diff py-1">
+          {detail.diffHunks!.map((hunk, hIdx) => (
+            <div key={hIdx} className={hIdx > 0 ? 'mt-1 border-t border-[var(--border)] pt-1' : ''}>
+              {showMultiFileHeaders && hunk.file && (
+                <div className="px-2.5 py-0.5 text-[10px] font-semibold text-[var(--secondary)]">
+                  {hunk.file}
+                </div>
+              )}
+              {hunk.removed.map((line, lIdx) => (
+                <div key={`r_${lIdx}`} className="pd-diff-line pd-diff-del">
+                  - {line}
+                </div>
+              ))}
+              {hunk.added.map((line, lIdx) => (
+                <div key={`a_${lIdx}`} className="pd-diff-line pd-diff-add">
+                  + {line}
+                </div>
+              ))}
+              {hunk.truncated && (
+                <div className="px-2.5 py-0.5 text-[10px] text-[var(--secondary)]">…更多变更已折叠</div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {detail.command && (
+        <div className="min-w-0 space-y-1">
+          <pre className="pd-term-box pd-term-box-inline p-2.5 whitespace-pre-wrap break-words">
+            <span className="text-[var(--accent)]">$ </span>
+            <span>{detail.command}</span>
+            {cleanedOutput && (
+              <>
+                {'\n'}
+                <span
+                  style={{
+                    color: tool.isError ? 'var(--danger)' : 'var(--code-block-fg)',
+                    opacity: tool.isError ? 1 : 0.86,
+                  }}
+                >
+                  {cmdOutClamp.display}
+                </span>
+              </>
+            )}
+          </pre>
+          {(cmdOutClamp.truncated || (showFullOutput && cmdOutClamp.totalLines > MAX_INLINE_LINES)) && (
+            <button
+              type="button"
+              onClick={() => setShowFullOutput((v) => !v)}
+              className="px-1 py-0.5 font-mono text-[10.5px] text-[var(--accent)] active:opacity-75"
+            >
+              {showFullOutput ? '收起输出' : `展开全部输出（共 ${cmdOutClamp.totalLines} 行）`}
+            </button>
+          )}
+        </div>
+      )}
+
+      {!hasDiff && !detail.command && (detail.cleanParams || cleanedOutput) && (
+        <div className="min-w-0 space-y-1">
+          <pre
+            className="pd-term-box pd-term-box-inline p-2.5 whitespace-pre-wrap break-words"
+            style={{ color: tool.isError ? 'var(--danger)' : undefined }}
+          >
+            {genericClamp.display}
+          </pre>
+          {(genericClamp.truncated || (showFullOutput && genericClamp.totalLines > MAX_INLINE_LINES)) && (
+            <button
+              type="button"
+              onClick={() => setShowFullOutput((v) => !v)}
+              className="px-1 py-0.5 font-mono text-[10.5px] text-[var(--accent)] active:opacity-75"
+            >
+              {showFullOutput ? '收起输出' : `展开全部输出（共 ${genericClamp.totalLines} 行）`}
+            </button>
+          )}
+        </div>
+      )}
+
+      {hasDiff && tool.isError && cleanedOutput && (
+        <div className="min-w-0 space-y-1">
+          <pre
+            className="pd-term-box pd-term-box-inline p-2 whitespace-pre-wrap break-words"
+            style={{ color: 'var(--danger)' }}
+          >
+            {diffErrClamp.display}
+          </pre>
+          {(diffErrClamp.truncated || (showFullOutput && diffErrClamp.totalLines > MAX_INLINE_LINES)) && (
+            <button
+              type="button"
+              onClick={() => setShowFullOutput((v) => !v)}
+              className="px-1 py-0.5 font-mono text-[10.5px] text-[var(--accent)] active:opacity-75"
+            >
+              {showFullOutput ? '收起输出' : `展开全部输出（共 ${diffErrClamp.totalLines} 行）`}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ToolTraceRow({
+  tool,
+  defaultOpen = false,
+}: {
+  tool: ToolCallBlock;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const detail = describeToolCall(tool);
+  const isRunning = tool.status === 'running';
+  const isError = tool.status === 'error' || Boolean(tool.isError);
+
+  const canExpand = Boolean(
+    (detail.diffHunks && detail.diffHunks.length > 0) ||
+      detail.command ||
+      detail.cleanParams ||
+      (tool.output && tool.output.trim()),
+  );
+
+  return (
+    <div className="min-w-0">
+      <div
+        role={canExpand ? 'button' : undefined}
+        tabIndex={canExpand ? 0 : undefined}
+        onClick={() => canExpand && setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (!canExpand) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setOpen((v) => !v);
+          }
+        }}
+        className={`flex min-h-[26px] w-full min-w-0 items-center gap-2 py-0.5 text-left ${
+          canExpand ? 'cursor-pointer active:opacity-70' : ''
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${isRunning ? 'animate-pulse' : ''}`}
+          style={{
+            backgroundColor: isError
+              ? 'var(--danger)'
+              : isRunning
+                ? 'var(--accent)'
+                : 'var(--tertiary)',
+          }}
+        />
+        <span
+          className="shrink-0 text-[11.5px] font-medium"
+          style={{
+            color: isError
+              ? 'var(--danger)'
+              : isRunning
+                ? 'var(--accent)'
+                : 'var(--secondary)',
+          }}
+        >
+          {detail.verb}
+        </span>
+        {detail.target && (
+          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-[var(--content)]">
+            {detail.target}
+          </span>
+        )}
+        <DiffStatsInline stats={detail.diffStats} />
+        {canExpand &&
+          (open ? (
+            <ChevronDown className="ml-auto h-3 w-3 shrink-0 text-[var(--secondary)] opacity-60" />
+          ) : (
+            <ChevronRight className="ml-auto h-3 w-3 shrink-0 text-[var(--secondary)] opacity-50" />
+          ))}
+      </div>
+      {open && canExpand && <ToolDetailDrawer tool={tool} detail={detail} />}
+    </div>
+  );
+}
+
+function ThinkingTraceRow({
+  text,
+  streaming,
+  thinkingMode,
+}: {
+  text: string;
+  streaming: boolean;
+  thinkingMode: ThinkingDisplayMode;
+}) {
+  const [open, setOpen] = useState(thinkingMode === 'expanded');
+  const [showFullThinking, setShowFullThinking] = useState(false);
+
+  useEffect(() => {
+    if (thinkingMode === 'expanded') setOpen(true);
+    else if (thinkingMode === 'collapsed') setOpen(false);
+  }, [thinkingMode]);
+
+  const cleaned = sanitizeDisplayText(text).trim();
+  const preview = firstLinePreview(cleaned, 48);
+  const thinkingClamp = clampInlineBlock(cleaned, showFullThinking);
+
+  return (
+    <div className="min-w-0">
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setOpen((v) => !v);
+          }
+        }}
+        className="flex min-h-[26px] w-full min-w-0 cursor-pointer items-center gap-2 py-0.5 text-left active:opacity-70"
+      >
+        <span
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${streaming ? 'animate-pulse' : ''}`}
+          style={{ backgroundColor: streaming ? 'var(--warm)' : 'var(--tertiary)' }}
+        />
+        <span
+          className="shrink-0 text-[11.5px] font-medium"
+          style={{ color: streaming ? 'var(--warm)' : 'var(--secondary)' }}
+        >
+          {streaming ? '思考中' : '思考'}
+        </span>
+        {!open && preview && (
+          <span className="min-w-0 flex-1 truncate text-[11.5px] text-[var(--secondary)] opacity-75">
+            {preview}
+          </span>
+        )}
+        {open ? (
+          <ChevronDown className="ml-auto h-3 w-3 shrink-0 text-[var(--secondary)] opacity-60" />
+        ) : (
+          <ChevronRight className="ml-auto h-3 w-3 shrink-0 text-[var(--secondary)] opacity-50" />
+        )}
+      </div>
+      {(open || streaming) && (
+        <div className="min-w-0">
+          <div
+            className={`pt-0.5 pb-1.5 text-[12px] leading-relaxed whitespace-pre-wrap break-words text-[var(--secondary)] ${
+              open ? '' : 'overflow-hidden line-clamp-2 opacity-80'
+            }`}
+          >
+            {open ? thinkingClamp.display : cleaned}
+          </div>
+          {open && (thinkingClamp.truncated || (showFullThinking && thinkingClamp.totalLines > MAX_INLINE_LINES)) && (
+            <button
+              type="button"
+              onClick={() => setShowFullThinking((v) => !v)}
+              className="pb-1 font-mono text-[10.5px] text-[var(--accent)] active:opacity-75"
+            >
+              {showFullThinking ? '收起思考' : '展开全部思考'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const STREAM_WINDOW_ITEMS = 5;
+
+function ActivityTraceBlock({
+  items,
+  isStreamingBlock,
+  hasProseInTurn,
+  thinkingMode,
+}: {
+  items: TurnActivityItem[];
+  isStreamingBlock: boolean;
+  hasProseInTurn: boolean;
+  thinkingMode: ThinkingDisplayMode;
+}) {
+  const summary = summarizeActivityBlock(items);
+  const keepOpenWithoutProse = !hasProseInTurn && summary.toolCount > 0;
+  const shouldAutoOpen =
+    thinkingMode === 'expanded' ||
+    isStreamingBlock ||
+    summary.hasRunning ||
+    summary.hasError ||
+    keepOpenWithoutProse;
+
+  const [expanded, setExpanded] = useState(shouldAutoOpen);
+  const [showAllStreaming, setShowAllStreaming] = useState(false);
+  const [showFullPureThinking, setShowFullPureThinking] = useState(false);
+
+  useEffect(() => {
+    if (thinkingMode === 'expanded') {
+      setExpanded(true);
+    } else if (thinkingMode === 'collapsed' && !isStreamingBlock && !summary.hasRunning) {
+      setExpanded(false);
+    } else if (isStreamingBlock || summary.hasRunning || summary.hasError || keepOpenWithoutProse) {
+      setExpanded(true);
+    } else {
+      // Settle completed error-free trace into a calm 1-line summary once prose arrives
+      setExpanded(false);
+    }
+  }, [thinkingMode, isStreamingBlock, summary.hasRunning, summary.hasError, keepOpenWithoutProse]);
+
+  // Case 1: Pure single thinking step with zero tools -> ultra-quiet inline toggle
+  if (summary.toolCount === 0 && items.length === 1 && items[0]?.kind === 'thinking') {
+    const onlyThinking = items[0];
+    const cleaned = sanitizeDisplayText(onlyThinking.text).trim();
+    const preview = firstLinePreview(cleaned, 46);
+    const pureClamp = clampInlineBlock(cleaned, showFullPureThinking);
+
+    return (
+      <div className="min-w-0 py-0.5">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="inline-flex max-w-full items-center gap-1.5 py-0.5 text-left text-[12px] text-[var(--secondary)] active:opacity-70"
+        >
+          {expanded ? (
+            <ChevronDown className="h-3 w-3 shrink-0 opacity-65" />
+          ) : (
+            <ChevronRight className="h-3 w-3 shrink-0 opacity-65" />
+          )}
+          <span
+            className="shrink-0 font-medium"
+            style={{ color: isStreamingBlock ? 'var(--warm)' : 'var(--secondary)' }}
+          >
+            {isStreamingBlock ? '思考中…' : '已思考'}
+          </span>
+          {!expanded && preview && (
+            <span className="truncate opacity-70">{preview}</span>
+          )}
+        </button>
+        {expanded && (
+          <div className="pd-trace-rail mt-1 min-w-0 py-0.5 text-[12px] leading-relaxed whitespace-pre-wrap break-words text-[var(--secondary)]">
+            {pureClamp.display}
+            {(pureClamp.truncated || (showFullPureThinking && pureClamp.totalLines > MAX_INLINE_LINES)) && (
+              <div className="mt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowFullPureThinking((v) => !v)}
+                  className="font-mono text-[10.5px] text-[var(--accent)] active:opacity-75"
+                >
+                  {showFullPureThinking ? '收起思考' : '展开全部思考'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Case 2: Single tool with zero thinking -> 1-tap inline row directly, no double-expand
+  if (summary.toolCount === 1 && summary.thinkingCount === 0 && items[0]?.kind === 'tool') {
+    return (
+      <div className="py-0.5">
+        <ToolTraceRow tool={items[0].tool} defaultOpen={false} />
+      </div>
+    );
+  }
+
+  // Case 3: Collapsed multi-step trace (or 1 tool + thinking) -> single borderless quiet line
+  if (!expanded) {
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setExpanded(true)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setExpanded(true);
+          }
+        }}
+        className="flex min-h-[28px] w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-[12px] text-[var(--secondary)] active:opacity-70"
+      >
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-65" />
+        <span className="shrink-0 font-medium text-[var(--secondary)]">
+          {summary.headline}
+        </span>
+        {summary.targetsPreview && (
+          <span className="min-w-0 truncate font-mono text-[11.5px] opacity-80">
+            {summary.targetsPreview}
+          </span>
+        )}
+        {summary.singleTool && <DiffStatsInline stats={summary.singleTool.diffStats} />}
+      </div>
+    );
+  }
+
+  // Always cap large tool runs to the latest 5 steps by default so tool calls never flood the whole screen
+  const hiddenSteps =
+    !showAllStreaming && items.length > STREAM_WINDOW_ITEMS
+      ? items.length - STREAM_WINDOW_ITEMS
+      : 0;
+  const visibleItems = hiddenSteps > 0 ? items.slice(hiddenSteps) : items;
+
+  return (
+    <div className="min-w-0 py-0.5">
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setExpanded(false)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setExpanded(false);
+          }
+        }}
+        className="mb-1 inline-flex max-w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-[12px] text-[var(--secondary)] active:opacity-70"
+      >
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-65" />
+        <span className="font-medium">
+          {isStreamingBlock ? `执行中 · ${summary.headline}` : summary.hasError ? '执行出现异常' : summary.headline}
+        </span>
+        {summary.targetsPreview && (
+          <span className="truncate font-mono text-[11px] opacity-75">
+            {summary.targetsPreview}
+          </span>
+        )}
+      </div>
+      <div className="pd-trace-rail min-w-0 space-y-0.5">
+        {hiddenSteps > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowAllStreaming(true)}
+            className="py-0.5 text-left font-mono text-[11px] text-[var(--accent)] active:opacity-75"
+          >
+            … 展开更早 {hiddenSteps} 步（共 {items.length} 步）
+          </button>
+        )}
+        {showAllStreaming && items.length > STREAM_WINDOW_ITEMS && (
+          <button
+            type="button"
+            onClick={() => setShowAllStreaming(false)}
+            className="py-0.5 text-left font-mono text-[11px] text-[var(--secondary)] active:text-[var(--accent)]"
+          >
+            收起为最近 {STREAM_WINDOW_ITEMS} 步
+          </button>
+        )}
+        {visibleItems.map((entry, idx) => {
+          const isLastItem = idx === visibleItems.length - 1;
+          if (entry.kind === 'thinking') {
+            return (
+              <ThinkingTraceRow
+                key={entry.id}
+                text={entry.text}
+                streaming={isStreamingBlock && isLastItem}
+                thinkingMode={thinkingMode}
+              />
+            );
+          }
+          return (
+            <ToolTraceRow
+              key={entry.id}
+              tool={entry.tool}
+              defaultOpen={false}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const TurnCard = memo(function TurnCard({
+  turn,
+  isLatestTurn,
+  thinkingMode,
+  isActiveStream,
+}: {
+  turn: TurnTimelineItem;
+  isLatestTurn: boolean;
+  thinkingMode: ThinkingDisplayMode;
+  isActiveStream: boolean;
+}) {
+  const [copiedTurn, setCopiedTurn] = useState(false);
+  const isStreaming = turn.status === 'streaming' && isActiveStream;
+  const copyableText = turn.steps
+    .filter((s): s is Extract<AssistantStep, { kind: 'text' }> => s.kind === 'text')
+    .map((s) => s.text.trim())
+    .filter(Boolean)
+    .join('\n\n');
+  const mergedUsage =
+    turn.usage || turn.model
+      ? {
+          ...turn.usage,
+          model: turn.usage?.model ?? turn.model,
+        }
+      : undefined;
+  const metricsLabel = formatUsageCompact(mergedUsage, turn.durationMs);
+  const metricsTooltip = formatUsageTooltip(mergedUsage);
+  const blocks = buildTurnBlocks(turn.steps);
+  const hasProseInTurn = blocks.some((b) => b.kind === 'text');
+
+  const showFooter =
+    !isStreaming &&
+    Boolean(
+      copyableText ||
+        metricsLabel ||
+        turn.status === 'aborted' ||
+        turn.status === 'error',
+    );
+
+  return (
+    <div className="min-w-0 space-y-2">
+      <div className="min-w-0 space-y-2.5">
+        {blocks.map((block, idx) => {
+          const isTrailingBlock = idx === blocks.length - 1;
+          if (block.kind === 'activity') {
+            return (
+              <ActivityTraceBlock
+                key={block.id}
+                items={block.items}
+                isStreamingBlock={isStreaming && isLatestTurn && isTrailingBlock}
+                hasProseInTurn={hasProseInTurn}
+                thinkingMode={thinkingMode}
+              />
+            );
+          }
+          if (block.kind === 'note') {
+            return (
+              <div
+                key={block.id}
+                className="rounded-lg px-2.5 py-1.5 text-xs"
+                style={{
+                  backgroundColor:
+                    block.level === 'error'
+                      ? 'var(--danger-soft)'
+                      : block.level === 'warn'
+                        ? 'var(--warn-soft)'
+                        : 'var(--code-bg)',
+                  color:
+                    block.level === 'error'
+                      ? 'var(--danger)'
+                      : block.level === 'warn'
+                        ? 'var(--warn)'
+                        : 'var(--secondary)',
+                }}
+              >
+                {sanitizeDisplayText(block.text)}
+              </div>
+            );
+          }
+          return <MarkdownView key={block.id} text={sanitizeDisplayText(block.text)} />;
+        })}
+
+        {isStreaming && blocks.length === 0 && (
+          <div className="flex items-center gap-2 py-1 text-xs text-[var(--secondary)]">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+            <span>思考中…</span>
+          </div>
+        )}
+
+        {turn.error && (
+          <div
+            className="flex items-start gap-2 rounded-lg px-2.5 py-2 text-xs"
+            style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
+          >
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span className="break-all">{sanitizeDisplayText(turn.error)}</span>
+          </div>
+        )}
+      </div>
+
+      {showFooter && (
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] text-[var(--secondary)] opacity-75">
+          {turn.status === 'aborted' && <span className="text-[var(--warn)]">已中断</span>}
+          {turn.status === 'error' && !turn.error && (
+            <span className="text-[var(--danger)]">执行失败</span>
+          )}
+          {metricsLabel && (
+            <span
+              className="min-w-0 truncate font-mono text-[10.5px] tabular-nums"
+              title={metricsTooltip || undefined}
+            >
+              {metricsLabel}
+            </span>
+          )}
+          {copyableText && (
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard
+                  ?.writeText(copyableText)
+                  .then(() => {
+                    setCopiedTurn(true);
+                    setTimeout(() => setCopiedTurn(false), 1400);
+                  })
+                  .catch(() => {});
+              }}
+              className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-[var(--secondary)] active:text-[var(--accent)]"
+              title="复制回复"
+            >
+              {copiedTurn ? (
+                <>
+                  <Check className="h-3 w-3 text-[var(--ok)]" />
+                  <span className="text-[var(--ok)]">已复制</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  <span>复制</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const INITIAL_VISIBLE_ITEMS = 28;
+
+export function TimelineView({
+  items,
+  emptyTitle = '还没有消息',
+  emptySubtitle = '输入指令开始对话',
+  thinkingMode = 'auto',
+  isActiveStream = true,
+}: TimelineViewProps) {
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_ITEMS);
+
+  useEffect(() => {
+    if (items.length <= INITIAL_VISIBLE_ITEMS && visibleCount !== INITIAL_VISIBLE_ITEMS) {
+      setVisibleCount(INITIAL_VISIBLE_ITEMS);
+    }
+  }, [items.length, visibleCount]);
+
+  if (items.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-16 text-center">
+        <div className="font-head text-base font-medium text-[var(--secondary)]">{emptyTitle}</div>
+        <div className="mt-1 text-xs text-[var(--secondary)] opacity-80">{emptySubtitle}</div>
+      </div>
+    );
+  }
+
+  let lastTurnId = '';
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const it = items[i];
+    if (it && it.kind === 'turn') {
+      lastTurnId = it.turnId;
+      break;
+    }
+  }
+
+  const hiddenCount = Math.max(0, items.length - visibleCount);
+  const renderedItems = hiddenCount > 0 ? items.slice(hiddenCount) : items;
+
+  return (
+    <div className="min-w-0 w-full space-y-5">
+      {hiddenCount > 0 && (
+        <div className="flex items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((c) => c + 30)}
+            className="rounded-full border border-[var(--border)] bg-[var(--entry)] px-3 py-1 text-[11px] text-[var(--secondary)] active:text-[var(--accent)]"
+          >
+            加载更早 {hiddenCount} 条记录
+          </button>
+          {hiddenCount > 30 && (
+            <button
+              type="button"
+              onClick={() => setVisibleCount(items.length)}
+              className="rounded-full px-2.5 py-1 text-[11px] text-[var(--accent)]"
+            >
+              全部
+            </button>
+          )}
+        </div>
+      )}
+      {renderedItems.map((item) => {
+        if (item.kind === 'user') {
+          return (
+            <div key={`u_${item.seq}`} className="flex justify-end">
+              <div className="pd-user-bubble max-w-[86%] px-3.5 py-2 text-[14.5px] leading-relaxed">
+                <div className="whitespace-pre-wrap break-words">{item.text}</div>
+                {item.attachments && item.attachments.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {item.attachments.map((att, i) => (
+                      <span
+                        key={`${att.path}_${i}`}
+                        className="inline-flex items-center gap-1 rounded-md bg-[var(--entry)] px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]"
+                      >
+                        {att.mimeType.startsWith('image/') ? (
+                          <ImageIcon className="h-3 w-3" />
+                        ) : (
+                          <FileText className="h-3 w-3" />
+                        )}
+                        <span className="max-w-[140px] truncate">{att.name}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        if (item.kind === 'system') {
+          return (
+            <div
+              key={`s_${item.seq}`}
+              className="py-0.5 text-center text-[11.5px]"
+              style={{
+                color:
+                  item.level === 'error'
+                    ? 'var(--danger)'
+                    : item.level === 'warn'
+                      ? 'var(--warn)'
+                      : 'var(--secondary)',
+              }}
+            >
+              {item.text}
+            </div>
+          );
+        }
+
+        return (
+          <TurnCard
+            key={item.turnId}
+            turn={item}
+            isLatestTurn={item.turnId === lastTurnId}
+            thinkingMode={thinkingMode}
+            isActiveStream={isActiveStream}
+          />
+        );
+      })}
+    </div>
+  );
+}

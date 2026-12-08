@@ -1,0 +1,617 @@
+import { Capacitor } from '@capacitor/core';
+import type {
+  AgentEngine,
+  AttachmentRef,
+  ChatEvent,
+  ChatSession,
+  CreateSessionRequest,
+  FileEntry,
+  GitStatusResponse,
+  HerdrScreenResponse,
+  HerdrStatus,
+  HotSwitchResponse,
+  NativeSessionEntry,
+  NotifyConfig,
+  PairingInfo,
+  RemoteGpuResponse,
+  SendPromptRequest,
+  ServerInfo,
+  Snippet,
+  SnippetRunResult,
+  SpawnHerdrAgentRequest,
+  SpawnHerdrAgentResponse,
+  SpawnHerdrShellRequest,
+  SpawnHerdrShellResponse,
+  UpdateSessionRequest,
+  UsageConfig,
+  UsageDashboardResponse,
+} from '@pocket-deck/shared';
+import { normalizeBaseUrl } from './storage';
+
+export interface ParsedPairing {
+  baseUrl: string;
+  token: string;
+  name?: string;
+  tailscaleIp?: string;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  version?: string;
+  hostname?: string;
+  alias?: string;
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly path: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+function extractTailscaleIp(urlStr: string): string | undefined {
+  try {
+    const u = new URL(urlStr);
+    if (/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(u.hostname)) {
+      return u.hostname;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function parseSafeHttpBaseUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  // Reject non-http(s) URI schemes (e.g. javascript:, ftp:, data:, file:) while allowing host:port
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d+(?:\/|$))/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+    return null;
+  }
+  const normalized = normalizeBaseUrl(trimmed);
+  try {
+    const parsed = new URL(normalized);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return null;
+    }
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+
+export function parsePairingUri(rawInput: string): ParsedPairing | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  // Support JSON payload paste
+  if (trimmed.startsWith('{')) {
+    try {
+      const obj = JSON.parse(trimmed) as Record<string, unknown>;
+      const rawUrl = typeof obj.url === 'string' ? obj.url : typeof obj.baseUrl === 'string' ? obj.baseUrl : '';
+      const token = typeof obj.token === 'string' ? obj.token.trim() : '';
+      const name = typeof obj.name === 'string' ? obj.name.trim() : undefined;
+      if (rawUrl && token) {
+        const baseUrl = parseSafeHttpBaseUrl(rawUrl);
+        if (!baseUrl) return null;
+        return { baseUrl, token, name, tailscaleIp: extractTailscaleIp(baseUrl) };
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  // Support pocketdeck://pair?url=...&token=...&name=...
+  if (/^pocketdeck:\/\//i.test(trimmed)) {
+    try {
+      // Normalize custom scheme for URL parser
+      const normalized = trimmed.replace(/^pocketdeck:\/\//i, 'https://pocketdeck.local/');
+      const parsed = new URL(normalized);
+      const rawUrl = parsed.searchParams.get('url') ?? parsed.searchParams.get('baseUrl') ?? '';
+      const token = (parsed.searchParams.get('token') ?? '').trim();
+      const name = parsed.searchParams.get('name')?.trim() || undefined;
+      if (!rawUrl || !token) return null;
+      const baseUrl = parseSafeHttpBaseUrl(rawUrl);
+      if (!baseUrl) return null;
+      return { baseUrl, token, name, tailscaleIp: extractTailscaleIp(baseUrl) };
+    } catch {
+      return null;
+    }
+  }
+
+  // Support direct http(s) URL with ?token=...
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const token = (parsed.searchParams.get('token') ?? '').trim();
+      if (!token) return null;
+      const name = parsed.searchParams.get('name')?.trim() || parsed.hostname;
+      const baseUrl = `${parsed.protocol}//${parsed.host}`;
+      return { baseUrl, token, name, tailscaleIp: extractTailscaleIp(baseUrl) };
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+export function detectSameOriginBaseUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  if (Capacitor.isNativePlatform()) return null;
+  const { protocol, origin } = window.location;
+  if (protocol !== 'http:' && protocol !== 'https:') return null;
+  if (!origin || origin === 'null') return null;
+  return normalizeBaseUrl(origin);
+}
+
+export async function probeHealth(
+  baseUrl: string,
+  timeoutMs = 3000,
+): Promise<(HealthResponse & { latencyMs: number }) | null> {
+  const cleanBase = normalizeBaseUrl(baseUrl);
+  if (!cleanBase) return null;
+  const started = performance.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${cleanBase}/api/health`, {
+      method: 'GET',
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as HealthResponse;
+    if (!data?.ok) return null;
+    return {
+      ...data,
+      latencyMs: Math.max(1, Math.round(performance.now() - started)),
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+export class PocketDeckApi {
+  readonly baseUrl: string;
+  readonly token: string;
+
+  constructor(baseUrl: string, token: string) {
+    this.baseUrl = normalizeBaseUrl(baseUrl);
+    this.token = token.trim();
+  }
+
+  private async request<T>(
+    path: string,
+    init: RequestInit & { timeoutMs?: number; skipAuth?: boolean; retries?: number } = {},
+  ): Promise<T> {
+    const { timeoutMs = 15000, skipAuth = false, retries, headers: rawHeaders, ...rest } = init;
+    const method = (rest.method ?? 'GET').toUpperCase();
+    const maxRetries = retries ?? (method === 'GET' && !rest.body ? 1 : 0);
+
+    const headers = new Headers(rawHeaders);
+    if (!skipAuth && this.token) {
+      headers.set('Authorization', `Bearer ${this.token}`);
+    }
+    if (rest.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+
+    let lastError: ApiError | null = null;
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      if (attempt > 0) {
+        await new Promise((r) => setTimeout(r, 350 * attempt));
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+      try {
+        const res = await fetch(`${this.baseUrl}${path}`, {
+          ...rest,
+          headers,
+          signal: controller.signal,
+        });
+
+        const text = await res.text();
+        let json: unknown = undefined;
+        if (text) {
+          try {
+            json = JSON.parse(text);
+          } catch {
+            json = undefined;
+          }
+        }
+
+        if (!res.ok) {
+          const msg =
+            (json && typeof json === 'object' && 'error' in json && typeof (json as { error: unknown }).error === 'string'
+              ? (json as { error: string }).error
+              : undefined) ||
+            (res.status === 401
+              ? '认证失败：Bearer Token 无效'
+              : `请求失败 (${res.status})`);
+          const apiErr = new ApiError(msg, res.status, path);
+          const isTransientGateway = res.status === 502 || res.status === 503 || res.status === 504;
+          if (isTransientGateway && attempt < maxRetries) {
+            lastError = apiErr;
+            continue;
+          }
+          throw apiErr;
+        }
+
+        return (json as T) ?? ({} as T);
+      } catch (err) {
+        if (err instanceof ApiError) {
+          throw err;
+        }
+        const wrapped =
+          err instanceof Error && err.name === 'AbortError'
+            ? new ApiError('请求超时，请检查网络连接', 408, path)
+            : new ApiError(
+                err instanceof Error ? `网络不可达: ${err.message}` : '网络请求失败',
+                0,
+                path,
+              );
+        if (attempt < maxRetries) {
+          lastError = wrapped;
+          continue;
+        }
+        throw wrapped;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    throw lastError ?? new ApiError('网络请求失败', 0, path);
+  }
+
+  buildWsUrl(path: string, params: Record<string, string | number | undefined> = {}): string {
+    const wsBase = this.baseUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
+    const url = new URL(`${wsBase}${path}`);
+    if (this.token) {
+      url.searchParams.set('token', this.token);
+    }
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== '') {
+        url.searchParams.set(k, String(v));
+      }
+    }
+    return url.toString();
+  }
+
+  getRawFileUrl(cwd: string, rel: string, rawUrlFromApi?: string): string {
+    if (rawUrlFromApi) {
+      const full = rawUrlFromApi.startsWith('http') ? rawUrlFromApi : `${this.baseUrl}${rawUrlFromApi}`;
+      const u = new URL(full);
+      if (this.token && !u.searchParams.has('token')) {
+        u.searchParams.set('token', this.token);
+      }
+      return u.toString();
+    }
+    const u = new URL(`${this.baseUrl}/api/files/raw`);
+    u.searchParams.set('cwd', cwd);
+    u.searchParams.set('rel', rel);
+    if (this.token) {
+      u.searchParams.set('token', this.token);
+    }
+    return u.toString();
+  }
+
+  async health(): Promise<HealthResponse & { latencyMs: number }> {
+    const started = performance.now();
+    const res = await this.request<HealthResponse>('/api/health', { skipAuth: true, timeoutMs: 4000 });
+    return {
+      ...res,
+      latencyMs: Math.max(1, Math.round(performance.now() - started)),
+    };
+  }
+
+  getInfo(fresh = false): Promise<ServerInfo> {
+    return this.request<ServerInfo>(fresh ? '/api/info?fresh=1' : '/api/info');
+  }
+
+  getPairing(): Promise<PairingInfo> {
+    return this.request<PairingInfo>('/api/pairing');
+  }
+
+  async listSessions(): Promise<ChatSession[]> {
+    const res = await this.request<{ sessions: ChatSession[] }>('/api/sessions');
+    return res.sessions ?? [];
+  }
+
+  async createSession(req: CreateSessionRequest): Promise<ChatSession> {
+    const res = await this.request<{ session: ChatSession }>('/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+    return res.session;
+  }
+
+  async updateSession(id: string, req: UpdateSessionRequest): Promise<ChatSession> {
+    const res = await this.request<{ session: ChatSession }>(`/api/sessions/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(req),
+    });
+    return res.session;
+  }
+
+  deleteSession(id: string): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getSessionEvents(id: string, afterSeq = 0): Promise<{ session: ChatSession; events: ChatEvent[] }> {
+    return this.request<{ session: ChatSession; events: ChatEvent[] }>(
+      `/api/sessions/${encodeURIComponent(id)}/events?afterSeq=${afterSeq}`,
+    );
+  }
+
+  sendPrompt(id: string, req: SendPromptRequest): Promise<{ turnId: string; session: ChatSession }> {
+    return this.request<{ turnId: string; session: ChatSession }>(
+      `/api/sessions/${encodeURIComponent(id)}/prompt`,
+      {
+        method: 'POST',
+        body: JSON.stringify(req),
+      },
+    );
+  }
+
+  abortSession(id: string): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(id)}/abort`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  }
+
+  handoffTmux(id: string): Promise<HotSwitchResponse> {
+    return this.request<HotSwitchResponse>(`/api/sessions/${encodeURIComponent(id)}/handoff-tmux`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  }
+
+  async listNativeSessions(limit = 40): Promise<NativeSessionEntry[]> {
+    const res = await this.request<{ sessions: NativeSessionEntry[] }>(`/api/native-sessions?limit=${limit}`);
+    return res.sessions ?? [];
+  }
+
+  importNativeSession(req: {
+    engine: Exclude<AgentEngine, 'shell'>;
+    nativeSessionId: string;
+    cwd?: string;
+    title?: string;
+  }): Promise<{ session: ChatSession; importedEvents: number }> {
+    return this.request<{ session: ChatSession; importedEvents: number }>('/api/native-sessions/import', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  }
+
+  getHerdrStatus(): Promise<HerdrStatus> {
+    return this.request<HerdrStatus>('/api/herdr/status');
+  }
+
+  getHerdrTranscript(
+    target: string,
+    opts: { engine?: string; nativeSessionId?: string; afterSeq?: number } = {},
+  ): Promise<{ events: ChatEvent[]; fallbackText?: string }> {
+    const qs = new URLSearchParams();
+    if (opts.engine) qs.set('engine', opts.engine);
+    if (opts.nativeSessionId) qs.set('nativeSessionId', opts.nativeSessionId);
+    qs.set('afterSeq', String(opts.afterSeq ?? 0));
+    return this.request<{ events: ChatEvent[]; fallbackText?: string }>(
+      `/api/herdr/agents/${encodeURIComponent(target)}/transcript?${qs.toString()}`,
+    );
+  }
+
+  sendHerdrPrompt(
+    target: string,
+    req: { text: string; attachments?: AttachmentRef[] },
+  ): Promise<{ ok: boolean; output?: string; error?: string }> {
+    return this.request<{ ok: boolean; output?: string; error?: string }>(
+      `/api/herdr/agents/${encodeURIComponent(target)}/prompt`,
+      {
+        method: 'POST',
+        body: JSON.stringify(req),
+      },
+    );
+  }
+
+  sendHerdrKeys(
+    target: string,
+    keys: string[],
+  ): Promise<{ ok: boolean; output?: string; error?: string }> {
+    return this.request<{ ok: boolean; output?: string; error?: string }>(
+      `/api/herdr/agents/${encodeURIComponent(target)}/keys`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ keys }),
+      },
+    );
+  }
+
+  getHerdrScreen(
+    target: string,
+    lines = 28,
+    source: 'visible' | 'recent' = 'visible',
+  ): Promise<HerdrScreenResponse> {
+    const qs = new URLSearchParams({ lines: String(lines), source });
+    return this.request<HerdrScreenResponse>(
+      `/api/herdr/agents/${encodeURIComponent(target)}/screen?${qs.toString()}`,
+      { timeoutMs: 8000 },
+    );
+  }
+
+  spawnHerdrAgent(req: SpawnHerdrAgentRequest): Promise<SpawnHerdrAgentResponse> {
+    return this.request<SpawnHerdrAgentResponse>('/api/herdr/agents/spawn', {
+      method: 'POST',
+      timeoutMs: 45000,
+      body: JSON.stringify(req),
+    });
+  }
+
+  spawnHerdrShell(req: SpawnHerdrShellRequest): Promise<SpawnHerdrShellResponse> {
+    return this.request<SpawnHerdrShellResponse>('/api/herdr/shells/spawn', {
+      method: 'POST',
+      timeoutMs: 12000,
+      body: JSON.stringify(req),
+    });
+  }
+
+  closeHerdrPane(paneId: string): Promise<{ ok: boolean; error?: string }> {
+    return this.request<{ ok: boolean; error?: string }>(
+      `/api/herdr/panes/${encodeURIComponent(paneId)}/close`,
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      },
+    );
+  }
+
+  getRemoteSshGpu(alias: string, fresh = false): Promise<RemoteGpuResponse> {
+    const suffix = fresh ? '?fresh=1' : '';
+    return this.request<RemoteGpuResponse>(`/api/ssh/${encodeURIComponent(alias)}/gpu${suffix}`, {
+      timeoutMs: 12000,
+    });
+  }
+
+  getGitStatus(cwd: string): Promise<GitStatusResponse> {
+    const qs = new URLSearchParams({ cwd });
+    return this.request<GitStatusResponse>(`/api/git/status?${qs.toString()}`);
+  }
+
+  getGitDiff(cwd: string, filePath?: string): Promise<{ cwd: string; path?: string; diff: string }> {
+    const qs = new URLSearchParams({ cwd });
+    if (filePath) qs.set('path', filePath);
+    return this.request<{ cwd: string; path?: string; diff: string }>(`/api/git/diff?${qs.toString()}`);
+  }
+
+  listFiles(cwd: string, rel = ''): Promise<{ cwd: string; rel: string; entries: FileEntry[] }> {
+    const qs = new URLSearchParams({ cwd, rel });
+    return this.request<{ cwd: string; rel: string; entries: FileEntry[] }>(`/api/files?${qs.toString()}`);
+  }
+
+  getFileContent(
+    cwd: string,
+    rel: string,
+  ): Promise<{ path: string; mimeType: string; isBinary: boolean; sizeBytes: number; content?: string; rawUrl: string }> {
+    const qs = new URLSearchParams({ cwd, rel });
+    return this.request(`/api/files/content?${qs.toString()}`);
+  }
+
+  async uploadFile(cwd: string, file: File): Promise<AttachmentRef> {
+    const buf = await file.arrayBuffer();
+    const base64 = arrayBufferToBase64(buf);
+    const qs = new URLSearchParams({ cwd, filename: file.name || 'upload.bin' });
+    const res = await this.request<{ attachment: AttachmentRef }>(`/api/upload?${qs.toString()}`, {
+      method: 'POST',
+      timeoutMs: 30000,
+      body: JSON.stringify({
+        filename: file.name || 'upload.bin',
+        mimeType: file.type || 'application/octet-stream',
+        base64,
+      }),
+    });
+    return res.attachment;
+  }
+
+  async listSnippets(): Promise<Snippet[]> {
+    const res = await this.request<{ snippets?: Snippet[] } | Snippet[]>('/api/snippets');
+    if (Array.isArray(res)) return res;
+    return res.snippets ?? [];
+  }
+
+  async createSnippet(snippet: Omit<Snippet, 'id'> & { id?: string }): Promise<Snippet> {
+    const res = await this.request<{ snippet?: Snippet } & Partial<Snippet>>('/api/snippets', {
+      method: 'POST',
+      body: JSON.stringify(snippet),
+    });
+    return res.snippet ?? (res as Snippet);
+  }
+
+  deleteSnippet(id: string): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>(`/api/snippets/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  runSnippet(id: string, cwd?: string): Promise<SnippetRunResult> {
+    return this.request<SnippetRunResult>(`/api/snippets/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      timeoutMs: 30000,
+      body: JSON.stringify(cwd ? { cwd } : {}),
+    });
+  }
+
+  async getNotifyConfig(): Promise<NotifyConfig> {
+    const res = await this.request<{ notify?: NotifyConfig; config?: NotifyConfig } & Partial<NotifyConfig>>('/api/notify');
+    return (res.notify ?? res.config ?? res) as NotifyConfig;
+  }
+
+  async updateNotifyConfig(config: NotifyConfig): Promise<NotifyConfig> {
+    const res = await this.request<{ notify?: NotifyConfig; config?: NotifyConfig } & Partial<NotifyConfig>>('/api/notify', {
+      method: 'PUT',
+      body: JSON.stringify(config),
+    });
+    return (res.notify ?? res.config ?? res) as NotifyConfig;
+  }
+
+  testNotify(): Promise<{ ok?: boolean; results?: { channel: string; ok: boolean; detail: string }[] }> {
+    return this.request('/api/notify/test', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  }
+
+  changePassword(newPassword: string): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>('/api/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ newPassword }),
+    });
+  }
+
+  updateNodeAlias(alias: string): Promise<{ ok: boolean; alias: string }> {
+    return this.request<{ ok: boolean; alias: string }>('/api/node/alias', {
+      method: 'PUT',
+      body: JSON.stringify({ alias }),
+    });
+  }
+
+  getUsage(refresh = false): Promise<UsageDashboardResponse> {
+    return this.request<UsageDashboardResponse>(refresh ? '/api/usage?refresh=1' : '/api/usage', {
+      timeoutMs: 25000,
+    });
+  }
+
+  async getUsageConfig(): Promise<UsageConfig> {
+    const res = await this.request<UsageConfig & { config?: UsageConfig }>('/api/usage/config');
+    const url = res.config?.feedUrl ?? res.feedUrl;
+    return { feedUrl: typeof url === 'string' ? url : '' };
+  }
+
+  async updateUsageConfig(config: UsageConfig): Promise<UsageConfig> {
+    const res = await this.request<UsageConfig & { config?: UsageConfig }>('/api/usage/config', {
+      method: 'PUT',
+      body: JSON.stringify(config),
+    });
+    const url = res.config?.feedUrl ?? res.feedUrl;
+    return { feedUrl: typeof url === 'string' ? url : '' };
+  }
+}

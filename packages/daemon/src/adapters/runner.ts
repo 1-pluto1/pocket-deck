@@ -1,0 +1,537 @@
+import { type ChildProcess, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
+import type {
+  AgentMode,
+  AttachmentRef,
+  ChatEvent,
+  ChatEventPayload,
+  ChatSession,
+  SendPromptRequest,
+  UsageInfo,
+} from '@pocket-deck/shared';
+import type { SessionStore } from '../store.js';
+import { NdjsonStreamParser } from './parsers.js';
+
+export interface AgentRunnerHooks {
+  onEvent?: (event: ChatEvent, session: ChatSession) => void;
+  onSessionUpdate?: (session: ChatSession) => void;
+  onTurnComplete?: (
+    session: ChatSession,
+    result: {
+      status: 'completed' | 'aborted' | 'error';
+      durationMs: number;
+      preview?: string;
+      error?: string;
+    },
+  ) => void;
+}
+
+interface RunningTask {
+  turnId: string;
+  child: ChildProcess;
+  aborted: boolean;
+  killTimer?: ReturnType<typeof setTimeout>;
+}
+
+const SAFE_SHELL_ARG_RE = /^[a-zA-Z0-9._:/@-]+$/;
+
+function shellQuote(value: string): string {
+  if (SAFE_SHELL_ARG_RE.test(value)) return value;
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function isImageAttachment(att: AttachmentRef): boolean {
+  return (
+    att.mimeType.toLowerCase().startsWith('image/') ||
+    /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(att.path)
+  );
+}
+
+function formatAttachmentsBlock(attachments: AttachmentRef[]): string {
+  if (attachments.length === 0) return '';
+  const lines = attachments.map(
+    (att) => `- ${att.name} (${att.mimeType || 'application/octet-stream'}): ${att.path}`,
+  );
+  return `\n\n[Attached files]\n${lines.join('\n')}`;
+}
+
+function mapClaudePermissionMode(mode: AgentMode): string | undefined {
+  switch (mode) {
+    case 'plan':
+      return 'plan';
+    case 'accept-edits':
+      return 'acceptEdits';
+    case 'auto':
+      return 'auto';
+    default:
+      return undefined;
+  }
+}
+
+function mapAgyMode(mode: AgentMode): string | undefined {
+  switch (mode) {
+    case 'plan':
+      return 'plan';
+    case 'accept-edits':
+      return 'accept-edits';
+    case 'auto':
+      return 'auto';
+    default:
+      return undefined;
+  }
+}
+
+function mapCodexSandbox(mode: AgentMode): 'read-only' | 'workspace-write' | undefined {
+  switch (mode) {
+    case 'plan':
+      return 'read-only';
+    case 'accept-edits':
+    case 'auto':
+      return 'workspace-write';
+    default:
+      return undefined;
+  }
+}
+
+function killProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid && process.platform !== 'win32') {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch {
+      // Fall back to direct child kill
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Process already exited
+  }
+}
+
+export class AgentRunner {
+  private readonly running = new Map<string, RunningTask>();
+
+  constructor(
+    private readonly store: SessionStore,
+    private readonly hooks?: AgentRunnerHooks,
+  ) {}
+
+  isRunning(sessionId: string): boolean {
+    return this.running.has(sessionId);
+  }
+
+  private emit(sessionId: string, payload: ChatEventPayload): ChatEvent {
+    const event = this.store.appendEvent(sessionId, payload);
+    const updated = this.store.getSession(sessionId)!;
+    this.hooks?.onEvent?.(event, updated);
+    return event;
+  }
+
+  private buildSpawnSpec(
+    session: ChatSession,
+    req: SendPromptRequest,
+    mode: AgentMode,
+    model: string | undefined,
+  ): { cmd: string; args: string[]; isShell: boolean } {
+    const attachments = req.attachments ?? [];
+
+    if (session.engine === 'shell') {
+      const cmdText =
+        attachments.length > 0 && !req.text.trim()
+          ? `ls -la ${attachments.map((a) => shellQuote(a.path)).join(' ')}`
+          : req.text;
+      return {
+        cmd: '/bin/bash',
+        args: ['-lc', cmdText],
+        isShell: true,
+      };
+    }
+
+    if (session.engine === 'agy') {
+      const args = ['--print', '--output-format', 'stream-json'];
+      if (session.nativeSessionId) {
+        args.push('--conversation', session.nativeSessionId);
+      }
+      const agyMode = mapAgyMode(mode);
+      if (agyMode) {
+        args.push('--mode', agyMode);
+      }
+      if (model) {
+        args.push('--model', model);
+      }
+      const promptText = `${req.text}${formatAttachmentsBlock(attachments)}`.trim();
+      if (promptText.startsWith('-')) {
+        args.push('--');
+      }
+      args.push(promptText);
+      return { cmd: 'agy', args, isShell: false };
+    }
+
+    if (session.engine === 'claude') {
+      const args = [
+        '--print',
+        '--output-format',
+        'stream-json',
+        '--verbose',
+        '--include-partial-messages',
+      ];
+      if (session.nativeSessionId) {
+        args.push('--resume', session.nativeSessionId);
+      }
+      const permMode = mapClaudePermissionMode(mode);
+      if (permMode) {
+        args.push('--permission-mode', permMode);
+      }
+      if (model) {
+        args.push('--model', model);
+      }
+      const promptText = `${req.text}${formatAttachmentsBlock(attachments)}`.trim();
+      if (promptText.startsWith('-')) {
+        args.push('--');
+      }
+      args.push(promptText);
+      return { cmd: 'claude', args, isShell: false };
+    }
+
+    // codex
+    const imagePaths = attachments.filter(isImageAttachment).map((a) => a.path);
+    const otherAttachments = attachments.filter((a) => !isImageAttachment(a));
+    const promptText = `${req.text}${formatAttachmentsBlock(otherAttachments)}`.trim();
+    const sandbox = mapCodexSandbox(mode);
+
+    if (session.nativeSessionId) {
+      // Note: codex exec expects -s before the `resume` subcommand
+      const args = ['exec'];
+      if (sandbox) {
+        args.push('-s', sandbox);
+      }
+      args.push('resume', '--json', '--skip-git-repo-check');
+      if (model) {
+        args.push('-m', model);
+      }
+      for (const imgPath of imagePaths) {
+        args.push('-i', imgPath);
+      }
+      args.push('--', session.nativeSessionId, promptText);
+      return { cmd: 'codex', args, isShell: false };
+    }
+
+    const args = ['exec', '--json', '--skip-git-repo-check'];
+    if (sandbox) {
+      args.push('-s', sandbox);
+    }
+    if (model) {
+      args.push('-m', model);
+    }
+    for (const imgPath of imagePaths) {
+      args.push('-i', imgPath);
+    }
+    if (promptText.startsWith('-')) {
+      args.push('--');
+    }
+    args.push(promptText);
+    return { cmd: 'codex', args, isShell: false };
+  }
+
+  async runPrompt(sessionId: string, req: SendPromptRequest): Promise<{ turnId: string }> {
+    const existing = this.store.getSession(sessionId);
+    if (!existing) {
+      throw new Error(`Session not found: ${sessionId}`);
+    }
+    if (this.running.has(sessionId)) {
+      throw new Error(`Session is already running: ${sessionId}`);
+    }
+
+    const hasAttachments = Boolean(req.attachments && req.attachments.length > 0);
+    if (!req.text.trim() && !hasAttachments) {
+      throw new Error('Prompt text cannot be empty');
+    }
+
+    const effectiveMode = req.mode ?? existing.mode;
+    const effectiveModel = req.model !== undefined ? (req.model.trim() || undefined) : existing.model;
+    const updatedSession = this.store.updateSession(sessionId, {
+      mode: effectiveMode,
+      model: effectiveModel ?? '',
+      status: 'running',
+    })!;
+    this.hooks?.onSessionUpdate?.(updatedSession);
+
+    const turnId = `turn_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+    const startMs = Date.now();
+
+    this.emit(sessionId, {
+      type: 'user_message',
+      text: req.text,
+      attachments: req.attachments,
+    });
+
+    this.emit(sessionId, {
+      type: 'turn_start',
+      turnId,
+      engine: updatedSession.engine,
+      mode: effectiveMode,
+      model: effectiveModel,
+    });
+
+    const spec = this.buildSpawnSpec(updatedSession, req, effectiveMode, effectiveModel);
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      FORCE_COLOR: '0',
+      NO_COLOR: '1',
+    };
+    delete childEnv.CLAUDECODE;
+    delete childEnv.CLAUDE_CODE_ENTRYPOINT;
+
+    const child = spawn(spec.cmd, spec.args, {
+      cwd: updatedSession.cwd,
+      env: childEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+    });
+
+    const task: RunningTask = { turnId, child, aborted: false };
+    this.running.set(sessionId, task);
+
+    const parser =
+      updatedSession.engine === 'shell'
+        ? null
+        : new NdjsonStreamParser(updatedSession.engine, turnId);
+
+    let capturedSessionId = updatedSession.nativeSessionId;
+    let lastUsage: UsageInfo | undefined;
+    let firstOutputMs: number | undefined;
+    let parserError: string | undefined;
+    const stderrChunks: string[] = [];
+    let finished = false;
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
+
+    const emitParsedEvents = (events: ChatEventPayload[]) => {
+      for (const ev of events) {
+        if (
+          firstOutputMs === undefined &&
+          (ev.type === 'text_delta' || ev.type === 'thinking_delta')
+        ) {
+          firstOutputMs = Date.now();
+        }
+        this.emit(sessionId, ev);
+      }
+    };
+
+    const handleStdoutText = (text: string) => {
+      if (!text) return;
+      if (!parser) {
+        this.emit(sessionId, { type: 'text_delta', turnId, text });
+        return;
+      }
+      const parsed = parser.feedChunk(text);
+      if (parsed.nativeSessionId) maybeUpdateNativeSessionId(parsed.nativeSessionId);
+      if (parsed.usage) lastUsage = parsed.usage;
+      if (parsed.error) parserError = parsed.error;
+      emitParsedEvents(parsed.events);
+    };
+
+    const handleStderrText = (text: string) => {
+      if (!text) return;
+      if (stderrChunks.join('').length < 32 * 1024) {
+        stderrChunks.push(text);
+      }
+      if (spec.isShell) {
+        this.emit(sessionId, { type: 'text_delta', turnId, text });
+      }
+    };
+
+    const maybeUpdateNativeSessionId = (nextId: string | undefined) => {
+      if (!nextId || nextId === capturedSessionId) return;
+      capturedSessionId = nextId;
+      const latest = this.store.updateSession(sessionId, { nativeSessionId: nextId });
+      if (latest) {
+        this.hooks?.onSessionUpdate?.(latest);
+      }
+    };
+
+    const finalize = (exitCode: number | null, spawnError?: Error) => {
+      if (finished) return;
+      finished = true;
+
+      if (task.killTimer) {
+        clearTimeout(task.killTimer);
+        task.killTimer = undefined;
+      }
+      this.running.delete(sessionId);
+
+      handleStdoutText(stdoutDecoder.end());
+      handleStderrText(stderrDecoder.end());
+
+      if (parser) {
+        const flushed = parser.flush();
+        if (flushed.nativeSessionId) maybeUpdateNativeSessionId(flushed.nativeSessionId);
+        if (flushed.usage) lastUsage = flushed.usage;
+        if (flushed.error) parserError = flushed.error;
+        emitParsedEvents(flushed.events);
+      }
+
+      const stderrText = stderrChunks.join('').trim();
+      const durationMs = Math.max(0, Date.now() - startMs);
+
+      let finalUsage: UsageInfo | undefined = lastUsage ? { ...lastUsage } : undefined;
+      if (!spec.isShell && (finalUsage || firstOutputMs !== undefined)) {
+        finalUsage = finalUsage ?? {};
+        const resolvedModel = finalUsage.model || effectiveModel || updatedSession.model;
+        if (resolvedModel) {
+          finalUsage.model = resolvedModel;
+        }
+        const outTokens = finalUsage.outputTokens ?? 0;
+        if (firstOutputMs !== undefined) {
+          const ttftMs = Math.max(0, Math.min(durationMs, firstOutputMs - startMs));
+          const decodeMs = Math.max(0, durationMs - ttftMs);
+          finalUsage.ttftMs = ttftMs;
+          finalUsage.decodeMs = decodeMs;
+          if (decodeMs >= 500 && outTokens > 0) {
+            finalUsage.decodeTps = Math.round(((outTokens * 1000) / decodeMs) * 10) / 10;
+          }
+        }
+        if (durationMs >= 500 && outTokens > 0) {
+          finalUsage.effectiveTps = Math.round(((outTokens * 1000) / durationMs) * 10) / 10;
+        }
+      }
+
+      let status: 'completed' | 'aborted' | 'error';
+      let errMsg: string | undefined;
+
+      if (task.aborted) {
+        status = 'aborted';
+      } else if (spawnError) {
+        status = 'error';
+        errMsg = spawnError.message;
+      } else if (exitCode === 0 && !parserError) {
+        status = 'completed';
+      } else {
+        status = 'error';
+        errMsg = parserError || stderrText || `Process exited with code ${exitCode ?? 'null'}`;
+      }
+
+      if (status === 'error' && errMsg && !parserError) {
+        this.emit(sessionId, {
+          type: 'system_note',
+          turnId,
+          level: 'error',
+          text: errMsg,
+          nativeSessionId: capturedSessionId,
+        });
+      }
+
+      this.emit(sessionId, {
+        type: 'turn_end',
+        turnId,
+        status,
+        exitCode,
+        durationMs,
+        error: errMsg,
+        usage: finalUsage,
+        nativeSessionId: capturedSessionId,
+      });
+
+      const finalSession = this.store.updateSession(sessionId, {
+        status: status === 'error' ? 'error' : 'idle',
+        nativeSessionId: capturedSessionId,
+      })!;
+      this.hooks?.onSessionUpdate?.(finalSession);
+      this.hooks?.onTurnComplete?.(finalSession, {
+        status,
+        durationMs,
+        preview: finalSession.lastPreview,
+        error: errMsg,
+      });
+    };
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      handleStdoutText(stdoutDecoder.write(chunk));
+    });
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      handleStderrText(stderrDecoder.write(chunk));
+    });
+
+    child.on('error', (err) => {
+      finalize(null, err);
+    });
+
+    child.on('close', (code) => {
+      finalize(code);
+    });
+
+    return { turnId };
+  }
+
+  abort(sessionId: string): boolean {
+    const task = this.running.get(sessionId);
+    if (!task) return false;
+    task.aborted = true;
+    killProcessTree(task.child, 'SIGTERM');
+    if (!task.killTimer) {
+      task.killTimer = setTimeout(() => {
+        if (this.running.get(sessionId) === task) {
+          killProcessTree(task.child, 'SIGKILL');
+        }
+      }, 3000);
+      task.killTimer.unref?.();
+    }
+    return true;
+  }
+
+  buildInteractiveResumeCommand(session: ChatSession): string {
+    if (session.engine === 'shell') {
+      return `${shellQuote(process.env.SHELL || '/bin/bash')} -l`;
+    }
+
+    if (session.engine === 'agy') {
+      const parts = ['agy'];
+      if (session.nativeSessionId) {
+        parts.push('--conversation', shellQuote(session.nativeSessionId));
+      }
+      const agyMode = mapAgyMode(session.mode);
+      if (agyMode) {
+        parts.push('--mode', agyMode);
+      }
+      if (session.model) {
+        parts.push('--model', shellQuote(session.model));
+      }
+      return parts.join(' ');
+    }
+
+    if (session.engine === 'claude') {
+      const parts = ['claude'];
+      if (session.nativeSessionId) {
+        parts.push('--resume', shellQuote(session.nativeSessionId));
+      }
+      const permMode = mapClaudePermissionMode(session.mode);
+      if (permMode) {
+        parts.push('--permission-mode', permMode);
+      }
+      if (session.model) {
+        parts.push('--model', shellQuote(session.model));
+      }
+      return parts.join(' ');
+    }
+
+    // codex
+    const parts = ['codex'];
+    if (session.nativeSessionId) {
+      parts.push('resume');
+    }
+    const sandbox = mapCodexSandbox(session.mode);
+    if (sandbox) {
+      parts.push('-s', sandbox);
+    }
+    if (session.model) {
+      parts.push('-m', shellQuote(session.model));
+    }
+    if (session.nativeSessionId) {
+      parts.push(shellQuote(session.nativeSessionId));
+    }
+    return parts.join(' ');
+  }
+}

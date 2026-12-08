@@ -1,0 +1,210 @@
+import { ArrowLeft, Terminal as TerminalIcon } from 'lucide-react';
+import type { AgentMode, AttachmentRef, ChatSession } from '@pocket-deck/shared';
+import type { TimelineItem } from '../../lib/chat-reducer';
+import type { SlashCommandDef } from '../../lib/slash-commands';
+import { TimelineView } from '../TimelineView';
+import { SessionSettingsModal } from './ChatModals';
+import { ConversationNoticePills, ScrollToBottomPill } from './ChatTimelineChrome';
+import { ComposerBar } from './ComposerBar';
+import type { LocalConversationNotice } from './types';
+
+export interface ManagedChatViewProps {
+  session: ChatSession | null;
+  wsState: 'connecting' | 'connected' | 'reconnecting';
+  timelineItems: TimelineItem[];
+  notices: LocalConversationNotice[];
+  scrollContainerRef: React.RefObject<HTMLDivElement | null>;
+  stickToBottom: boolean;
+  onScroll: () => void;
+  onTouchStart: (e: React.TouchEvent<HTMLDivElement>) => void;
+  onTouchMove: (e: React.TouchEvent<HTMLDivElement>) => void;
+  onTouchEnd: () => void;
+  onWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
+  onScrollToBottom: () => void;
+  promptText: string;
+  setPromptText: (v: string) => void;
+  attachments: AttachmentRef[];
+  attachmentPreviews: Record<string, string>;
+  removeAttachment: (index: number) => void;
+  uploadingCount: number;
+  sending: boolean;
+  composerError: string | null;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  fileInputRef: React.RefObject<HTMLInputElement | null>;
+  onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onUploadFiles: (files: File[]) => void;
+  onSelectSlashCommand: (cmd: SlashCommandDef) => void;
+  onSend: () => void;
+  onAbort: () => void;
+  sessionSettingsOpen: boolean;
+  editSessionMode: AgentMode;
+  editSessionModel: string;
+  savingSessionSettings: boolean;
+  onOpenSettings: (session: ChatSession) => void;
+  onChangeEditSessionMode: (mode: AgentMode) => void;
+  onChangeEditSessionModel: (model: string) => void;
+  onSaveSessionSettings: (e: React.FormEvent) => void;
+  onCloseSessionSettings: () => void;
+  onBack: () => void;
+  onHandoffTmux: () => void;
+}
+
+export function ManagedChatView({
+  session,
+  wsState,
+  timelineItems,
+  notices,
+  scrollContainerRef,
+  stickToBottom,
+  onScroll,
+  onTouchStart,
+  onTouchMove,
+  onTouchEnd,
+  onWheel,
+  onScrollToBottom,
+  promptText,
+  setPromptText,
+  attachments,
+  attachmentPreviews,
+  removeAttachment,
+  uploadingCount,
+  sending,
+  composerError,
+  textareaRef,
+  fileInputRef,
+  onFileChange,
+  onUploadFiles,
+  onSelectSlashCommand,
+  onSend,
+  onAbort,
+  sessionSettingsOpen,
+  editSessionMode,
+  editSessionModel,
+  savingSessionSettings,
+  onOpenSettings,
+  onChangeEditSessionMode,
+  onChangeEditSessionModel,
+  onSaveSessionSettings,
+  onCloseSessionSettings,
+  onBack,
+  onHandoffTmux,
+}: ManagedChatViewProps) {
+  const isRunning = session?.status === 'running';
+
+  return (
+    <div className="flex h-full w-full min-w-0 max-w-full flex-col overflow-hidden bg-transparent">
+      {/* Moshi-style 1-Line Chat Header */}
+      <div className="pd-bar border-b px-3 py-2 md:px-6">
+        <div className="mx-auto w-full max-w-3xl">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onBack}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+              aria-label="返回列表"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`h-2 w-2 shrink-0 rounded-full ${isRunning ? 'animate-pulse' : ''}`}
+                  style={{
+                    backgroundColor:
+                      wsState !== 'connected'
+                        ? 'var(--warn)'
+                        : isRunning
+                          ? 'var(--accent)'
+                          : 'var(--ok)',
+                  }}
+                />
+                <span className="font-head truncate text-[16px] font-bold text-[var(--primary)]">
+                  {session?.title || '会话加载中…'}
+                </span>
+                {session && session.engine !== 'shell' && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings(session)}
+                    className="max-w-[130px] shrink-0 truncate rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--accent)] active:opacity-75"
+                    title="点击切换模型或权限模式"
+                  >
+                    {session.model || session.engine}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={onHandoffTmux}
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-[var(--code-bg)] px-2.5 text-xs font-medium text-[var(--content)] active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+                title="切换到终端视图"
+              >
+                <TerminalIcon className="h-3.5 w-3.5" />
+                <span>终端</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Timeline */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={onScroll}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        onTouchCancel={onTouchEnd}
+        onWheel={onWheel}
+        className="pd-chat-scroll scrollbar-thin relative min-h-0 w-full min-w-0 max-w-full flex-1 px-4 py-4 md:px-6 md:py-6"
+      >
+        <div className="mx-auto w-full min-w-0 max-w-3xl">
+          <TimelineView
+            items={timelineItems}
+            isActiveStream={Boolean(isRunning)}
+          />
+          <ConversationNoticePills notices={notices} />
+        </div>
+        <ScrollToBottomPill visible={!stickToBottom} onClick={onScrollToBottom} />
+      </div>
+
+      {/* Composer */}
+      <ComposerBar
+        promptText={promptText}
+        setPromptText={setPromptText}
+        attachments={attachments}
+        attachmentPreviews={attachmentPreviews}
+        removeAttachment={removeAttachment}
+        uploadingCount={uploadingCount}
+        sending={sending}
+        isRunning={Boolean(isRunning)}
+        error={composerError}
+        engine={session?.engine}
+        textareaRef={textareaRef}
+        fileInputRef={fileInputRef}
+        onPickFiles={() => fileInputRef.current?.click()}
+        onFileChange={onFileChange}
+        onUploadFiles={onUploadFiles}
+        onSelectSlashCommand={onSelectSlashCommand}
+        onSend={onSend}
+        onAbort={onAbort}
+      />
+
+      {/* Managed Session Quick Settings Modal (triggered via /settings or /model) */}
+      <SessionSettingsModal
+        open={sessionSettingsOpen}
+        session={session}
+        mode={editSessionMode}
+        model={editSessionModel}
+        saving={savingSessionSettings}
+        onChangeMode={onChangeEditSessionMode}
+        onChangeModel={onChangeEditSessionModel}
+        onSubmit={onSaveSessionSettings}
+        onClose={onCloseSessionSettings}
+      />
+    </div>
+  );
+}

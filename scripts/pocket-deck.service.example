@@ -1,0 +1,16 @@
+[Unit]
+Description=PocketDeck Remote Control Daemon
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/code/pocket-deck
+# Replace /usr/bin/env node with your absolute node binary path if needed (e.g. %h/.local/bin/node)
+ExecStart=/usr/bin/env node %h/code/pocket-deck/packages/daemon/dist/cli.js start --cwd %h/code --allowed-root %h/code
+Restart=on-failure
+RestartSec=3
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

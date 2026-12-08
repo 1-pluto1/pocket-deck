@@ -1,0 +1,744 @@
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Network } from '@capacitor/network';
+import {
+  AlertTriangle,
+  BarChart3,
+  FolderGit2,
+  Loader2,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  Moon,
+  Server,
+  Sun,
+  Terminal as TerminalIcon,
+} from 'lucide-react';
+import type { HerdrAgentStatus, HerdrStatus, ServerInfo, ServerProfile } from '@pocket-deck/shared';
+import { useAndroidBack } from './lib/android-bridge';
+import { useBrowserFullscreen } from './lib/fullscreen';
+import {
+  PocketDeckApi,
+  detectSameOriginBaseUrl,
+  parsePairingUri,
+  probeHealth,
+} from './lib/api';
+import { notifyAgentEvent } from './lib/notifications';
+import { diagnoseConnectionError, type ConnectionDiagnosis } from './lib/connection-help';
+import {
+  applyTheme,
+  loadThemePref,
+  resolveTheme,
+  type ResolvedTheme,
+  type ThemePref,
+} from './lib/theme';
+import {
+  getServerDisplayName,
+  isMachineIpLike,
+  loadActiveServerId,
+  loadSelectedCwd,
+  loadServers,
+  removeServer,
+  renameServer,
+  saveActiveServerId,
+  saveSelectedCwd,
+  upsertServer,
+} from './lib/storage';
+import { ChatTab } from './components/ChatTab';
+import { PairingSheet } from './components/PairingSheet';
+import { ServersTab } from './components/ServersTab';
+import type { TerminalAttachTarget } from './components/TerminalTab';
+import { UsageTab } from './components/UsageTab';
+import { WorkspaceTab } from './components/WorkspaceTab';
+
+const LazyTerminalTab = lazy(() =>
+  import('./components/TerminalTab').then((m) => ({ default: m.TerminalTab })),
+);
+
+type MainTab = 'chat' | 'terminal' | 'workspace' | 'usage' | 'servers';
+
+export function App() {
+  const [servers, setServers] = useState<ServerProfile[]>(() => loadServers());
+  const [activeServerId, setActiveServerId] = useState<string | null>(() => loadActiveServerId());
+  const [sameOriginUrl, setSameOriginUrl] = useState<string | null>(() => detectSameOriginBaseUrl());
+  const [queryPair, setQueryPair] = useState<{ baseUrl: string; token: string; name?: string } | null>(null);
+  const [themePref, setThemePref] = useState<ThemePref>(() => loadThemePref());
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => resolveTheme(loadThemePref()));
+  const {
+    supported: fullscreenSupported,
+    isFullscreen,
+    toggle: toggleFullscreen,
+  } = useBrowserFullscreen();
+
+  useEffect(() => {
+    setResolvedTheme(applyTheme(themePref));
+    if (themePref !== 'system' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => setResolvedTheme(applyTheme('system'));
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, [themePref]);
+
+  const toggleThemeQuick = useCallback(() => {
+    setThemePref((cur) => {
+      const currentResolved = resolveTheme(cur);
+      return currentResolved === 'dark' ? 'light' : 'dark';
+    });
+  }, []);
+
+  const [activeTab, setActiveTab] = useState<MainTab>('chat');
+  useAndroidBack(activeTab !== 'chat', () => setActiveTab('chat'));
+  const [focusAliasSeq, setFocusAliasSeq] = useState(0);
+
+  // Hide bottom tab bar when virtual keyboard opens in mobile web browsers
+  // (Android APK drives data-ime-open directly from native WindowInsetsCompat.Type.ime()).
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.PocketDeckAndroid || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    let maxHeight = window.innerHeight;
+    const onResize = () => {
+      maxHeight = Math.max(maxHeight, window.innerHeight);
+      const imeOpen = maxHeight - vv.height > 150;
+      document.documentElement.dataset.imeOpen = imeOpen ? '1' : '0';
+    };
+    vv.addEventListener('resize', onResize);
+    return () => {
+      vv.removeEventListener('resize', onResize);
+      delete document.documentElement.dataset.imeOpen;
+    };
+  }, []);
+  const [terminalMounted, setTerminalMounted] = useState(false);
+  const [pendingTerminalTarget, setPendingTerminalTarget] = useState<TerminalAttachTarget | null>(null);
+  const [pendingAgentTarget, setPendingAgentTarget] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('agent')?.trim() || null;
+  });
+  const [pendingPromptDraft, setPendingPromptDraft] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ id: number; text: string; tone: 'ok' | 'warn' | 'info' } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((text: string, tone: 'ok' | 'warn' | 'info' = 'ok') => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), text, tone });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
+  const [herdrStatus, setHerdrStatus] = useState<HerdrStatus | null>(null);
+  const [onlineState, setOnlineState] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [offlineDiag, setOfflineDiag] = useState<ConnectionDiagnosis | null>(null);
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [activeCwd, setActiveCwd] = useState<string>('');
+
+  const prevHerdrStatesRef = useRef<Map<string, HerdrAgentStatus>>(new Map());
+
+  // Handle URL query params (?pair=... or ?token=...) and same-origin auto-detect on boot
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const pairParam = params.get('pair');
+    const tokenParam = params.get('token');
+    const agentParam = params.get('agent')?.trim();
+
+    if (agentParam) {
+      setPendingAgentTarget(agentParam);
+      setActiveTab('chat');
+      const cleaned = new URL(window.location.href);
+      cleaned.searchParams.delete('agent');
+      window.history.replaceState(window.history.state, '', `${cleaned.pathname}${cleaned.search}`);
+    }
+
+    if (pairParam) {
+      const parsed = parsePairingUri(pairParam);
+      if (parsed) {
+        const res = upsertServer(parsed);
+        setServers(res.servers);
+        setActiveServerId(res.activeId);
+        window.history.replaceState(window.history.state, '', window.location.pathname);
+        return;
+      }
+    }
+
+    const origin = detectSameOriginBaseUrl();
+    if (origin) {
+      void probeHealth(origin, 2500).then((h) => {
+        if (h?.ok) {
+          setSameOriginUrl(origin);
+          if (tokenParam) {
+            const safeName = h.alias || (!isMachineIpLike(h.hostname) ? h.hostname : undefined);
+            setQueryPair({ baseUrl: origin, token: tokenParam, name: safeName });
+            window.history.replaceState(window.history.state, '', window.location.pathname);
+          }
+        }
+      });
+    }
+  }, []);
+
+  const activeServer = useMemo(() => {
+    if (servers.length === 0) return null;
+    return servers.find((s) => s.id === activeServerId) ?? servers[0] ?? null;
+  }, [servers, activeServerId]);
+
+  const api = useMemo(() => {
+    if (!activeServer) return null;
+    return new PocketDeckApi(activeServer.baseUrl, activeServer.token);
+  }, [activeServer]);
+
+  // Keep terminal mounted once visited so switching tabs preserves PTY state
+  useEffect(() => {
+    if (activeTab === 'terminal') {
+      setTerminalMounted(true);
+    }
+  }, [activeTab]);
+
+  const latencySeqRef = useRef(0);
+  const latencyInFlightSeqRef = useRef<number | null>(null);
+
+  const measureLatency = useCallback(async () => {
+    if (!api || latencyInFlightSeqRef.current !== null) return;
+    const seq = ++latencySeqRef.current;
+    latencyInFlightSeqRef.current = seq;
+    try {
+      const res = await api.health();
+      if (latencySeqRef.current === seq) {
+        setLatencyMs(res.latencyMs);
+      }
+    } catch {
+      // Keep offline diagnostics driven by refreshServerInfo()
+    } finally {
+      if (latencyInFlightSeqRef.current === seq) {
+        latencyInFlightSeqRef.current = null;
+      }
+    }
+  }, [api]);
+
+  // Restore saved cwd for current server
+  useEffect(() => {
+    if (!activeServer) return;
+    latencySeqRef.current += 1;
+    latencyInFlightSeqRef.current = null;
+    setActiveCwd(loadSelectedCwd(activeServer.id));
+    setServerInfo(null);
+    setHerdrStatus(null);
+    setOfflineDiag(null);
+    setLatencyMs(null);
+    prevHerdrStatesRef.current.clear();
+  }, [activeServer?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleChangeCwd = useCallback(
+    (cwd: string) => {
+      setActiveCwd(cwd);
+      if (activeServer) {
+        saveSelectedCwd(cwd, activeServer.id);
+      }
+    },
+    [activeServer],
+  );
+
+  const refreshServerInfo = useCallback(async (fresh = false) => {
+    if (!api) return;
+    try {
+      const info = await api.getInfo(fresh);
+      setOnlineState('online');
+      setOfflineDiag(null);
+      setServerInfo(info);
+      setHerdrStatus(info.herdr);
+      // Measure true network RTT via lightweight /api/health over the warm connection
+      void measureLatency();
+      if (
+        activeServer &&
+        info.alias &&
+        !isMachineIpLike(info.alias) &&
+        (isMachineIpLike(activeServer.name) || activeServer.name === info.hostname)
+      ) {
+        setServers(renameServer(activeServer.id, info.alias));
+      }
+      if (!loadSelectedCwd(activeServer?.id)) {
+        setActiveCwd(info.defaultCwd);
+        if (activeServer) saveSelectedCwd(info.defaultCwd, activeServer.id);
+      }
+    } catch (err) {
+      setOnlineState('offline');
+      setLatencyMs(null);
+      const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
+      setOfflineDiag(diagnoseConnectionError(err, label));
+    }
+  }, [api, activeServer, measureLatency]);
+
+  const refreshHerdr = useCallback(async () => {
+    if (!api) return;
+    try {
+      const next = await api.getHerdrStatus();
+      setHerdrStatus(next);
+
+      // Watch for Herdr transitions working -> blocked | done
+      const prevMap = prevHerdrStatesRef.current;
+      for (const agent of next.agents) {
+        const prev = prevMap.get(agent.paneId);
+        if (prev && prev !== agent.agentStatus) {
+          if (agent.agentStatus === 'blocked') {
+            void notifyAgentEvent({
+              title: `等待审批 · ${agent.workspaceLabel || agent.paneId}`,
+              body: `${agent.agent} 在 ${agent.cwd} 等待确认操作`,
+              kind: 'blocked',
+            });
+          } else if (prev === 'working' && (agent.agentStatus === 'done' || agent.agentStatus === 'idle')) {
+            void notifyAgentEvent({
+              title: `Agent 已完成 · ${agent.workspaceLabel || agent.paneId}`,
+              body: `${agent.agent} 已完成当前任务`,
+              kind: 'done',
+            });
+          }
+        }
+        prevMap.set(agent.paneId, agent.agentStatus);
+      }
+    } catch {
+      // ignore polling hiccup
+    }
+  }, [api]);
+
+  // Initial load & visibility-aware Herdr polling + online/foreground instant wakeup
+  useEffect(() => {
+    if (!api) return;
+    setOnlineState('checking');
+    void refreshServerInfo();
+
+    const herdrTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void refreshHerdr();
+    }, 5000);
+
+    const latencyTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void measureLatency();
+    }, 20_000);
+
+    let lastWakeTs = 0;
+    const onWake = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const now = Date.now();
+      if (now - lastWakeTs < 1500) return;
+      lastWakeTs = now;
+      void refreshServerInfo();
+    };
+    window.addEventListener('focus', onWake);
+    window.addEventListener('online', onWake);
+    document.addEventListener('visibilitychange', onWake);
+
+    let netSub: { remove: () => Promise<void> } | null = null;
+    void Network.addListener('networkStatusChange', (status) => {
+      if (status.connected) {
+        void refreshServerInfo();
+      }
+    })
+      .then((handle) => {
+        netSub = handle;
+      })
+      .catch(() => {});
+
+    return () => {
+      clearInterval(herdrTimer);
+      clearInterval(latencyTimer);
+      window.removeEventListener('focus', onWake);
+      window.removeEventListener('online', onWake);
+      document.removeEventListener('visibilitychange', onWake);
+      void netSub?.remove().catch(() => {});
+    };
+  }, [api, refreshServerInfo, refreshHerdr, measureLatency]);
+
+  const handleUpsertServer = (profile: {
+    id?: string;
+    name: string;
+    baseUrl: string;
+    token: string;
+    tailscaleIp?: string;
+  }) => {
+    const res = upsertServer(profile);
+    setServers(res.servers);
+    setActiveServerId(res.activeId);
+    setQueryPair(null);
+  };
+
+  const handleDeleteServer = (id: string) => {
+    const res = removeServer(id);
+    setServers(res.servers);
+    setActiveServerId(res.activeId);
+  };
+
+  const handleRenameServer = useCallback(
+    async (id: string, nextAlias: string) => {
+      const clean = nextAlias.trim();
+      if (!clean) return;
+      setServers(renameServer(id, clean));
+      const target = servers.find((s) => s.id === id);
+      try {
+        if (id === activeServer?.id && api) {
+          await api.updateNodeAlias(clean);
+          setServerInfo((prev) => (prev ? { ...prev, alias: clean } : prev));
+        } else if (target) {
+          await new PocketDeckApi(target.baseUrl, target.token).updateNodeAlias(clean);
+        }
+      } catch {
+        // local rename is already saved even if remote node is offline
+      }
+      showToast(`已设别名「${clean}」`, 'ok');
+    },
+    [activeServer?.id, api, servers, showToast],
+  );
+
+  const handleSelectServer = (id: string) => {
+    saveActiveServerId(id);
+    setActiveServerId(id);
+  };
+
+  const handleOpenTerminal = useCallback((target: TerminalAttachTarget) => {
+    setPendingTerminalTarget(target);
+    setTerminalMounted(true);
+    setActiveTab('terminal');
+  }, []);
+
+  const handleOpenWorkspace = useCallback(
+    (cwd: string) => {
+      handleChangeCwd(cwd);
+      setActiveTab('workspace');
+    },
+    [handleChangeCwd],
+  );
+
+  const handleAskAgentFromWorkspace = useCallback((draft: string) => {
+    setPendingPromptDraft(draft);
+    setActiveTab('chat');
+  }, []);
+
+  const activeDisplayName = activeServer ? getServerDisplayName(activeServer, serverInfo?.alias) : 'PocketDeck';
+  const activeNeedsAlias = Boolean(activeServer && isMachineIpLike(activeServer.name) && !serverInfo?.alias);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title = activeServer ? `${activeDisplayName} · PocketDeck` : 'PocketDeck';
+  }, [activeServer, activeDisplayName]);
+
+  // Show onboarding when no server is configured yet
+  if (!activeServer || !api) {
+    return (
+      <PairingSheet
+        sameOriginUrl={sameOriginUrl}
+        initialUrl={queryPair?.baseUrl}
+        initialToken={queryPair?.token}
+        initialName={queryPair?.name}
+        onSuccess={handleUpsertServer}
+      />
+    );
+  }
+
+  const blockedAgentsCount = herdrStatus?.agents.filter((a) => a.agentStatus === 'blocked').length ?? 0;
+  const firstBlockedPaneId = herdrStatus?.agents.find((a) => a.agentStatus === 'blocked')?.paneId ?? null;
+  const workingAgentsCount = herdrStatus?.agents.filter((a) => a.agentStatus === 'working').length ?? 0;
+  const firstWorkingPaneId = herdrStatus?.agents.find((a) => a.agentStatus === 'working')?.paneId ?? null;
+
+  return (
+    <div className="pt-safe pb-safe flex h-full w-full max-w-full flex-col overflow-hidden bg-transparent text-[var(--primary)]">
+      {/* Pluto Sketch-Paper Minimalist Top Bar */}
+      <header className="pd-bar shrink-0 border-b px-4">
+        <div className="mx-auto flex h-12 w-full max-w-5xl items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('servers');
+            if (activeNeedsAlias) setFocusAliasSeq((n) => n + 1);
+          }}
+          className="flex min-w-0 items-center gap-2 text-left active:opacity-70"
+        >
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{
+              backgroundColor:
+                onlineState === 'online'
+                  ? 'var(--ok)'
+                  : onlineState === 'checking'
+                    ? 'var(--warn)'
+                    : 'var(--danger)',
+            }}
+          />
+          <span className="font-head truncate text-[17px] font-bold tracking-tight text-[var(--primary)]">
+            {activeDisplayName}
+          </span>
+          {activeNeedsAlias ? (
+            <span
+              className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+              style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
+            >
+              设别名
+            </span>
+          ) : (
+            latencyMs !== null &&
+            onlineState === 'online' && (
+              <span
+                className="font-mono text-[11px]"
+                style={{
+                  color:
+                    latencyMs >= 500
+                      ? 'var(--danger)'
+                      : latencyMs >= 180
+                        ? 'var(--warn)'
+                        : 'var(--secondary)',
+                }}
+                title="网络往返延迟 (RTT · /api/health)"
+              >
+                {latencyMs}ms
+              </span>
+            )
+          )}
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {blockedAgentsCount > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (firstBlockedPaneId) {
+                  setPendingAgentTarget(firstBlockedPaneId);
+                }
+                setActiveTab('chat');
+              }}
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+              style={{ backgroundColor: 'var(--warn-soft)', color: 'var(--warn)' }}
+            >
+              <AlertTriangle className="h-3 w-3" />
+              <span>{blockedAgentsCount} 待审批</span>
+            </button>
+          )}
+          {workingAgentsCount > 0 && blockedAgentsCount === 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (firstWorkingPaneId) {
+                  setPendingAgentTarget(firstWorkingPaneId);
+                }
+                setActiveTab('chat');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+              <span>{workingAgentsCount} 运行</span>
+            </button>
+          )}
+          {fullscreenSupported && (
+            <button
+              type="button"
+              data-pd-fullscreen-btn="1"
+              onClick={async () => {
+                const res = await toggleFullscreen();
+                if (!res.ok) {
+                  showToast('当前浏览器拦截了全屏，可在夸克菜单开启全屏或添加到主屏幕', 'warn');
+                }
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] transition active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+              title={isFullscreen ? '退出全屏' : '进入全屏'}
+              aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+            >
+              {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={toggleThemeQuick}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] transition active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+            title={resolvedTheme === 'dark' ? '切换明亮模式' : '切换暗黑模式'}
+            aria-label="切换明暗主题"
+          >
+            {resolvedTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </div>
+        </div>
+      </header>
+
+      {/* Actionable Offline / Auth Diagnostic Banner */}
+      {onlineState === 'offline' && (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2 text-xs"
+          style={{
+            backgroundColor: offlineDiag?.kind === 'rate_limit' ? 'var(--warn-soft)' : 'var(--danger-soft)',
+            color: offlineDiag?.kind === 'rate_limit' ? 'var(--warn)' : 'var(--danger)',
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium">
+              {offlineDiag?.title ?? `节点「${activeDisplayName}」连接已断开`}
+            </div>
+            {offlineDiag?.hint && (
+              <div className="truncate text-[10.5px] opacity-85">{offlineDiag.hint}</div>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {offlineDiag?.action === 'reauth' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('servers')}
+                className="shrink-0 rounded-full bg-current/15 px-2.5 py-0.5 text-[11px] font-medium active:opacity-75"
+              >
+                更新凭证
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setOnlineState('checking');
+                void refreshServerInfo();
+              }}
+              className="shrink-0 rounded-full border border-current px-2.5 py-0.5 text-[11px] font-medium active:opacity-75"
+            >
+              重连
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+        {toast && (
+          <div
+            key={toast.id}
+            className="pd-toast pointer-events-none fixed top-14 left-1/2 z-50 max-w-[88vw] truncate rounded-full border border-[var(--border)] bg-[var(--entry)] px-3.5 py-1.5 text-xs font-medium text-[var(--primary)] shadow-md"
+          >
+            {toast.text}
+          </div>
+        )}
+        <div className={activeTab === 'chat' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'}>
+          <ChatTab
+            api={api}
+            serverInfo={serverInfo}
+            herdrStatus={herdrStatus}
+            activeCwd={activeCwd}
+            visible={activeTab === 'chat'}
+            pendingAgentTarget={pendingAgentTarget}
+            onConsumePendingAgent={() => setPendingAgentTarget(null)}
+            pendingPromptDraft={pendingPromptDraft}
+            onConsumePendingPromptDraft={() => setPendingPromptDraft(null)}
+            onOpenWorkspace={handleOpenWorkspace}
+            onOpenServers={() => setActiveTab('servers')}
+            onToast={showToast}
+            onRefreshHerdr={refreshHerdr}
+            onOpenTerminal={handleOpenTerminal}
+          />
+        </div>
+
+        {terminalMounted && (
+          <div className={activeTab === 'terminal' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'}>
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center gap-2 text-xs text-[var(--secondary)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                  <span>正在加载终端…</span>
+                </div>
+              }
+            >
+              <LazyTerminalTab
+                api={api}
+                serverInfo={serverInfo}
+                herdrStatus={herdrStatus}
+                activeCwd={activeCwd}
+                pendingTarget={pendingTerminalTarget}
+                onConsumePendingTarget={() => setPendingTerminalTarget(null)}
+                onRefreshSystem={refreshServerInfo}
+                visible={activeTab === 'terminal'}
+                theme={resolvedTheme}
+              />
+            </Suspense>
+          </div>
+        )}
+
+        <div className={activeTab === 'workspace' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'}>
+          <WorkspaceTab
+            api={api}
+            serverInfo={serverInfo}
+            herdrStatus={herdrStatus}
+            activeCwd={activeCwd}
+            visible={activeTab === 'workspace'}
+            onChangeCwd={handleChangeCwd}
+            onAskAgent={handleAskAgentFromWorkspace}
+          />
+        </div>
+
+        <div className={activeTab === 'usage' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'}>
+          <UsageTab
+            api={api}
+            herdrStatus={herdrStatus}
+            visible={activeTab === 'usage'}
+            onOpenChat={() => setActiveTab('chat')}
+            onToast={showToast}
+          />
+        </div>
+
+        <div className={activeTab === 'servers' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'}>
+          <ServersTab
+            api={api}
+            servers={servers}
+            activeServer={activeServer}
+            serverInfo={serverInfo}
+            visible={activeTab === 'servers'}
+            onSelectServer={handleSelectServer}
+            onRenameServer={handleRenameServer}
+            onUpsertServer={handleUpsertServer}
+            onDeleteServer={handleDeleteServer}
+            onOpenTerminal={handleOpenTerminal}
+            onRefreshInfo={() => refreshServerInfo(true)}
+            focusAliasSeq={focusAliasSeq}
+          />
+        </div>
+      </main>
+
+      {/* Pluto Clean Bottom 5-Tab Bar */}
+      <nav className="pd-bar pd-bottom-nav shrink-0 border-t px-2 py-1">
+        <div className="mx-auto grid w-full max-w-xl grid-cols-5">
+        {[
+          {
+            id: 'chat' as const,
+            label: '对话',
+            icon: MessageSquare,
+            badge: blockedAgentsCount > 0 ? 'warn' : workingAgentsCount > 0 ? 'accent' : null,
+          },
+          { id: 'terminal' as const, label: '终端', icon: TerminalIcon, badge: null },
+          { id: 'workspace' as const, label: '代码', icon: FolderGit2, badge: null },
+          { id: 'usage' as const, label: '用量', icon: BarChart3, badge: null },
+          { id: 'servers' as const, label: '节点', icon: Server, badge: null },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`relative flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl text-[10.5px] font-medium transition active:opacity-70 ${
+                active ? 'text-[var(--accent)]' : 'text-[var(--secondary)]'
+              }`}
+            >
+              <div className="relative">
+                <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.2 : 1.75} />
+                {item.badge === 'warn' && (
+                  <span
+                    className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full"
+                    style={{ backgroundColor: 'var(--warn)' }}
+                  />
+                )}
+                {item.badge === 'accent' && (
+                  <span
+                    className="absolute -top-0.5 -right-1 h-2 w-2 animate-pulse rounded-full"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  />
+                )}
+              </div>
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+        </div>
+      </nav>
+    </div>
+  );
+}
+
+export default App;

@@ -1,0 +1,66 @@
+/*
+ * PocketDeck · KaTeX Math Rendering Styles (Pluto Light & Dark themes)
+ * Harmonizes inline and display LaTeX formulas with CJK editorial prose.
+ */
+
+.pd-md .katex {
+  color: var(--content);
+  font-size: 1.03em;
+  line-height: 1.25;
+  vertical-align: baseline;
+}
+
+.pd-md h1 .katex,
+.pd-md h2 .katex,
+.pd-md h3 .katex,
+.pd-md h4 .katex,
+.pd-md th .katex,
+.pd-md a .katex {
+  color: inherit;
+}
+
+.pd-md .pd-math-inline {
+  display: inline;
+  vertical-align: baseline;
+}
+
+.pd-md .pd-math-block {
+  display: block;
+  margin: 0.75em 0;
+  padding: 0.35em 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tertiary) transparent;
+}
+
+.pd-md .pd-math-block:first-child {
+  margin-top: 0;
+}
+
+.pd-md .pd-math-block:last-child {
+  margin-bottom: 0;
+}
+
+.pd-md .pd-math-block::-webkit-scrollbar {
+  height: 4px;
+}
+
+.pd-md .pd-math-block::-webkit-scrollbar-thumb {
+  background: var(--tertiary);
+  border-radius: 9999px;
+}
+
+.pd-md .pd-math-block .katex-display {
+  margin: 0;
+  padding: 0 2px;
+}
+
+.pd-md .pd-math-block .katex {
+  font-size: 1.08em;
+}
+
+.pd-md .katex-error {
+  color: var(--danger) !important;
+}
