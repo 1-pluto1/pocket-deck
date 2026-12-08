@@ -10,16 +10,83 @@ import type {
   UpdateSessionRequest,
 } from '@pocket-deck/shared';
 
+const DEFAULT_STREAM_PERSIST_DEBOUNCE_MS = 400;
+const TAIL_RECONCILE_BYTES = 64 * 1024;
+
+function applyEventToSessionMeta(session: ChatSession, event: ChatEvent): ChatSession {
+  const { payload } = event;
+  let preview = session.lastPreview;
+  if (payload.type === 'user_message' && payload.text.trim()) {
+    preview = payload.text.trim().slice(0, 120);
+  } else if (payload.type === 'text_delta' && payload.text.trim()) {
+    preview = payload.text.trim().slice(0, 120);
+  }
+
+  let nativeSessionId = session.nativeSessionId;
+  if ((payload.type === 'system_note' || payload.type === 'turn_end') && payload.nativeSessionId) {
+    nativeSessionId = payload.nativeSessionId;
+  }
+
+  return {
+    ...session,
+    lastSeq: event.seq,
+    updatedAt: event.timestamp || session.updatedAt,
+    lastPreview: preview,
+    nativeSessionId,
+  };
+}
+
 export class SessionStore {
   private readonly sessionsFile: string;
   private readonly eventsDir: string;
+  private readonly persistDebounceMs: number;
   private sessions = new Map<string, ChatSession>();
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private sessionsDirty = false;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, options?: { persistDebounceMs?: number }) {
     this.sessionsFile = path.join(dataDir, 'sessions.json');
     this.eventsDir = path.join(dataDir, 'events');
+    this.persistDebounceMs = Math.max(0, options?.persistDebounceMs ?? DEFAULT_STREAM_PERSIST_DEBOUNCE_MS);
     fs.mkdirSync(this.eventsDir, { recursive: true, mode: 0o700 });
     this.loadSessions();
+  }
+
+  private reconcileSessionTail(session: ChatSession): ChatSession {
+    const fp = this.eventPath(session.id);
+    if (!fs.existsSync(fp)) return session;
+    let current = session;
+    try {
+      const fd = fs.openSync(fp, 'r');
+      try {
+        const stat = fs.fstatSync(fd);
+        if (stat.size <= 0) return session;
+        const readLen = Math.min(stat.size, TAIL_RECONCILE_BYTES);
+        const offset = stat.size - readLen;
+        const buf = Buffer.alloc(readLen);
+        const bytesRead = fs.readSync(fd, buf, 0, readLen, offset);
+        const raw = buf.subarray(0, bytesRead).toString('utf8');
+        const lines = raw.split('\n');
+        const startIdx = offset > 0 ? 1 : 0;
+        for (let i = startIdx; i < lines.length; i += 1) {
+          const line = lines[i]?.trim();
+          if (!line) continue;
+          try {
+            const ev = JSON.parse(line) as ChatEvent;
+            if (typeof ev?.seq === 'number' && ev.seq > current.lastSeq && ev.payload) {
+              current = applyEventToSessionMeta(current, ev);
+            }
+          } catch {
+            // Ignore partial/corrupted line if daemon crashed mid-write
+          }
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      // Fall back to sessions.json snapshot if event file is unreadable
+    }
+    return current;
   }
 
   private loadSessions(): void {
@@ -27,9 +94,10 @@ export class SessionStore {
     try {
       const raw = JSON.parse(fs.readFileSync(this.sessionsFile, 'utf8')) as ChatSession[];
       for (const s of raw) {
-        // Recover any sessions left as 'running' across daemon restarts
+        // Recover any sessions left as 'running' across daemon restarts and replay any
+        // debounced streaming metadata from the durable events JSONL tail.
         const recovered: ChatSession = s.status === 'running' ? { ...s, status: 'idle' } : s;
-        this.sessions.set(recovered.id, recovered);
+        this.sessions.set(recovered.id, this.reconcileSessionTail(recovered));
       }
     } catch {
       this.sessions.clear();
@@ -37,10 +105,49 @@ export class SessionStore {
   }
 
   private persistSessions(): void {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    this.sessionsDirty = false;
     const list = this.listSessions();
     const tmp = `${this.sessionsFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, `${JSON.stringify(list, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, this.sessionsFile);
+  }
+
+  private schedulePersistSessions(): void {
+    this.sessionsDirty = true;
+    if (this.persistDebounceMs === 0) {
+      this.persistSessions();
+      return;
+    }
+    if (this.persistTimer !== null) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      if (!this.sessionsDirty) return;
+      try {
+        if (!fs.existsSync(path.dirname(this.sessionsFile))) {
+          this.sessionsDirty = false;
+          return;
+        }
+        this.persistSessions();
+      } catch {
+        // Ignore deferred flush errors if dataDir was removed externally (e.g. test teardown)
+        this.sessionsDirty = false;
+      }
+    }, this.persistDebounceMs);
+    this.persistTimer.unref?.();
+  }
+
+  flush(): void {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    if (this.sessionsDirty) {
+      this.persistSessions();
+    }
   }
 
   private eventPath(sessionId: string): string {
@@ -130,28 +237,21 @@ export class SessionStore {
 
     fs.appendFileSync(this.eventPath(sessionId), `${JSON.stringify(event)}\n`, { mode: 0o600 });
 
-    let preview = session.lastPreview;
-    if (payload.type === 'user_message' && payload.text.trim()) {
-      preview = payload.text.trim().slice(0, 120);
-    } else if (payload.type === 'text_delta' && payload.text.trim()) {
-      preview = payload.text.trim().slice(0, 120);
-    }
-
-    let nativeSessionId = session.nativeSessionId;
-    if ((payload.type === 'system_note' || payload.type === 'turn_end') && payload.nativeSessionId) {
-      nativeSessionId = payload.nativeSessionId;
-    }
-
-    const updated: ChatSession = {
-      ...session,
-      lastSeq: seq,
-      updatedAt: timestamp,
-      lastPreview: preview,
-      nativeSessionId,
-    };
+    const updated = applyEventToSessionMeta(session, event);
     this.sessions.set(sessionId, updated);
-    // Persist metadata immediately for durable session list & lastSeq
-    this.persistSessions();
+    // Persist immediately at turn boundaries / session-id attachment, and debounce high-frequency
+    // streaming deltas (events/<id>.jsonl is already durably appended above).
+    const isCriticalBoundary =
+      payload.type === 'user_message' ||
+      payload.type === 'turn_start' ||
+      payload.type === 'turn_end' ||
+      (payload.type === 'system_note' && payload.level === 'error') ||
+      updated.nativeSessionId !== session.nativeSessionId;
+    if (isCriticalBoundary) {
+      this.persistSessions();
+    } else {
+      this.schedulePersistSessions();
+    }
     return event;
   }
 

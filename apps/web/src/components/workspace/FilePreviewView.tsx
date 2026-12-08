@@ -17,6 +17,7 @@ export interface FilePreviewViewProps {
   onToggleDocWrap: () => void;
   onUpdateFontSize: (delta: number) => void;
   onAskAgent?: (promptDraft: string) => void;
+  onOpenFileRef?: (filePath: string) => void;
 }
 
 export function FilePreviewView({
@@ -32,17 +33,41 @@ export function FilePreviewView({
   onToggleDocWrap,
   onUpdateFontSize,
   onAskAgent,
+  onOpenFileRef,
 }: FilePreviewViewProps) {
   const [copiedFile, setCopiedFile] = useState(false);
-  const [selectedLine, setSelectedLine] = useState<number | null>(null);
-  const [visibleLinesLimit, setVisibleLinesLimit] = useState<number>(INITIAL_LINE_LIMIT);
+  const [selectedLine, setSelectedLine] = useState<number | null>(file.focusLine ?? null);
+  const [visibleLinesLimit, setVisibleLinesLimit] = useState<number>(() =>
+    file.focusLine && file.focusLine > INITIAL_LINE_LIMIT ? file.focusLine + 80 : INITIAL_LINE_LIMIT,
+  );
+  const [forceRawForFocus, setForceRawForFocus] = useState<boolean>(() => Boolean(file.focusLine));
+  const readerBodyRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<number | null>(null);
 
+  const isMd = /\.(md|markdown)$/i.test(file.rel);
+  const effectiveRenderMd = isMd && renderMd && !forceRawForFocus;
+
   useEffect(() => {
-    setSelectedLine(null);
-    setVisibleLinesLimit(INITIAL_LINE_LIMIT);
+    const targetLine = file.focusLine ?? null;
+    setSelectedLine(targetLine);
+    setVisibleLinesLimit(
+      targetLine && targetLine > INITIAL_LINE_LIMIT ? targetLine + 80 : INITIAL_LINE_LIMIT,
+    );
+    setForceRawForFocus(Boolean(targetLine));
     setCopiedFile(false);
-  }, [file.rel, file.content]);
+  }, [file.rel, file.content, file.focusLine, file.focusEndLine, file.focusSeq]);
+
+  useEffect(() => {
+    if (!file.focusLine || effectiveRenderMd) return;
+    const targetLine = file.focusLine;
+    const rafId = window.requestAnimationFrame(() => {
+      const container = readerBodyRef.current;
+      if (!container) return;
+      const row = container.querySelector<HTMLElement>(`[data-line-no="${targetLine}"]`);
+      row?.scrollIntoView?.({ block: 'center', behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [file.rel, file.content, file.focusLine, file.focusSeq, effectiveRenderMd]);
 
   useEffect(() => {
     return () => {
@@ -59,12 +84,11 @@ export function FilePreviewView({
 
   const highlightedLines = useMemo(() => {
     if (file.content === undefined) return [];
-    if (/\.(md|markdown)$/i.test(file.rel) && renderMd) return [];
+    if (effectiveRenderMd) return [];
     const lang = detectCodeLanguage(file.rel);
     return highlightCodeLines(file.content, lang);
-  }, [file.content, file.rel, renderMd]);
+  }, [file.content, file.rel, effectiveRenderMd]);
 
-  const isMd = /\.(md|markdown)$/i.test(file.rel);
   const isProseDoc = PROSE_DOC_RE.test(file.rel);
   const activeWrap = isProseDoc ? docWrap : codeWrap;
   const toggleActiveWrap = () => {
@@ -147,13 +171,20 @@ export function FilePreviewView({
             {isMd && (
               <button
                 type="button"
-                onClick={onToggleRenderMd}
+                onClick={() => {
+                  if (forceRawForFocus) {
+                    setForceRawForFocus(false);
+                    if (!renderMd) onToggleRenderMd();
+                  } else {
+                    onToggleRenderMd();
+                  }
+                }}
                 className="h-6 rounded-full bg-[var(--code-bg)] px-2.5 text-[11px] font-medium text-[var(--content)]"
               >
-                {renderMd ? '源码' : '排版'}
+                {effectiveRenderMd ? '源码' : '排版'}
               </button>
             )}
-            {!isImg && !file.isBinary && !(isMd && renderMd) && (
+            {!isImg && !file.isBinary && !effectiveRenderMd && (
               <>
                 <button
                   type="button"
@@ -205,14 +236,15 @@ export function FilePreviewView({
 
       {/* Full-Viewport Reader Body (strictly bounded within viewport width) */}
       <div
+        ref={readerBodyRef}
         className={`scrollbar-thin min-h-0 w-full min-w-0 max-w-full flex-1 overflow-y-auto ${
-          !isImg && !file.isBinary && !(isMd && renderMd) && !activeWrap
+          !isImg && !file.isBinary && !effectiveRenderMd && !activeWrap
             ? 'overflow-x-auto'
             : 'overflow-x-hidden'
         }`}
         style={{
           backgroundColor:
-            !isImg && !file.isBinary && !(isMd && renderMd) ? 'var(--code-view-bg)' : 'transparent',
+            !isImg && !file.isBinary && !effectiveRenderMd ? 'var(--code-view-bg)' : 'transparent',
           WebkitOverflowScrolling: 'touch',
         }}
       >
@@ -228,9 +260,9 @@ export function FilePreviewView({
           <div className="flex h-full items-center justify-center p-6 text-xs text-[var(--secondary)]">
             二进制文件（{formatBytes(file.sizeBytes)}）暂不支持文本预览
           </div>
-        ) : isMd && renderMd ? (
+        ) : effectiveRenderMd ? (
           <div className="mx-auto w-full max-w-2xl overflow-x-hidden px-4 py-4 pb-12">
-            <MarkdownView text={file.content ?? ''} />
+            <MarkdownView text={file.content ?? ''} onOpenFileRef={onOpenFileRef} />
           </div>
         ) : (
           <div
@@ -244,9 +276,17 @@ export function FilePreviewView({
               {shownLines.map((tokens, idx) => {
                 const lineNo = idx + 1;
                 const isSelected = selectedLine === lineNo;
+                const isInFocusRange =
+                  !isSelected &&
+                  file.focusLine !== undefined &&
+                  file.focusEndLine !== undefined &&
+                  selectedLine === file.focusLine &&
+                  lineNo > file.focusLine &&
+                  lineNo <= file.focusEndLine;
                 return (
                   <div
                     key={lineNo}
+                    data-line-no={lineNo}
                     onClick={() => setSelectedLine((cur) => (cur === lineNo ? null : lineNo))}
                     className="flex cursor-pointer items-start pr-4 transition-colors"
                     style={
@@ -255,7 +295,12 @@ export function FilePreviewView({
                             backgroundColor: 'var(--accent-soft)',
                             boxShadow: 'inset 3px 0 0 var(--accent)',
                           }
-                        : undefined
+                        : isInFocusRange
+                          ? {
+                              backgroundColor: 'var(--accent-soft)',
+                              opacity: 0.92,
+                            }
+                          : undefined
                     }
                   >
                     <span

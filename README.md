@@ -35,23 +35,24 @@ Built around the **Three-Zero Rule** to stay simple, reliable, and hackable:
 ## Features
 
 ### 1. Mobile-First Agent Chat
-- **Live Interactive Agents & Standalone Sessions**: Monitor and steer running `herdr` agents (`agy` / `claude` / `codex`) with incremental native transcript streaming, or launch standalone managed CLI sessions and import local history.
+- **Live Interactive Agents & Standalone Sessions**: Monitor and steer running `herdr` agents (`agy` / `claude` / `codex`) with incremental native transcript streaming, AGY canonical parent-session & active subagent status resolution, or launch standalone managed CLI sessions and import local history.
+- **Calm 4-Group Triage & Immersive Single-Header UI**: Clean status grouping (`Needs Approval` → `Working` → unreviewed `Done` with 1-tap ack → collapsed `Idle`), auto-hidden bottom navigation inside conversations/readers, and 1-tap **Stop (`Esc`)** right on the empty composer bar while an agent is working.
 - **Interactive Choice & Approval Modal**: Detects pending agent questions and terminal approval prompts and surfaces a clean 1-tap choice sheet (single-select, multi-select, custom reply, or `Esc` cancel).
-- **Slash Commands & 1-Tap Model Switching**: Type `/` for command autocomplete, switch models with 1 tap (persisted header badge + inline timeline notice), or run background `/compact` directly.
-- **Built for Reading on Phones**: Collapsible tool-call traces (capped so long runs never lock scrolling), KaTeX math rendering, horizontal-scroll & **fullscreen Markdown table viewer**, direct clipboard screenshot paste & file upload, per-conversation drafts, and status/project grouping.
+- **Slash Commands, File Jumps & 1-Tap Model Switching**: Type `/` for command autocomplete, tap `file://#L` chips to jump straight to the matching line in the file reader (`←` returns to chat), switch models with 1 tap, or run background `/compact` directly.
+- **Built for Reading on Phones**: Collapsible tool-call traces (capped so long runs never lock scrolling), KaTeX math rendering, horizontal-scroll & **fullscreen Markdown table viewer**, direct clipboard screenshot paste & file upload, and per-conversation drafts.
 
 ### 2. Live Agent Terminal + Built-In Desktop Keyboard
-- **Direct Live PTY Attachment**: Switch straight into any running agent's terminal without interrupting its task, with automatic reconnect across network switches.
+- **Direct Live PTY Attachment & 120Hz Touch Scrolling**: Switch straight into any running agent's terminal without interrupting its task, with `rAF`-coalesced inertial touch scrolling, calibrated TUI mouse-wheel pacing, and automatic reconnect across network switches.
 - **3-Tab Mobile PC Keyboard**: Full `QWERTY` layout with sticky `Ctrl`/`Alt`/`Shift`, `F1–F12` & programming symbols, and curated Agent/Shell/tmux/Vim shortcuts — plus a 1-tap `中文` toggle that hides the virtual keyboard cleanly to use your phone's native IME.
 
-### 3. Workspace, Nodes & Usage
-- **Workspace & Git Diff**: Zero-dependency syntax-highlighted file browser and unified Git diff viewer with line-level **Ask Agent** handoff.
-- **Nodes & Zero-GMS Alerts**: Manage multiple hosts with friendly aliases, real `/api/health` RTT latency badges, remote SSH NVIDIA GPU metrics, and `ntfy` / ServerChan / Webhook push notifications.
-- **Local Usage Analytics**: Inspect local CLI token usage, throughput (TPS/TTFT), and activity heatmaps.
+### 3. Projects, Nodes, Usage & Structured Notifications
+- **Projects (Diff / Files / Snippets)**: Zero-dependency syntax-highlighted file browser and unified Git diff viewer with line-level jump & **Ask Agent** handoff.
+- **Nodes, Structured PWA Alerts & External Notify Inbox**: Manage multiple hosts with friendly aliases, remote SSH NVIDIA GPU metrics, 1-tap in-app PWA cache update, structured `[Source · Target] Reason` system notifications (`ServiceWorkerRegistration.showNotification` + deep-link tap-to-open), `ntfy` / ServerChan / Webhook push, and a Bearer-authenticated `POST /api/notify/event` inbox for local CLI tools and training scripts.
+- **Decoupled `[ Usage | Speed ]` Analytics**: Inspect local CLI token usage, stacked daily trends, annual activity heatmaps, and model throughput (TPS/TTFT) with responsive mobile charts and stat-cached scans.
 
 ### 4. Security & Network Hardening
-- Strict `allowedRoot` path and symlink confinement, `git --literal-pathspecs`, constant-time SHA-256 Bearer auth, LRU-bounded IP brute-force lockout, sandboxed CSP on `/api/files/raw`, and PTY concurrency/reaper guards.
-- Tuned for **Cloudflare Tunnel** and **Tailscale**: `95s` HTTP `keepAliveTimeout` (> Cloudflare's 60s idle pool), `TCP_NODELAY`, `25s` WebSocket protocol heartbeats, stale-while-revalidate `/api/info` caching, and deduplicated `herdr`/GPU/tmux probes.
+- Strict `allowedRoot` path and symlink confinement, `git --literal-pathspecs`, constant-time SHA-256 Bearer auth, `CF-Ray`-verified proxy IP resolution & LRU-bounded brute-force lockout, sandboxed CSP on `/api/files/raw`, and PTY concurrency/reaper guards.
+- Tuned for **Cloudflare Tunnel** and **Tailscale**: `95s` HTTP `keepAliveTimeout` (> Cloudflare's 60s idle pool), `TCP_NODELAY`, `25s` WebSocket protocol heartbeats, stale-while-revalidate `/api/info` caching, debounced session metadata persistence with JSONL tail recovery, and lazy-loaded Live Demo fixtures (kept out of the production PWA chunk).
 
 ---
 
@@ -153,21 +154,21 @@ pocket-deck/
 │   ├── shared/                       # Shared TypeScript protocol & event types
 │   └── daemon/                       # Lightweight host daemon
 │       └── src/
-│           ├── server.ts             # Composition root (HTTP/WS + graceful shutdown)
-│           ├── server/               # Modular auth, http-utils, static cache, ws, notifications & routes/*
-│           ├── adapters/             # Herdr bridge, native CLI runners, transcript & stream parsers
+│           ├── server.ts             # Composition root (HTTP/WS + graceful shutdown & store flush)
+│           ├── server/               # Modular auth, http-utils, static cache, ws, notify-inbox, notifications & routes/*
+│           ├── adapters/             # Herdr bridge, AGY subagent resolver, native CLI runners & transcript parsers
 │           ├── terminal.ts           # Zero node-gyp Python 3 stdlib PTY bridge
 │           ├── system.ts             # SWR /api/info cache, GPU/tmux probes, Tailscale & SSH parser
 │           ├── files.ts              # allowedRoot confinement, read-only files, Git diff & uploads
 │           ├── notify.ts             # Zero-GMS push notifications (ntfy / ServerChan / Webhook)
-│           └── usage.ts              # Local CLI usage & speed analytics
+│           └── usage.ts              # Local CLI usage & speed analytics (stat-cached scans)
 ├── apps/
 │   └── web/                          # Mobile-first React + Tailwind + xterm.js PWA & Capacitor Android
 │       ├── public/                   # Brand icons (SVG + 192/512 PNG), manifest.webmanifest & sw.js
 │       └── src/
-│           ├── App.tsx               # Minimal shell, /api/health RTT monitor, themes & navigation
+│           ├── App.tsx               # Single-header immersive 5-tab shell, structured alerts, PWA update & routing
 │           ├── components/           # ChatTab (+ chat/*), TerminalTab (+ terminal/*), WorkspaceTab (+ workspace/*), UsageTab (+ usage/*), ServersTab
-│           └── lib/                  # API client, Markdown/KaTeX, agent-choice parser, terminal-keys, slash-commands
+│           └── lib/                  # API client, Markdown/KaTeX, file-ref jump, notify-rules, 120Hz terminal-scroll, lazy demo-mode
 ├── docs/                             # Brand assets, architecture diagrams & threat model
 ├── scripts/                          # One-command installer, systemd template & Android patcher
 └── .github/workflows/                # CI test suite & Zero-GMS Android APK workflow

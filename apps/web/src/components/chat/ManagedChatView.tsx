@@ -47,6 +47,7 @@ export interface ManagedChatViewProps {
   onCloseSessionSettings: () => void;
   onBack: () => void;
   onHandoffTmux: () => void;
+  onOpenFileRef?: (filePath: string) => void;
 }
 
 export function ManagedChatView({
@@ -88,6 +89,7 @@ export function ManagedChatView({
   onCloseSessionSettings,
   onBack,
   onHandoffTmux,
+  onOpenFileRef,
 }: ManagedChatViewProps) {
   const isRunning = session?.status === 'running';
 
@@ -159,7 +161,11 @@ export function ManagedChatView({
           className="pd-chat-scroll scrollbar-thin min-h-0 w-full min-w-0 max-w-full flex-1 px-4 py-4 md:px-6 md:py-6"
         >
           <div className="mx-auto w-full min-w-0 max-w-3xl">
-            <TimelineView items={timelineItems} isActiveStream={Boolean(isRunning)} />
+            <TimelineView
+              items={timelineItems}
+              isActiveStream={Boolean(isRunning)}
+              onOpenFileRef={onOpenFileRef}
+            />
             <ConversationNoticePills notices={notices} />
           </div>
         </div>

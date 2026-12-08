@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatSession } from '@pocket-deck/shared';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import {
   AgentRunner,
@@ -565,5 +565,116 @@ describe('Daemon HTTP/WS P0 & P1 security hardening integration', () => {
       body: JSON.stringify({ name: 'ok', command: 'echo hi', cwd: 999 }),
     });
     expect(badSnippetCwd.status).toBe(400);
+  });
+});
+
+describe('Daemon disk-write debounce and Codex header cache optimizations', () => {
+  it('debounces streaming sessions.json writes, recovers unflushed deltas from JSONL tail, and flushes cleanly', () => {
+    const dataDir = makeTempDir('pd-debounce-');
+    const store = new SessionStore(dataDir, { persistDebounceMs: 5000 });
+    const session = store.createSession({ engine: 'claude', title: 'Stream Test', cwd: dataDir }, dataDir);
+    store.appendEvent(session.id, { type: 'user_message', text: 'hello' });
+
+    const sessionsFile = path.join(dataDir, 'sessions.json');
+    const renameSpy = vi.spyOn(fs, 'renameSync');
+    try {
+      for (let i = 1; i <= 25; i += 1) {
+        store.appendEvent(session.id, { type: 'text_delta', turnId: 't1', text: `chunk-${i}` });
+      }
+      // Streaming deltas must not rewrite sessions.json synchronously on every chunk
+      expect(renameSpy).not.toHaveBeenCalled();
+
+      // Raw sessions.json still holds seq=1 prior to flush
+      const rawBeforeFlush = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')) as ChatSession[];
+      expect(rawBeforeFlush[0]?.lastSeq).toBe(1);
+
+      // Simulating a hard crash before flush still recovers full seq & preview via JSONL tail
+      const crashedRecovery = new SessionStore(dataDir);
+      expect(crashedRecovery.getSession(session.id)?.lastSeq).toBe(26);
+      expect(crashedRecovery.getSession(session.id)?.lastPreview).toBe('chunk-25');
+
+      // Explicit flush persists the coalesced metadata in one atomic rename
+      store.flush();
+      expect(renameSpy).toHaveBeenCalledTimes(1);
+      const rawAfterFlush = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')) as ChatSession[];
+      expect(rawAfterFlush[0]?.lastSeq).toBe(26);
+      expect(rawAfterFlush[0]?.lastPreview).toBe('chunk-25');
+
+      // Turn boundary persists immediately
+      store.appendEvent(session.id, {
+        type: 'turn_end',
+        turnId: 't1',
+        status: 'completed',
+        exitCode: 0,
+        durationMs: 120,
+      });
+      expect(renameSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      renameSpy.mockRestore();
+      store.flush();
+    }
+  });
+
+  it('caches unchanged Codex session_meta headers across repeated scanLocal calls and invalidates on change', () => {
+    const homeDir = makeTempDir('pd-codex-cache-home-');
+    const dataDir = makeTempDir('pd-codex-cache-data-');
+    const sessionsDir = path.join(homeDir, '.codex', 'sessions', '2026', '12', '08');
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const codexFile = path.join(sessionsDir, 'rollout-2026-12-08T10-00-00-test.jsonl');
+    const baseLines = [
+      JSON.stringify({ type: 'session_meta', payload: { id: 'codex-sess-alpha' } }),
+      JSON.stringify({
+        type: 'turn_context',
+        timestamp: '2026-12-08T10:00:01Z',
+        payload: { model: 'gpt-5-codex' },
+      }),
+      JSON.stringify({
+        type: 'event_msg',
+        timestamp: '2026-12-08T10:00:05Z',
+        payload: {
+          type: 'token_count',
+          info: {
+            total_token_usage: {
+              input_tokens: 1000,
+              cached_input_tokens: 200,
+              output_tokens: 300,
+              reasoning_output_tokens: 0,
+              total_tokens: 1300,
+            },
+          },
+        },
+      }),
+    ];
+    fs.writeFileSync(codexFile, `${baseLines.join('\n')}\n`, 'utf8');
+
+    const svc = new UsageAnalyticsService({
+      homeDir,
+      dataDir,
+      machineName: 'test-box',
+      getFeedUrl: () => '',
+    });
+
+    const openSpy = vi.spyOn(fs, 'openSync');
+    try {
+      const first = svc.scanLocal();
+      expect(first.rows.length).toBeGreaterThan(0);
+      expect(openSpy).toHaveBeenCalledWith(codexFile, 'r');
+
+      openSpy.mockClear();
+      const second = svc.scanLocal();
+      expect(second.rows).toEqual(first.rows);
+      // Unchanged file must hit codexHeaderCache without re-opening the file
+      expect(openSpy).not.toHaveBeenCalled();
+
+      // Mutate file size/mtime -> cache must invalidate and re-read header
+      fs.appendFileSync(codexFile, '\n', 'utf8');
+      const now = new Date(Date.now() + 2000);
+      fs.utimesSync(codexFile, now, now);
+
+      svc.scanLocal();
+      expect(openSpy).toHaveBeenCalledWith(codexFile, 'r');
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 });

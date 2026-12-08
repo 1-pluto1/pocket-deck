@@ -9,6 +9,7 @@ import { renderMarkdownToHtml } from '../lib/markdown';
 interface MarkdownViewProps {
   text: string;
   className?: string;
+  onOpenFileRef?: (filePath: string) => void;
 }
 
 interface ExpandedTableState {
@@ -49,7 +50,11 @@ function extractTableAsMarkdown(tableEl: HTMLTableElement): string {
   return lines.join('\n');
 }
 
-export const MarkdownView = memo(function MarkdownView({ text, className = '' }: MarkdownViewProps) {
+export const MarkdownView = memo(function MarkdownView({
+  text,
+  className = '',
+  onOpenFileRef,
+}: MarkdownViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [expandedTable, setExpandedTable] = useState<ExpandedTableState | null>(null);
   const [density, setDensity] = useState<TableDensity>('normal');
@@ -122,62 +127,70 @@ export const MarkdownView = memo(function MarkdownView({ text, className = '' }:
     };
   }, [expandedTable]);
 
-  const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement | null;
-    if (!target) return;
+  const handleClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
 
-    const expandTableBtn = target.closest<HTMLButtonElement>('button[data-pd-table-expand]');
-    if (expandTableBtn) {
-      const card = expandTableBtn.closest('.pd-table-card');
-      const tableEl = card?.querySelector<HTMLTableElement>('table');
-      if (!tableEl) return;
-      const cols = tableEl.querySelectorAll('thead th').length;
-      const rows = tableEl.querySelectorAll('tbody tr').length;
-      setDensity('normal');
-      setStickyFirstCol(false);
-      setCopiedTable(false);
-      setExpandedTable({
-        html: tableEl.outerHTML,
-        cols,
-        rows,
-        markdownCopy: extractTableAsMarkdown(tableEl),
-      });
-      return;
-    }
+      const expandTableBtn = target.closest<HTMLButtonElement>('button[data-pd-table-expand]');
+      if (expandTableBtn) {
+        const card = expandTableBtn.closest('.pd-table-card');
+        const tableEl = card?.querySelector<HTMLTableElement>('table');
+        if (!tableEl) return;
+        const cols = tableEl.querySelectorAll('thead th').length;
+        const rows = tableEl.querySelectorAll('tbody tr').length;
+        setDensity('normal');
+        setStickyFirstCol(false);
+        setCopiedTable(false);
+        setExpandedTable({
+          html: tableEl.outerHTML,
+          cols,
+          rows,
+          markdownCopy: extractTableAsMarkdown(tableEl),
+        });
+        return;
+      }
 
-    const copyBtn = target.closest<HTMLButtonElement>('button[data-pd-copy]');
-    if (copyBtn) {
-      const block = copyBtn.closest('.pd-code-block');
-      const codeText = block?.querySelector('pre code')?.textContent ?? '';
-      if (!codeText) return;
-      navigator.clipboard
-        ?.writeText(codeText)
-        .then(() => {
-          const prev = copyBtn.textContent;
-          copyBtn.textContent = '已复制 ✓';
-          setTimeout(() => {
-            copyBtn.textContent = prev || '复制';
-          }, 1400);
-        })
-        .catch(() => {});
-      return;
-    }
+      const copyBtn = target.closest<HTMLButtonElement>('button[data-pd-copy]');
+      if (copyBtn) {
+        const block = copyBtn.closest('.pd-code-block');
+        const codeText = block?.querySelector('pre code')?.textContent ?? '';
+        if (!codeText) return;
+        navigator.clipboard
+          ?.writeText(codeText)
+          .then(() => {
+            const prev = copyBtn.textContent;
+            copyBtn.textContent = '已复制 ✓';
+            setTimeout(() => {
+              copyBtn.textContent = prev || '复制';
+            }, 1400);
+          })
+          .catch(() => {});
+        return;
+      }
 
-    const fileBtn = target.closest<HTMLButtonElement>('button[data-pd-file-path]');
-    if (fileBtn) {
-      const filePath = fileBtn.dataset.pdFilePath;
-      if (!filePath) return;
-      navigator.clipboard
-        ?.writeText(filePath)
-        .then(() => {
-          fileBtn.dataset.copied = '1';
-          setTimeout(() => {
-            delete fileBtn.dataset.copied;
-          }, 1200);
-        })
-        .catch(() => {});
-    }
-  }, []);
+      const fileBtn = target.closest<HTMLButtonElement>('button[data-pd-file-path]');
+      if (fileBtn) {
+        const filePath = fileBtn.dataset.pdFilePath;
+        if (!filePath) return;
+        if (onOpenFileRef) {
+          setExpandedTable(null);
+          onOpenFileRef(filePath);
+          return;
+        }
+        navigator.clipboard
+          ?.writeText(filePath)
+          .then(() => {
+            fileBtn.dataset.copied = '1';
+            setTimeout(() => {
+              delete fileBtn.dataset.copied;
+            }, 1200);
+          })
+          .catch(() => {});
+      }
+    },
+    [onOpenFileRef],
+  );
 
   const html = useMemo(() => renderMarkdownToHtml(text), [text]);
 

@@ -12,8 +12,9 @@ import {
 } from 'lucide-react';
 import type { HerdrAgentInfo, HerdrStatus, ServerInfo, ServerProfile } from '@pocket-deck/shared';
 import { useAndroidBack } from './lib/android-bridge';
-import { DEMO_SERVER_PROFILE, isDemoMode } from './lib/demo-mode';
+import { DEMO_SERVER_PROFILE, isDemoMode } from './lib/demo-env';
 import { PocketDeckApi, detectSameOriginBaseUrl, parsePairingUri, probeHealth } from './lib/api';
+import { parseFileRefTarget, resolveWorkspaceFileTarget } from './lib/file-ref';
 import { isNativePlatform, notifyAgentEvent } from './lib/notifications';
 import {
   evaluateHerdrNotificationEvents,
@@ -46,7 +47,7 @@ import { PairingSheet } from './components/PairingSheet';
 import { ServersTab } from './components/ServersTab';
 import type { TerminalAttachTarget } from './components/TerminalTab';
 import { UsageTab } from './components/UsageTab';
-import { WorkspaceTab } from './components/WorkspaceTab';
+import { WorkspaceTab, type PendingWorkspaceFileOpen } from './components/WorkspaceTab';
 
 const LazyTerminalTab = lazy(() =>
   import('./components/TerminalTab').then((m) => ({ default: m.TerminalTab })),
@@ -221,6 +222,8 @@ export function App() {
     return new URLSearchParams(window.location.search).get('agent')?.trim() || null;
   });
   const [pendingPromptDraft, setPendingPromptDraft] = useState<string | null>(null);
+  const [pendingFileOpen, setPendingFileOpen] = useState<PendingWorkspaceFileOpen | null>(null);
+  const fileOpenSeqRef = useRef(0);
   const [toast, setToast] = useState<{ id: number; text: string; tone: 'ok' | 'warn' | 'info' } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -351,6 +354,8 @@ export function App() {
     consecutiveOfflineRef.current = 0;
     wasOnlineRef.current = false;
     lastNotifyEventIdRef.current = null;
+    fileOpenSeqRef.current += 1;
+    setPendingFileOpen(null);
   }, [activeServer?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleChangeCwd = useCallback(
@@ -685,6 +690,89 @@ export function App() {
     [handleChangeCwd],
   );
 
+  const handleOpenFileRef = useCallback(
+    (rawFilePath: string, preferredCwd?: string) => {
+      if (!api) return;
+      const copyFallback = (message: string) => {
+        navigator.clipboard?.writeText(rawFilePath).catch(() => {});
+        showToast(message, 'warn');
+      };
+      const parsed = parseFileRefTarget(rawFilePath);
+      if (!parsed) {
+        copyFallback('无效文件路径，已复制');
+        return;
+      }
+      const resolved = resolveWorkspaceFileTarget(parsed.path, {
+        preferredCwd: preferredCwd || activeCwd || undefined,
+        knownCwds: [
+          activeCwd,
+          serverInfo?.defaultCwd,
+          ...(serverInfo?.workspaces ?? []),
+          ...(herdrStatus?.agents.map((a) => a.cwd) ?? []),
+        ],
+      });
+      if (!resolved) {
+        copyFallback('无法定位目录，已复制路径');
+        return;
+      }
+
+      const reqId = ++fileOpenSeqRef.current;
+      const returnToChat = activeTabRef.current === 'chat';
+
+      void api
+        .getFileContent(resolved.cwd, resolved.rel)
+        .then((data) => {
+          if (reqId !== fileOpenSeqRef.current) return;
+          handleChangeCwd(resolved.cwd);
+          setPendingFileOpen({
+            id: reqId,
+            cwd: resolved.cwd,
+            file: {
+              rel: resolved.rel,
+              mimeType: data.mimeType,
+              isBinary: data.isBinary,
+              sizeBytes: data.sizeBytes,
+              content: data.content,
+              rawUrl: api.getRawFileUrl(resolved.cwd, resolved.rel, data.rawUrl),
+              focusLine: parsed.line,
+              focusEndLine: parsed.endLine,
+              focusSeq: reqId,
+            },
+            returnToChat,
+          });
+          setActiveTab('workspace');
+        })
+        .catch((err) => {
+          if (reqId !== fileOpenSeqRef.current) return;
+          const msg = err instanceof Error ? err.message : '';
+          if (/outside allowed|escapes|access denied/i.test(msg)) {
+            copyFallback('文件超出允许目录，已复制路径');
+          } else if (/not found|enoent/i.test(msg)) {
+            copyFallback('文件不存在，已复制路径');
+          } else {
+            copyFallback('无法打开文件，已复制路径');
+          }
+        });
+    },
+    [
+      api,
+      activeCwd,
+      serverInfo?.defaultCwd,
+      serverInfo?.workspaces,
+      herdrStatus?.agents,
+      handleChangeCwd,
+      showToast,
+    ],
+  );
+
+  const handleConsumePendingFileOpen = useCallback(() => {
+    setPendingFileOpen(null);
+  }, []);
+
+  const handleReturnToChat = useCallback(() => {
+    setActiveTab('chat');
+  }, []);
+
   const handleAskAgentFromWorkspace = useCallback((draft: string) => {
     setPendingPromptDraft(draft);
     setActiveTab('chat');
@@ -847,6 +935,7 @@ export function App() {
             pendingPromptDraft={pendingPromptDraft}
             onConsumePendingPromptDraft={() => setPendingPromptDraft(null)}
             onOpenWorkspace={handleOpenWorkspace}
+            onOpenFileRef={handleOpenFileRef}
             onOpenServers={() => setActiveTab('servers')}
             onToast={showToast}
             onRefreshHerdr={refreshHerdr}
@@ -897,6 +986,10 @@ export function App() {
             herdrStatus={herdrStatus}
             activeCwd={activeCwd}
             visible={activeTab === 'workspace'}
+            pendingFileOpen={pendingFileOpen}
+            onConsumePendingFileOpen={handleConsumePendingFileOpen}
+            onReturnToChat={handleReturnToChat}
+            onOpenFileRef={handleOpenFileRef}
             onChangeCwd={handleChangeCwd}
             onAskAgent={handleAskAgentFromWorkspace}
             onDetailModeChange={setWorkspaceInDetail}

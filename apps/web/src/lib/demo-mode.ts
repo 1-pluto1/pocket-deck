@@ -23,6 +23,7 @@ import type {
   UpdateSessionRequest,
   UsageConfig,
 } from '@pocket-deck/shared';
+import { DEMO_BASE_URL, DEMO_SERVER_PROFILE, DEMO_TOKEN, isDemoMode } from './demo-env';
 import {
   buildDemoGitDiff,
   buildDemoGitStatus,
@@ -31,9 +32,6 @@ import {
   buildDemoServerInfo,
   buildDemoUsageDashboard,
   createInitialDemoState,
-  DEMO_BASE_URL,
-  DEMO_SERVER_PROFILE,
-  DEMO_TOKEN,
   type DemoHerdrAgentState,
   type DemoState,
   getDemoFileContent,
@@ -41,7 +39,7 @@ import {
   renderChoiceScreenText,
 } from './demo-fixtures';
 
-export { DEMO_BASE_URL, DEMO_SERVER_PROFILE, DEMO_TOKEN };
+export { DEMO_BASE_URL, DEMO_SERVER_PROFILE, DEMO_TOKEN, isDemoMode };
 
 const DEMO_HTTP_ORIGIN = new URL(DEMO_BASE_URL).origin.toLowerCase();
 const DEMO_WS_HOST = new URL(DEMO_BASE_URL).host.toLowerCase();
@@ -52,20 +50,6 @@ let originalFetch: typeof globalThis.fetch | null = null;
 let originalWebSocket: typeof globalThis.WebSocket | null = null;
 const activeSockets = new Set<DemoVirtualWebSocket>();
 const chatListeners = new Map<string, Set<DemoVirtualWebSocket>>();
-
-export function isDemoMode(): boolean {
-  if (import.meta.env?.VITE_DEMO_MODE === '1') {
-    return true;
-  }
-  if (typeof window !== 'undefined' && typeof window.location?.search === 'string') {
-    try {
-      return new URLSearchParams(window.location.search).get('demo') === '1';
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
 
 function isDemoHttpUrl(rawUrl: string): boolean {
   try {

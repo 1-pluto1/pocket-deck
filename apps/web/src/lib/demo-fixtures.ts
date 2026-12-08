@@ -19,7 +19,6 @@ import type {
   RecentSpeedSample,
   RemoteGpuResponse,
   ServerInfo,
-  ServerProfile,
   Snippet,
   SshHostEntry,
   TailscaleStatus,
@@ -27,18 +26,9 @@ import type {
   UsageMachineFeed,
   UsageRow,
 } from '@pocket-deck/shared';
+import { DEMO_BASE_URL, DEMO_SERVER_PROFILE, DEMO_TOKEN } from './demo-env';
 
-export const DEMO_BASE_URL = 'https://demo.pocketdeck.local';
-export const DEMO_TOKEN = 'demo-token';
-
-export const DEMO_SERVER_PROFILE: ServerProfile = {
-  id: 'demo-tokyo-box',
-  name: 'Dev Box (Demo)',
-  baseUrl: DEMO_BASE_URL,
-  token: DEMO_TOKEN,
-  tailscaleIp: '100.64.0.10',
-  lastConnectedAt: new Date().toISOString(),
-};
+export { DEMO_BASE_URL, DEMO_SERVER_PROFILE, DEMO_TOKEN };
 
 export interface DemoChoiceOption {
   label: string;

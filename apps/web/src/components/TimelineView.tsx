@@ -29,6 +29,7 @@ interface TimelineViewProps {
   emptySubtitle?: string;
   thinkingMode?: ThinkingDisplayMode;
   isActiveStream?: boolean;
+  onOpenFileRef?: (filePath: string) => void;
 }
 
 const MAX_INLINE_LINES = 24;
@@ -528,13 +529,15 @@ interface TurnCardProps {
   isLatestTurn: boolean;
   thinkingMode: ThinkingDisplayMode;
   isActiveStream: boolean;
+  onOpenFileRef?: (filePath: string) => void;
 }
 
 function areTurnCardPropsEqual(prev: TurnCardProps, next: TurnCardProps): boolean {
   if (
     prev.isLatestTurn !== next.isLatestTurn ||
     prev.isActiveStream !== next.isActiveStream ||
-    prev.thinkingMode !== next.thinkingMode
+    prev.thinkingMode !== next.thinkingMode ||
+    prev.onOpenFileRef !== next.onOpenFileRef
   ) {
     return false;
   }
@@ -574,7 +577,13 @@ function areTurnCardPropsEqual(prev: TurnCardProps, next: TurnCardProps): boolea
   return true;
 }
 
-const TurnCard = memo(function TurnCard({ turn, isLatestTurn, thinkingMode, isActiveStream }: TurnCardProps) {
+const TurnCard = memo(function TurnCard({
+  turn,
+  isLatestTurn,
+  thinkingMode,
+  isActiveStream,
+  onOpenFileRef,
+}: TurnCardProps) {
   const [copiedTurn, setCopiedTurn] = useState(false);
   const isStreaming = turn.status === 'streaming' && isActiveStream;
   const copyableText = turn.steps
@@ -638,7 +647,13 @@ const TurnCard = memo(function TurnCard({ turn, isLatestTurn, thinkingMode, isAc
               </div>
             );
           }
-          return <MarkdownView key={block.id} text={sanitizeDisplayText(block.text)} />;
+          return (
+            <MarkdownView
+              key={block.id}
+              text={sanitizeDisplayText(block.text)}
+              onOpenFileRef={onOpenFileRef}
+            />
+          );
         })}
 
         {isStreaming && blocks.length === 0 && (
@@ -713,6 +728,7 @@ export function TimelineView({
   emptySubtitle = '输入指令开始对话',
   thinkingMode = 'auto',
   isActiveStream = true,
+  onOpenFileRef,
 }: TimelineViewProps) {
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_ITEMS);
 
@@ -819,6 +835,7 @@ export function TimelineView({
             isLatestTurn={item.turnId === lastTurnId}
             thinkingMode={thinkingMode}
             isActiveStream={isActiveStream}
+            onOpenFileRef={onOpenFileRef}
           />
         );
       })}

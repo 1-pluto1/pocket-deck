@@ -12,6 +12,7 @@ export interface ComposerBarProps {
   uploadingCount: number;
   sending: boolean;
   isRunning: boolean;
+  allowSendWhileRunning?: boolean;
   error: string | null;
   engine?: string;
   placeholder?: string;
@@ -34,6 +35,7 @@ export function ComposerBar({
   uploadingCount,
   sending,
   isRunning,
+  allowSendWhileRunning = false,
   error,
   engine,
   placeholder = '输入指令或 / 唤起命令…',
@@ -61,6 +63,10 @@ export function ComposerBar({
       setSlashDismissedFor(null);
     }
   }, [promptText, slashDismissedFor]);
+
+  const hasDraft = Boolean(promptText.trim() || attachments.length > 0);
+  const showAbortButton =
+    isRunning && (!allowSendWhileRunning || (!hasDraft && !sending && uploadingCount === 0));
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const cd = e.clipboardData;
@@ -303,7 +309,7 @@ export function ComposerBar({
               // Shift+Enter inserts a newline; plain Enter or Ctrl/Cmd+Enter sends
               if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
               e.preventDefault();
-              if (isRunning || sending || uploadingCount > 0) return;
+              if ((isRunning && !allowSendWhileRunning) || sending || uploadingCount > 0) return;
               if (!promptText.trim() && attachments.length === 0) return;
               onSend();
             }}
@@ -311,13 +317,13 @@ export function ComposerBar({
             className="max-h-[130px] min-h-[36px] min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-sm leading-5 text-[var(--primary)] placeholder:text-[var(--secondary)] focus:outline-none"
           />
 
-          {isRunning ? (
+          {showAbortButton ? (
             <button
               type="button"
               onClick={onAbort}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--entry)] active:opacity-85"
               style={{ backgroundColor: 'var(--danger)' }}
-              title="中断"
+              title={allowSendWhileRunning ? '中断 (Esc)' : '中断'}
               aria-label="中断"
             >
               <Square className="h-3 w-3 fill-current" />

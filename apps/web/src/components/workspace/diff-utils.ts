@@ -12,6 +12,9 @@ export interface PreviewFile {
   sizeBytes: number;
   content?: string;
   rawUrl: string;
+  focusLine?: number;
+  focusEndLine?: number;
+  focusSeq?: number;
 }
 
 export const CODE_FONT_KEY = 'pocketdeck.codeFontSize.v2';

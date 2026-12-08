@@ -2,6 +2,32 @@
 
 All notable changes to PocketDeck are documented here.
 
+## [Unreleased]
+
+### Added
+- **Clickable `file://#L` Code Chips in Chat**: Tapping any `file://` chip in Markdown replies opens the target file directly in the `Projects` reader scrolled and highlighted at the referenced line range, with `←` / Android Back returning seamlessly to the conversation (graceful clipboard-copy toast fallback if unavailable).
+- **1-Tap Composer Stop (`Esc`) for Live Agents**: While a Herdr agent is working and the composer input is empty, the right action button switches to a red Stop (`Esc`) button; typing a steering draft automatically restores Send.
+- **Structured PWA System Notifications & Generic External Notify Inbox**:
+  - Unified `[Source · Target] Reason` + summary notification format (`notify-rules.ts`) covering approvals, completions, crashed runs, debounced disconnects, host disk/RAM alerts, and cross-pane foreground alerts.
+  - Delivered via `ServiceWorkerRegistration.showNotification()` (Android Edge/Chrome PWA compatible) with `notificationclick` deep-linking straight to the target agent.
+  - Added Bearer-authenticated `POST /api/notify/event` & `GET /api/notify/events` (`NotifyInbox`) piggybacked on `GET /api/herdr/status` (`notifyEventSeq`) so local CLI tools and training scripts can push structured alerts with zero idle polling.
+- **1-Tap PWA Cache Refresh**: Added automatic top banner on Service Worker update (`pocketdeck:sw-updated`) plus a manual in-app cache refresh button (`forceReloadWebApp`) in the `Nodes` tab for standalone PWAs without browser chrome.
+- **AGY Subagent Canonical Resolution & Active Subagent Status**: Mapped internal AGY subagent transcripts back to their parent conversation UUID (`resolveCanonicalAgySession`), filtered subagents out of standalone session lists, and upgraded parent panes running active subagents from `done`/`idle` to `working`.
+
+### Changed
+- **Immersive Single-Header Navigation & Calm 4-Group Triage**:
+  - Removed the redundant global top node header (moved theme switch to `Nodes`), unified flat `--theme` surfaces, renamed the middle tab from `代码` to `项目`, and auto-hid the bottom nav inside Chat detail, Terminal, and File/Diff readers.
+  - Simplified conversation list into 4 mutually exclusive groups (`Needs Approval` → `Working` → unreviewed `Done` with 1-tap `✓ 已阅` → collapsed `Idle`), removing cluttered inline terminal previews and action buttons from list rows.
+- **Decoupled `[ Usage | Speed ]` Dashboard**: Split token analytics and speed benchmarking into two top-level views with responsive mobile SVG charts, consistent range/date/machine filtering, and touch scrubbing on `TpsTrendChart`.
+- **120Hz `rAF`-Coalesced Terminal Touch Scrolling**: Upgraded `terminal-scroll.ts` to drive normal-buffer `.xterm-viewport.scrollTop` smoothly via `requestAnimationFrame` inertia, calibrated ~30Hz TUI mouse-wheel pacing, and coalesced WebSocket input frames via `queueMicrotask`.
+- **Production Bundle & Daemon I/O Optimizations**:
+  - Split `demo-env.ts` so `demo-mode.ts` + `demo-fixtures.ts` (~3,550 lines) load dynamically only in Demo Mode, shrinking the production PWA chunk.
+  - Debounced `SessionStore` `sessions.json` writes during streaming deltas (400ms coalesce + immediate flush at turn boundaries/shutdown + durable `events/<id>.jsonl` tail crash-recovery on boot) and added stat-cached Codex `session_meta` header reads in `UsageAnalyticsService`.
+
+### Fixed
+- **Daemon Stability & Security Hardening**: Guarded `AgentRunner` against deleted-session crashes, guarded `/ws/terminal` against JSON `null` frames, whitelisted `PATCH /api/sessions/:id` fields and absolute attachment paths, verified `CF-Ray` + rightmost `X-Forwarded-For` in `resolveClientIp`, separated JSON error extraction from terminal output text in `adapters/herdr.ts`, expanded AGY subagent tail reads to 512 KB with `/g` regexes, tail-windowed `SessionStore.getEvents(afterSeq=0)` to the latest 2,000 events, and fixed `buildPairingInfo` LAN `localUrl` and `df -Pk` parsing.
+- **Frontend & Packaging Fixes**: Fixed Markdown fullwidth-space (`\u3000`/`\u00a0`) list infinite loop, memoized `PocketDeckApi` on `[baseUrl, token]`, fixed IME `maxHeight` on orientation/split-screen changes, isolated Demo Mode from `localStorage`, replaced chat scroll-to-bottom lockouts with a hysteresis state machine (`chat-scroll.ts`), fixed stale `ChatTab`/`TerminalTab`/`WorkspaceTab`/`ServersTab` race & cache bugs, fixed `YearActivityChart` week-column alignment, fixed relative `manifest.webmanifest` paths for GitHub Pages subpath, and synced `package.json` version into Android `build.gradle` in `scripts/patch-android-project.mjs`.
+
 ## [v0.3.1] - 2026-12-08
 
 ### Added

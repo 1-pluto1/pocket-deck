@@ -1430,6 +1430,7 @@ export class UsageAnalyticsService {
   private readonly now: () => number;
 
   private readonly fileCache = new Map<string, CachedFileResult>();
+  private readonly codexHeaderCache = new Map<string, { mtimeMs: number; size: number; sessionId: string }>();
   private cachedRemote: CachedRemoteFeed | null = null;
 
   constructor(options: UsageAnalyticsOptions) {
@@ -1449,6 +1450,20 @@ export class UsageAnalyticsService {
 
   invalidateRemoteCache(): void {
     this.cachedRemote = null;
+  }
+
+  private getCodexSessionId(filePath: string, stat: fs.Stats): string {
+    const cached = this.codexHeaderCache.get(filePath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.sessionId;
+    }
+    const sessionId = readCodexSessionId(filePath);
+    this.codexHeaderCache.set(filePath, {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      sessionId,
+    });
+    return sessionId;
   }
 
   private getOrParseFile(
@@ -1529,6 +1544,7 @@ export class UsageAnalyticsService {
 
     // 3. Codex: ~/.codex*/(sessions|archived_sessions)/**/*.jsonl
     const codexCandidates: { key: string; filePath: string; stat: fs.Stats }[] = [];
+    const seenCodexFiles = new Set<string>();
     for (const entry of safeReaddir(this.homeDir)) {
       if (!entry.name.startsWith('.codex')) continue;
       for (const sub of ['sessions', 'archived_sessions'] as const) {
@@ -1537,8 +1553,9 @@ export class UsageAnalyticsService {
         for (const fp of walkJsonlFiles(subDir)) {
           const st = safeStat(fp);
           if (!st?.isFile()) continue;
+          seenCodexFiles.add(fp);
           codexCandidates.push({
-            key: readCodexSessionId(fp),
+            key: this.getCodexSessionId(fp, st),
             filePath: fp,
             stat: st,
           });
@@ -1571,6 +1588,11 @@ export class UsageAnalyticsService {
     for (const cachedPath of this.fileCache.keys()) {
       if (!activeFiles.has(cachedPath)) {
         this.fileCache.delete(cachedPath);
+      }
+    }
+    for (const cachedPath of this.codexHeaderCache.keys()) {
+      if (!seenCodexFiles.has(cachedPath)) {
+        this.codexHeaderCache.delete(cachedPath);
       }
     }
 

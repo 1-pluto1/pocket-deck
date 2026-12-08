@@ -3,6 +3,7 @@ import { ChevronDown, FolderGit2, RefreshCw } from 'lucide-react';
 import type { FileEntry, GitStatusResponse, HerdrStatus, ServerInfo, Snippet } from '@pocket-deck/shared';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
+import { getParentRelDir } from '../lib/file-ref';
 import {
   buildWorkspaceSuggestions,
   getPathBasename,
@@ -26,12 +27,23 @@ import { FilePreviewView } from './workspace/FilePreviewView';
 import { GitDiffReader, GitStatusList } from './workspace/GitDiffView';
 import { SnippetsView, type SnippetResultEntry } from './workspace/SnippetsView';
 
+export interface PendingWorkspaceFileOpen {
+  id: number;
+  cwd: string;
+  file: PreviewFile;
+  returnToChat?: boolean;
+}
+
 interface WorkspaceTabProps {
   api: PocketDeckApi;
   serverInfo: ServerInfo | null;
   herdrStatus?: HerdrStatus | null;
   activeCwd: string;
   visible?: boolean;
+  pendingFileOpen?: PendingWorkspaceFileOpen | null;
+  onConsumePendingFileOpen?: () => void;
+  onReturnToChat?: () => void;
+  onOpenFileRef?: (filePath: string, preferredCwd?: string) => void;
   onChangeCwd: (cwd: string) => void;
   onAskAgent?: (promptDraft: string) => void;
   onDetailModeChange?: (inDetail: boolean) => void;
@@ -45,6 +57,10 @@ export function WorkspaceTab({
   herdrStatus,
   activeCwd,
   visible = true,
+  pendingFileOpen,
+  onConsumePendingFileOpen,
+  onReturnToChat,
+  onOpenFileRef,
   onChangeCwd,
   onAskAgent,
   onDetailModeChange,
@@ -88,6 +104,7 @@ export function WorkspaceTab({
   const [filesLoading, setFilesLoading] = useState(false);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<PreviewFile | null>(null);
+  const [returnToChatOnClose, setReturnToChatOnClose] = useState(false);
 
   // Snippets state (persisted across sub-tab switches)
   const [snippets, setSnippets] = useState<Snippet[]>([]);
@@ -222,6 +239,7 @@ export function WorkspaceTab({
     setFilesError(null);
     try {
       const data = await api.getFileContent(cwd, entry.path);
+      setReturnToChatOnClose(false);
       setPreviewFile({
         rel: entry.path,
         mimeType: data.mimeType,
@@ -255,6 +273,7 @@ export function WorkspaceTab({
   previewFileRef.current = previewFile;
   const relPathRef = useRef(relPath);
   relPathRef.current = relPath;
+  const wasVisibleRef = useRef(visible);
 
   // Reset stale workspace sub-view state whenever cwd or api changes externally
   useEffect(() => {
@@ -268,6 +287,7 @@ export function WorkspaceTab({
     setFileQuery('');
     setPreviewFile(null);
     previewFileRef.current = null;
+    setReturnToChatOnClose(false);
     setSelectedDiffFile(null);
     setDiffText('');
     setGitStatus(null);
@@ -280,19 +300,64 @@ export function WorkspaceTab({
     }
   }, [cwd, api]);
 
+  // Open a specific file jumped to from a chat `file://#L` chip
+  useEffect(() => {
+    if (!pendingFileOpen) return;
+    const parentRel = getParentRelDir(pendingFileOpen.file.rel);
+    setSubTab('files');
+    setRelPath(parentRel);
+    relPathRef.current = parentRel;
+    setFileQuery('');
+    setFilesError(null);
+    setPreviewFile(pendingFileOpen.file);
+    previewFileRef.current = pendingFileOpen.file;
+    setReturnToChatOnClose(Boolean(pendingFileOpen.returnToChat));
+    onConsumePendingFileOpen?.();
+  }, [pendingFileOpen, onConsumePendingFileOpen]);
+
+  // Clear one-shot return-to-chat flag if user navigates away from WorkspaceTab via another route
+  useEffect(() => {
+    if (wasVisibleRef.current && !visible && returnToChatOnClose) {
+      setReturnToChatOnClose(false);
+    }
+    wasVisibleRef.current = visible;
+  }, [visible, returnToChatOnClose]);
+
   useEffect(() => {
     if (!visible) return;
     if (subTab === 'git') {
       void loadGit();
     } else if (subTab === 'files') {
       // Returning to WorkspaceTab with unchanged cwd/api while a file preview is open must NOT wipe previewFile
-      if (!previewFileRef.current) {
+      if (!previewFileRef.current && !pendingFileOpen) {
         void loadDir(relPathRef.current);
       }
     } else {
       void loadSnippets();
     }
   }, [visible, subTab, cwd, api]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const closePreviewFile = useCallback(() => {
+    setPreviewFile(null);
+    previewFileRef.current = null;
+    if (returnToChatOnClose) {
+      setReturnToChatOnClose(false);
+      onReturnToChat?.();
+    }
+  }, [returnToChatOnClose, onReturnToChat]);
+
+  const handleAskAgentFromPreview = useMemo(() => {
+    if (!onAskAgent) return undefined;
+    return (draft: string) => {
+      setReturnToChatOnClose(false);
+      onAskAgent(draft);
+    };
+  }, [onAskAgent]);
+
+  const handleOpenFileRefFromPreview = useMemo(() => {
+    if (!onOpenFileRef) return undefined;
+    return (filePath: string) => onOpenFileRef(filePath, cwd);
+  }, [onOpenFileRef, cwd]);
 
   const switchCwd = (nextCwd: string) => {
     onChangeCwd(nextCwd);
@@ -318,9 +383,7 @@ export function WorkspaceTab({
     const segs = relPath.split('/').filter(Boolean);
     void loadDir(segs.slice(0, -1).join('/'));
   });
-  useAndroidBack(visible && !dirPickerOpen && Boolean(subTab === 'files' && previewFile), () => {
-    setPreviewFile(null);
-  });
+  useAndroidBack(visible && !dirPickerOpen && Boolean(subTab === 'files' && previewFile), closePreviewFile);
   useAndroidBack(visible && !dirPickerOpen && Boolean(subTab === 'git' && selectedDiffFile), closeDiff);
 
   // Full-height file reader view
@@ -333,12 +396,13 @@ export function WorkspaceTab({
         codeWrap={codeWrap}
         docWrap={docWrap}
         renderMd={renderMd}
-        onClose={() => setPreviewFile(null)}
+        onClose={closePreviewFile}
         onToggleRenderMd={() => setRenderMd((v) => !v)}
         onToggleCodeWrap={toggleWrap}
         onToggleDocWrap={() => setDocWrap((v) => !v)}
         onUpdateFontSize={updateFontSize}
-        onAskAgent={onAskAgent}
+        onAskAgent={handleAskAgentFromPreview}
+        onOpenFileRef={handleOpenFileRefFromPreview}
       />
     );
   }

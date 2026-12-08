@@ -1,0 +1,240 @@
+import { act, createElement, createRef } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MarkdownView } from '../components/MarkdownView';
+import { ComposerBar } from '../components/chat/ComposerBar';
+import { FilePreviewView } from '../components/workspace/FilePreviewView';
+import { getParentRelDir, parseFileRefTarget, resolveWorkspaceFileTarget } from '../lib/file-ref';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const activeCleanups: Array<() => void> = [];
+
+afterEach(() => {
+  while (activeCleanups.length > 0) {
+    activeCleanups.pop()?.();
+  }
+});
+
+function mount(node: React.ReactElement): HTMLElement {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  act(() => {
+    root.render(node);
+  });
+  activeCleanups.push(() => {
+    act(() => {
+      root.unmount();
+    });
+    host.remove();
+  });
+  return host;
+}
+
+describe('file-ref parsing and workspace target resolution', () => {
+  it('parses data-pd-file-path and file:// URIs with single lines and line ranges', () => {
+    expect(parseFileRefTarget('/repo/apps/web/src/App.tsx:42-55')).toEqual({
+      path: '/repo/apps/web/src/App.tsx',
+      line: 42,
+      endLine: 55,
+    });
+    expect(parseFileRefTarget('/repo/README.md:12')).toEqual({
+      path: '/repo/README.md',
+      line: 12,
+    });
+    expect(parseFileRefTarget('file:///repo/my%20dir/test.ts#L7-L15')).toEqual({
+      path: '/repo/my dir/test.ts',
+      line: 7,
+      endLine: 15,
+    });
+    expect(parseFileRefTarget('/repo/plain.txt')).toEqual({ path: '/repo/plain.txt' });
+    expect(parseFileRefTarget('relative/file.ts:10')).toBeNull();
+    expect(parseFileRefTarget('/repo/../secret.txt')).toBeNull();
+    expect(parseFileRefTarget('/')).toBeNull();
+    expect(parseFileRefTarget('file://evil.example/etc/passwd')).toBeNull();
+  });
+
+  it('resolves workspace root preferring preferredCwd, then deepest known workspace, then parent dir', () => {
+    expect(
+      resolveWorkspaceFileTarget('/workspace/code/app/src/index.ts', {
+        preferredCwd: '/workspace/code/app',
+        knownCwds: ['/workspace/code', '/workspace/code/app'],
+      }),
+    ).toEqual({ cwd: '/workspace/code/app', rel: 'src/index.ts' });
+
+    expect(
+      resolveWorkspaceFileTarget('/workspace/code/other/pkg/a.ts', {
+        preferredCwd: '/workspace/code/app',
+        knownCwds: ['/workspace/code', '/workspace/code/other'],
+      }),
+    ).toEqual({ cwd: '/workspace/code/other', rel: 'pkg/a.ts' });
+
+    expect(
+      resolveWorkspaceFileTarget('/srv/notes/report.md', {
+        preferredCwd: '/workspace/code/app',
+        knownCwds: ['/workspace/code/app'],
+      }),
+    ).toEqual({ cwd: '/srv/notes', rel: 'report.md' });
+
+    expect(getParentRelDir('apps/web/src/App.tsx')).toBe('apps/web/src');
+    expect(getParentRelDir('README.md')).toBe('');
+  });
+});
+
+describe('MarkdownView clickable file://#L chips', () => {
+  it('invokes onOpenFileRef with path and line suffix when clicking a rendered file chip', () => {
+    const onOpenFileRef = vi.fn();
+    const host = mount(
+      createElement(MarkdownView, {
+        text: 'See [App.tsx](file:///repo/apps/web/src/App.tsx#L123-L145) for details.',
+        onOpenFileRef,
+      }),
+    );
+
+    const chip = host.querySelector<HTMLButtonElement>('button[data-pd-file-path]');
+    expect(chip).not.toBeNull();
+    act(() => {
+      chip!.click();
+    });
+    expect(onOpenFileRef).toHaveBeenCalledWith('/repo/apps/web/src/App.tsx:123-145');
+  });
+});
+
+describe('FilePreviewView line jump & markdown raw focus mode', () => {
+  it('expands line limit beyond 400 and highlights focusLine when jumping deep into a file', () => {
+    const content = Array.from({ length: 500 }, (_, i) => `const line_${i + 1} = ${i + 1};`).join('\n');
+    const host = mount(
+      createElement(FilePreviewView, {
+        file: {
+          rel: 'src/big.ts',
+          mimeType: 'text/typescript',
+          isBinary: false,
+          sizeBytes: content.length,
+          content,
+          rawUrl: '/raw',
+          focusLine: 450,
+          focusEndLine: 452,
+          focusSeq: 1,
+        },
+        cwd: '/repo',
+        codeFontSize: 13,
+        codeWrap: false,
+        docWrap: true,
+        renderMd: true,
+        onClose: vi.fn(),
+        onToggleRenderMd: vi.fn(),
+        onToggleCodeWrap: vi.fn(),
+        onToggleDocWrap: vi.fn(),
+        onUpdateFontSize: vi.fn(),
+        onAskAgent: vi.fn(),
+      }),
+    );
+
+    expect(host.querySelector('[data-line-no="450"]')).not.toBeNull();
+    expect(host.textContent).toContain('问 L450');
+  });
+
+  it('opens markdown files with an explicit focusLine in raw source view so the target line is visible', () => {
+    const content = Array.from({ length: 20 }, (_, i) => `Line ${i + 1} content`).join('\n');
+    const host = mount(
+      createElement(FilePreviewView, {
+        file: {
+          rel: 'docs/NOTES.md',
+          mimeType: 'text/markdown',
+          isBinary: false,
+          sizeBytes: content.length,
+          content,
+          rawUrl: '/raw',
+          focusLine: 12,
+          focusSeq: 1,
+        },
+        cwd: '/repo',
+        codeFontSize: 13,
+        codeWrap: false,
+        docWrap: true,
+        renderMd: true,
+        onClose: vi.fn(),
+        onToggleRenderMd: vi.fn(),
+        onToggleCodeWrap: vi.fn(),
+        onToggleDocWrap: vi.fn(),
+        onUpdateFontSize: vi.fn(),
+      }),
+    );
+
+    expect(host.querySelector('[data-line-no="12"]')).not.toBeNull();
+  });
+});
+
+describe('ComposerBar running Stop (Esc) button behavior', () => {
+  function renderComposer(opts: {
+    promptText: string;
+    isRunning: boolean;
+    allowSendWhileRunning?: boolean;
+    onSend?: () => void;
+    onAbort?: () => void;
+  }) {
+    const onSend = opts.onSend ?? vi.fn();
+    const onAbort = opts.onAbort ?? vi.fn();
+    const host = mount(
+      createElement(ComposerBar, {
+        promptText: opts.promptText,
+        setPromptText: vi.fn(),
+        attachments: [],
+        attachmentPreviews: {},
+        removeAttachment: vi.fn(),
+        uploadingCount: 0,
+        sending: false,
+        isRunning: opts.isRunning,
+        allowSendWhileRunning: opts.allowSendWhileRunning,
+        error: null,
+        textareaRef: createRef<HTMLTextAreaElement>(),
+        fileInputRef: createRef<HTMLInputElement>(),
+        onPickFiles: vi.fn(),
+        onFileChange: vi.fn(),
+        onSend,
+        onAbort,
+      }),
+    );
+    return { host, onSend, onAbort };
+  }
+
+  it('shows Stop (Esc) when live agent is working and input is empty, and flips to Send once typing', () => {
+    const emptyCase = renderComposer({
+      promptText: '',
+      isRunning: true,
+      allowSendWhileRunning: true,
+    });
+    const stopBtn = emptyCase.host.querySelector<HTMLButtonElement>('button[aria-label="中断"]');
+    expect(stopBtn).not.toBeNull();
+    expect(stopBtn!.title).toContain('Esc');
+    act(() => {
+      stopBtn!.click();
+    });
+    expect(emptyCase.onAbort).toHaveBeenCalledTimes(1);
+
+    const draftCase = renderComposer({
+      promptText: 'follow-up steer',
+      isRunning: true,
+      allowSendWhileRunning: true,
+    });
+    expect(draftCase.host.querySelector('button[aria-label="中断"]')).toBeNull();
+    const sendBtn = draftCase.host.querySelector<HTMLButtonElement>('button[aria-label="发送"]');
+    expect(sendBtn).not.toBeNull();
+    expect(sendBtn!.disabled).toBe(false);
+    act(() => {
+      sendBtn!.click();
+    });
+    expect(draftCase.onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Stop button locked for managed sessions even when draft text exists', () => {
+    const managed = renderComposer({
+      promptText: 'queued text',
+      isRunning: true,
+      allowSendWhileRunning: false,
+    });
+    expect(managed.host.querySelector('button[aria-label="中断"]')).not.toBeNull();
+    expect(managed.host.querySelector('button[aria-label="发送"]')).toBeNull();
+  });
+});

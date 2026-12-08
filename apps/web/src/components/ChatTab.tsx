@@ -84,6 +84,7 @@ interface ChatTabProps {
   pendingPromptDraft?: string | null;
   onConsumePendingPromptDraft?: () => void;
   onOpenWorkspace?: (cwd: string) => void;
+  onOpenFileRef?: (filePath: string, preferredCwd?: string) => void;
   onOpenServers?: () => void;
   onToast?: (text: string, tone?: 'ok' | 'warn' | 'info') => void;
   onRefreshHerdr: () => Promise<void>;
@@ -103,6 +104,7 @@ export function ChatTab({
   pendingPromptDraft,
   onConsumePendingPromptDraft,
   onOpenWorkspace,
+  onOpenFileRef,
   onOpenServers,
   onToast,
   onRefreshHerdr,
@@ -1575,6 +1577,18 @@ export function ChatTab({
   }, [sessions, sessionQuery]);
   const groupedManagedSessions = useMemo(() => groupManagedSessions(filteredSessions), [filteredSessions]);
 
+  const managedFileRefCwd = activeSession?.cwd || activeCwd;
+  const handleOpenManagedFileRef = useMemo(() => {
+    if (!onOpenFileRef) return undefined;
+    return (filePath: string) => onOpenFileRef(filePath, managedFileRefCwd);
+  }, [onOpenFileRef, managedFileRefCwd]);
+
+  const herdrFileRefCwd = activeHerdrAgent?.cwd || activeCwd;
+  const handleOpenHerdrFileRef = useMemo(() => {
+    if (!onOpenFileRef) return undefined;
+    return (filePath: string) => onOpenFileRef(filePath, herdrFileRefCwd);
+  }, [onOpenFileRef, herdrFileRefCwd]);
+
   // ---------------------------------------------------------------------------
   // VIEW A: Managed Session Chat View
   // ---------------------------------------------------------------------------
@@ -1620,6 +1634,7 @@ export function ChatTab({
         onSaveSessionSettings={(e) => void handleSaveSessionSettings(e)}
         onCloseSessionSettings={() => setSessionSettingsOpen(false)}
         onBack={exitConversationDetail}
+        onOpenFileRef={handleOpenManagedFileRef}
         onHandoffTmux={() => {
           void (async () => {
             if (!activeSession) return;
@@ -1722,6 +1737,7 @@ export function ChatTab({
         }}
         onBack={exitConversationDetail}
         onOpenWorkspace={onOpenWorkspace}
+        onOpenFileRef={handleOpenHerdrFileRef}
         onOpenTerminal={openHerdrTerminal}
       />
     );

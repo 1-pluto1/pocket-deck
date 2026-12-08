@@ -62,6 +62,7 @@ export interface HerdrChatViewProps {
   onChoiceOpenTerminal: () => void;
   onBack: () => void;
   onOpenWorkspace?: (cwd: string) => void;
+  onOpenFileRef?: (filePath: string) => void;
   onOpenTerminal: () => void;
 }
 
@@ -117,6 +118,7 @@ export function HerdrChatView({
   onChoiceOpenTerminal,
   onBack,
   onOpenWorkspace,
+  onOpenFileRef,
   onOpenTerminal,
 }: HerdrChatViewProps) {
   const isBlocked = agent?.agentStatus === 'blocked';
@@ -218,7 +220,7 @@ export function HerdrChatView({
                 加载对话中…
               </div>
             ) : items.length > 0 ? (
-              <TimelineView items={items} isActiveStream={Boolean(isWorking)} />
+              <TimelineView items={items} isActiveStream={Boolean(isWorking)} onOpenFileRef={onOpenFileRef} />
             ) : (
               <TimelineView
                 items={[]}
@@ -231,19 +233,9 @@ export function HerdrChatView({
             <ConversationNoticePills notices={notices} />
 
             {isWorking && (
-              <div className="mt-3 flex items-center justify-between gap-2 py-1 text-xs text-[var(--secondary)]">
-                <div className="flex items-center gap-2">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
-                  <span>正在执行…</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={onInterrupt}
-                  className="rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium"
-                  style={{ backgroundColor: 'var(--warn-soft)', color: 'var(--warn)' }}
-                >
-                  中断
-                </button>
+              <div className="mt-3 flex items-center gap-2 py-1 text-xs text-[var(--secondary)]">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+                <span>正在执行…</span>
               </div>
             )}
           </div>
@@ -292,7 +284,8 @@ export function HerdrChatView({
         removeAttachment={removeAttachment}
         uploadingCount={uploadingCount}
         sending={sending}
-        isRunning={false}
+        isRunning={Boolean(isWorking)}
+        allowSendWhileRunning
         error={composerError}
         engine={agent?.agent}
         textareaRef={textareaRef}
@@ -303,7 +296,7 @@ export function HerdrChatView({
         onUploadFiles={onUploadFiles}
         onSelectSlashCommand={onSelectSlashCommand}
         onSend={onSend}
-        onAbort={() => {}}
+        onAbort={onInterrupt}
       />
 
       {/* Direct 1-Tap Model Picker Modal for Live Herdr Agent */}

@@ -35,23 +35,24 @@ PocketDeck 把任意一台 Linux / macOS 开发机变成手机可随时遥控的
 ## 核心特性
 
 ### 1. 面向手机雕琢的 Agent 对话
-- **实时接管 & 独立会话**：实时查看与指挥 `herdr` 在线交互式 Agent（增量读取原生转录，不丢消息），或直接发起独立托管 CLI 会话并导入本机历史。
+- **实时接管 & 独立会话**：实时查看与指挥 `herdr` 在线交互式 Agent（增量读取原生转录，自动归并 AGY 子代理到主对话并展示活跃子代理状态），或发起独立托管 CLI 会话并导入本机历史。
+- **清爽 4 分组 & 无双顶栏沉浸体验**：对话列表按「需要审批 → 正在工作 → 已完成（支持一键已阅）→ 待命（默认折叠）」分组；进入对话、终端或代码阅读器自动隐藏底栏；Agent 执行中空输入栏右侧直接切换为一键**中断（`Esc`）**按钮。
 - **交互式选项 / 审批弹窗**：自动识别 Agent 的提问与终端审批菜单，弹出移动端原生风格选择卡（单选 / 多选 / 自定义回复 / `Esc` 取消）。
-- **斜杠命令 & 一键切模型**：输入 `/` 唤起命令补全，点击顶栏胶囊或 `/model` 一键切换模型（带顶部持久显示与对话流内切换提示），支持后台直接执行 `/compact`。
-- **手机端流畅阅读体验**：工具调用按窗口折叠防止刷屏锁死滚动、KaTeX 数学公式、横向可滑 + **全屏 Markdown 表格查看器**、输入框直接粘贴截图/图片上传、按状态/项目分组与独立草稿。
+- **斜杠命令、文件直达 & 一键切模型**：输入 `/` 唤起命令补全；点击对话中的 `file://#L` 文件芯片直达「项目」阅读器并定位行号（点 `←` 原路回对话）；顶栏胶囊或 `/model` 一键切模型，支持后台 `/compact`。
+- **手机端流畅阅读体验**：工具调用按窗口折叠防止刷屏锁死滚动、KaTeX 数学公式、横向可滑 + **全屏 Markdown 表格查看器**、剪贴板粘贴截图/文件上传与独立草稿。
 
 ### 2. Agent 实时终端 + 手机电脑全键盘
-- **直连 Agent 实时终端**：一键切入任意在线 Agent 的实时终端画面而不中断当前任务，切网/息屏自动重连。
+- **直连 Agent 实时终端 & 120Hz 触控滚动**：一键切入任意在线 Agent 终端而不中断任务，内置 `rAF` 合并惯性触控滚动与 TUI 滚轮节流校准，切网/息屏自动重连。
 - **三页签手机电脑键盘**：完整 `QWERTY` + 粘滞 `Ctrl`/`Alt`/`Shift`、`F1–F12` 与编程符号、Agent/Shell/tmux/Vim 常用快捷键；点击 **`中文`** 自动收起虚拟键盘，只保留干净输入框直接呼出手机自带输入法。
 
-### 3. 代码审查、多节点与用量
-- **代码与 Git Diff 阅读器**：零依赖双主题语法高亮与统一 Diff 视图，支持点选任意代码行直接发给 Agent 提问。
-- **多节点与免 GMS 通知**：节点自定义别名、基于轻量 `/api/health` 的真实网络 RTT 延迟显示、远程 SSH NVIDIA GPU 状态查询，以及 `ntfy` / Server酱 / Webhook 推送。
-- **本机用量与测速分析**：本地扫描 CLI 日志统计 Token、吞吐（TPS/TTFT）与活跃热力图。
+### 3. 项目、多节点、用量与结构化通知
+- **项目阅读器（Diff / 文件 / 命令）**：零依赖双主题语法高亮与统一 Diff 视图，支持行级定位与点选代码行直接发给 Agent 提问。
+- **多节点、结构化 PWA 通知 & 外部事件收件箱**：节点别名、远程 SSH NVIDIA GPU 监控、节点页一键更新 PWA 缓存、统一 `[来源 · 对象] 原因` 格式的系统通知（基于 Service Worker `showNotification` 与点击深链跳转），支持 `ntfy` / Server酱 / Webhook 推送及供本机脚本调用的 `POST /api/notify/event` 通用通知入口。
+- **解耦 `[ 用量 | 速度 ]` 仪表盘**：本地扫描 CLI 日志统计 Token 构成、每日趋势、年度活跃热力图与模型吞吐（TPS/TTFT），支持移动端响应式图表与缓存加速扫描。
 
 ### 4. 安全边界与网络调优
-- 严格 `allowedRoot` 路径/符号链接隔离、`git --literal-pathspecs`、SHA-256 常量时间 Bearer 鉴权、LRU 有界 IP 防爆破限流、`/api/files/raw` 沙箱 CSP 与 PTY 并发上限/防僵尸回收。
-- 深度适配 **Cloudflare Tunnel** 与 **Tailscale**：`95s` HTTP `keepAliveTimeout`、`TCP_NODELAY`、`25s` 服务端 WebSocket 心跳、`/api/info` Stale-While-Revalidate 缓存与 `herdr`/GPU/tmux 并发去重缓存。
+- 严格 `allowedRoot` 路径/符号链接隔离、`git --literal-pathspecs`、SHA-256 常量时间 Bearer 鉴权、`CF-Ray` 校验反代来源 + LRU 有界 IP 防爆破限流、`/api/files/raw` 沙箱 CSP 与 PTY 并发上限/防僵尸回收。
+- 深度适配 **Cloudflare Tunnel** 与 **Tailscale**：`95s` HTTP `keepAliveTimeout`、`TCP_NODELAY`、`25s` 服务端 WebSocket 心跳、`/api/info` SWR 缓存、流式会话元数据防抖落盘（配合 JSONL 尾部崩溃恢复），以及生产 PWA 按需动态加载 Live Demo 数据。
 
 ---
 
@@ -152,21 +153,21 @@ pocket-deck/
 │   ├── shared/                       # 共享 TypeScript 协议与事件模型
 │   └── daemon/                       # 轻量被控端守护进程
 │       └── src/
-│           ├── server.ts             # 服务组成根（HTTP/WS + 优雅退出）
-│           ├── server/               # 模块化 auth / http-utils / static / ws / notifications / routes/*
-│           ├── adapters/             # Herdr 桥接、原生 CLI 驱动、转录与流式解析
+│           ├── server.ts             # 服务组成根（HTTP/WS + 优雅退出与落盘 flush）
+│           ├── server/               # 模块化 auth / http-utils / static / ws / notify-inbox / notifications / routes/*
+│           ├── adapters/             # Herdr 桥接、AGY 子代理归并、原生 CLI 驱动与转录解析
 │           ├── terminal.ts           # 零 node-gyp Python 3 标准库 PTY 桥接
 │           ├── system.ts             # SWR /api/info 缓存、GPU/tmux 探测、Tailscale 与 SSH 解析
 │           ├── files.ts              # allowedRoot 安全边界、只读文件/Diff 与上传
 │           ├── notify.ts             # 免 GMS 多通道通知（ntfy / Server酱 / Webhook）
-│           └── usage.ts              # 本机 CLI 用量与测速扫描
+│           └── usage.ts              # 本机 CLI 用量与测速扫描（含文件头缓存）
 ├── apps/
 │   └── web/                          # 移动优先 React + Tailwind + xterm.js PWA & Capacitor Android
 │       ├── public/                   # 品牌图标（SVG + 192/512 PNG）、manifest.webmanifest 与 sw.js
 │       └── src/
-│           ├── App.tsx               # 极简顶栏、/api/health 真实 RTT 监控、双主题与导航
+│           ├── App.tsx               # 无双顶栏 5 页签外壳、结构化通知、PWA 一键更新与路由
 │           ├── components/           # ChatTab (+ chat/*)、TerminalTab (+ terminal/*)、WorkspaceTab (+ workspace/*)、UsageTab (+ usage/*)、ServersTab
-│           └── lib/                  # API 客户端、Markdown/KaTeX、选项解析、终端键位与斜杠命令
+│           └── lib/                  # API 客户端、Markdown/KaTeX、文件芯片跳转、通知规则、120Hz 终端滚动与按需 Demo
 ├── docs/                             # 品牌素材、架构图与威胁模型
 ├── scripts/                          # 一键安装脚本、systemd 模板与 Android 补丁脚本
 └── .github/workflows/                # CI 测试套件与零 GMS Android APK 自动构建

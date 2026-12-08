@@ -203,6 +203,7 @@ export function createPocketDeckServer(
     }
 
     await wsSubsystem.close();
+    store.flush();
 
     await new Promise<void>((resolve) => {
       if (!server.listening) {
