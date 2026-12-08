@@ -206,7 +206,17 @@ export function createPocketDeckServer(
         resolve();
         return;
       }
-      server.close(() => resolve());
+      const forceTimer = setTimeout(() => {
+        server.closeAllConnections?.();
+        resolve();
+      }, 2500);
+      forceTimer.unref();
+      server.close(() => {
+        clearTimeout(forceTimer);
+        resolve();
+      });
+      // Immediately close idle HTTP Keep-Alive sockets (e.g. cloudflared pool) so restarts don't hang 90s
+      server.closeIdleConnections?.();
     });
   }
 
