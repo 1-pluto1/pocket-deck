@@ -2,6 +2,7 @@ import { act, createElement, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MarkdownView } from '../components/MarkdownView';
+import { TimelineView } from '../components/TimelineView';
 import { ComposerBar } from '../components/chat/ComposerBar';
 import { FilePreviewView } from '../components/workspace/FilePreviewView';
 import { getParentRelDir, parseFileRefTarget, resolveWorkspaceFileTarget } from '../lib/file-ref';
@@ -236,5 +237,51 @@ describe('ComposerBar running Stop (Esc) button behavior', () => {
     });
     expect(managed.host.querySelector('button[aria-label="中断"]')).not.toBeNull();
     expect(managed.host.querySelector('button[aria-label="发送"]')).toBeNull();
+  });
+});
+
+describe('TimelineView 1-tap copy on user messages', () => {
+  it('copies sent user message text in one tap and hides copy button on blank attachment-only messages', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const prevClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    try {
+      const host = mount(
+        createElement(TimelineView, {
+          items: [
+            { kind: 'user', seq: 1, timestamp: '2026-12-08T00:00:00Z', text: '请帮我查一下这个报错' },
+            {
+              kind: 'user',
+              seq: 2,
+              timestamp: '2026-12-08T00:00:05Z',
+              text: '   ',
+              attachments: [
+                { name: 'shot.png', path: '/workspace/shot.png', mimeType: 'image/png', sizeBytes: 120 },
+              ],
+            },
+          ],
+        }),
+      );
+
+      const copyButtons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="复制消息"]');
+      expect(copyButtons.length).toBe(1);
+
+      await act(async () => {
+        copyButtons[0]!.click();
+        await Promise.resolve();
+      });
+
+      expect(writeText).toHaveBeenCalledWith('请帮我查一下这个报错');
+      expect(copyButtons[0]!.textContent).toContain('已复制');
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: prevClipboard,
+        configurable: true,
+      });
+    }
   });
 });

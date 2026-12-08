@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -34,6 +34,34 @@ interface TimelineViewProps {
 
 const MAX_INLINE_LINES = 24;
 const MAX_INLINE_CHARS = 1800;
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy textarea copy (e.g. non-HTTPS Tailscale/LAN origins)
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.setAttribute('readonly', '');
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    el.style.pointerEvents = 'none';
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand('copy');
+    el.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 function clampInlineBlock(
   text: string,
@@ -585,6 +613,15 @@ const TurnCard = memo(function TurnCard({
   onOpenFileRef,
 }: TurnCardProps) {
   const [copiedTurn, setCopiedTurn] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
   const isStreaming = turn.status === 'streaming' && isActiveStream;
   const copyableText = turn.steps
     .filter((s): s is Extract<AssistantStep, { kind: 'text' }> => s.kind === 'text')
@@ -690,13 +727,17 @@ const TurnCard = memo(function TurnCard({
             <button
               type="button"
               onClick={() => {
-                navigator.clipboard
-                  ?.writeText(copyableText)
-                  .then(() => {
-                    setCopiedTurn(true);
-                    setTimeout(() => setCopiedTurn(false), 1400);
-                  })
-                  .catch(() => {});
+                void copyTextToClipboard(copyableText).then((ok) => {
+                  if (!ok) return;
+                  setCopiedTurn(true);
+                  if (copyTimerRef.current !== null) {
+                    window.clearTimeout(copyTimerRef.current);
+                  }
+                  copyTimerRef.current = window.setTimeout(() => {
+                    setCopiedTurn(false);
+                    copyTimerRef.current = null;
+                  }, 1400);
+                });
               }}
               className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-[var(--secondary)] active:text-[var(--accent)]"
               title="复制回复"
@@ -719,6 +760,85 @@ const TurnCard = memo(function TurnCard({
     </div>
   );
 }, areTurnCardPropsEqual);
+
+const UserMessageBubble = memo(function UserMessageBubble({
+  item,
+}: {
+  item: Extract<TimelineItem, { kind: 'user' }>;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const copyableText = item.text.trim();
+
+  return (
+    <div className="flex flex-col items-end">
+      <div className="pd-user-bubble max-w-[86%] px-3.5 py-2 text-[14.5px] leading-relaxed">
+        <div className="whitespace-pre-wrap break-words">{item.text}</div>
+        {item.attachments && item.attachments.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {item.attachments.map((att, i) => (
+              <span
+                key={`${att.path}_${i}`}
+                className="inline-flex items-center gap-1 rounded-md bg-[var(--entry)] px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]"
+              >
+                {att.mimeType.startsWith('image/') ? (
+                  <ImageIcon className="h-3 w-3" />
+                ) : (
+                  <FileText className="h-3 w-3" />
+                )}
+                <span className="max-w-[140px] truncate">{att.name}</span>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+      {copyableText && (
+        <div className="mt-1 flex items-center justify-end pr-1 text-[11px] text-[var(--secondary)] opacity-70">
+          <button
+            type="button"
+            onClick={() => {
+              void copyTextToClipboard(item.text).then((ok) => {
+                if (!ok) return;
+                setCopied(true);
+                if (copyTimerRef.current !== null) {
+                  window.clearTimeout(copyTimerRef.current);
+                }
+                copyTimerRef.current = window.setTimeout(() => {
+                  setCopied(false);
+                  copyTimerRef.current = null;
+                }, 1400);
+              });
+            }}
+            className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-[var(--secondary)] active:text-[var(--accent)]"
+            title="复制消息"
+            aria-label="复制消息"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3 w-3 text-[var(--ok)]" />
+                <span className="text-[var(--ok)]">已复制</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                <span>复制</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
 
 const INITIAL_VISIBLE_ITEMS = 28;
 
@@ -783,30 +903,7 @@ export function TimelineView({
       )}
       {renderedItems.map((item) => {
         if (item.kind === 'user') {
-          return (
-            <div key={`u_${item.seq}`} className="flex justify-end">
-              <div className="pd-user-bubble max-w-[86%] px-3.5 py-2 text-[14.5px] leading-relaxed">
-                <div className="whitespace-pre-wrap break-words">{item.text}</div>
-                {item.attachments && item.attachments.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {item.attachments.map((att, i) => (
-                      <span
-                        key={`${att.path}_${i}`}
-                        className="inline-flex items-center gap-1 rounded-md bg-[var(--entry)] px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]"
-                      >
-                        {att.mimeType.startsWith('image/') ? (
-                          <ImageIcon className="h-3 w-3" />
-                        ) : (
-                          <FileText className="h-3 w-3" />
-                        )}
-                        <span className="max-w-[140px] truncate">{att.name}</span>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          );
+          return <UserMessageBubble key={`u_${item.seq}`} item={item} />;
         }
 
         if (item.kind === 'system') {
