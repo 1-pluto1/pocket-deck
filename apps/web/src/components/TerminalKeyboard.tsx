@@ -1,12 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  ChevronDown,
-  ClipboardPaste,
-  CornerDownLeft,
-  Delete,
-  Eraser,
-  Keyboard,
-} from 'lucide-react';
+import { ChevronDown, ClipboardPaste, CornerDownLeft, Delete, Eraser, Keyboard } from 'lucide-react';
 import {
   DEFAULT_MODIFIERS,
   consumeOneshotModifiers,

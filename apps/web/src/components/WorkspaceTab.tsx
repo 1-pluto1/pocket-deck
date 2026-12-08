@@ -1,12 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import type {
-  FileEntry,
-  GitStatusResponse,
-  HerdrStatus,
-  ServerInfo,
-  Snippet,
-} from '@pocket-deck/shared';
+import type { FileEntry, GitStatusResponse, HerdrStatus, ServerInfo, Snippet } from '@pocket-deck/shared';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
 import {

@@ -47,8 +47,7 @@ function clampInlineBlock(
     return { display: text, truncated: false, totalLines };
   }
   const byLines = lines.slice(0, MAX_INLINE_LINES).join('\n');
-  const display =
-    byLines.length > MAX_INLINE_CHARS ? `${byLines.slice(0, MAX_INLINE_CHARS)}…` : byLines;
+  const display = byLines.length > MAX_INLINE_CHARS ? `${byLines.slice(0, MAX_INLINE_CHARS)}…` : byLines;
   return { display, truncated: true, totalLines };
 }
 
@@ -68,19 +67,12 @@ function DiffStatsInline({ stats }: { stats?: { added: number; removed: number }
   );
 }
 
-function ToolDetailDrawer({
-  tool,
-  detail,
-}: {
-  tool: ToolCallBlock;
-  detail: DescribedToolCall;
-}) {
+function ToolDetailDrawer({ tool, detail }: { tool: ToolCallBlock; detail: DescribedToolCall }) {
   const [showFullOutput, setShowFullOutput] = useState(false);
   const cleanedOutput = tool.output !== undefined ? sanitizeDisplayText(tool.output).trim() : '';
   const hasDiff = Boolean(detail.diffHunks && detail.diffHunks.length > 0);
   const showMultiFileHeaders =
-    hasDiff &&
-    new Set(detail.diffHunks!.map((h) => h.file).filter(Boolean)).size > 1;
+    hasDiff && new Set(detail.diffHunks!.map((h) => h.file).filter(Boolean)).size > 1;
 
   if (!hasDiff && !detail.command && !detail.cleanParams && !cleanedOutput) {
     return null;
@@ -196,13 +188,7 @@ function ToolDetailDrawer({
   );
 }
 
-function ToolTraceRow({
-  tool,
-  defaultOpen = false,
-}: {
-  tool: ToolCallBlock;
-  defaultOpen?: boolean;
-}) {
+function ToolTraceRow({ tool, defaultOpen = false }: { tool: ToolCallBlock; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const detail = describeToolCall(tool);
   const isRunning = tool.status === 'running';
@@ -235,21 +221,13 @@ function ToolTraceRow({
         <span
           className={`h-1.5 w-1.5 shrink-0 rounded-full ${isRunning ? 'animate-pulse' : ''}`}
           style={{
-            backgroundColor: isError
-              ? 'var(--danger)'
-              : isRunning
-                ? 'var(--accent)'
-                : 'var(--tertiary)',
+            backgroundColor: isError ? 'var(--danger)' : isRunning ? 'var(--accent)' : 'var(--tertiary)',
           }}
         />
         <span
           className="shrink-0 text-[11.5px] font-medium"
           style={{
-            color: isError
-              ? 'var(--danger)'
-              : isRunning
-                ? 'var(--accent)'
-                : 'var(--secondary)',
+            color: isError ? 'var(--danger)' : isRunning ? 'var(--accent)' : 'var(--secondary)',
           }}
         >
           {detail.verb}
@@ -337,15 +315,17 @@ function ThinkingTraceRow({
           >
             {open ? thinkingClamp.display : cleaned}
           </div>
-          {open && (thinkingClamp.truncated || (showFullThinking && thinkingClamp.totalLines > MAX_INLINE_LINES)) && (
-            <button
-              type="button"
-              onClick={() => setShowFullThinking((v) => !v)}
-              className="pb-1 font-mono text-[10.5px] text-[var(--accent)] active:opacity-75"
-            >
-              {showFullThinking ? '收起思考' : '展开全部思考'}
-            </button>
-          )}
+          {open &&
+            (thinkingClamp.truncated ||
+              (showFullThinking && thinkingClamp.totalLines > MAX_INLINE_LINES)) && (
+              <button
+                type="button"
+                onClick={() => setShowFullThinking((v) => !v)}
+                className="pb-1 font-mono text-[10.5px] text-[var(--accent)] active:opacity-75"
+              >
+                {showFullThinking ? '收起思考' : '展开全部思考'}
+              </button>
+            )}
         </div>
       )}
     </div>
@@ -416,9 +396,7 @@ function ActivityTraceBlock({
           >
             {isStreamingBlock ? '思考中…' : '已思考'}
           </span>
-          {!expanded && preview && (
-            <span className="truncate opacity-70">{preview}</span>
-          )}
+          {!expanded && preview && <span className="truncate opacity-70">{preview}</span>}
         </button>
         {expanded && (
           <div className="pd-trace-rail mt-1 min-w-0 py-0.5 text-[12px] leading-relaxed whitespace-pre-wrap break-words text-[var(--secondary)]">
@@ -465,9 +443,7 @@ function ActivityTraceBlock({
         className="flex min-h-[28px] w-full cursor-pointer items-center gap-1.5 py-0.5 text-left text-[12px] text-[var(--secondary)] active:opacity-70"
       >
         <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-65" />
-        <span className="shrink-0 font-medium text-[var(--secondary)]">
-          {summary.headline}
-        </span>
+        <span className="shrink-0 font-medium text-[var(--secondary)]">{summary.headline}</span>
         {summary.targetsPreview && (
           <span className="min-w-0 truncate font-mono text-[11.5px] opacity-80">
             {summary.targetsPreview}
@@ -480,9 +456,7 @@ function ActivityTraceBlock({
 
   // Always cap large tool runs to the latest 5 steps by default so tool calls never flood the whole screen
   const hiddenSteps =
-    !showAllStreaming && items.length > STREAM_WINDOW_ITEMS
-      ? items.length - STREAM_WINDOW_ITEMS
-      : 0;
+    !showAllStreaming && items.length > STREAM_WINDOW_ITEMS ? items.length - STREAM_WINDOW_ITEMS : 0;
   const visibleItems = hiddenSteps > 0 ? items.slice(hiddenSteps) : items;
 
   return (
@@ -501,12 +475,14 @@ function ActivityTraceBlock({
       >
         <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-65" />
         <span className="font-medium">
-          {isStreamingBlock ? `执行中 · ${summary.headline}` : summary.hasError ? '执行出现异常' : summary.headline}
+          {isStreamingBlock
+            ? `执行中 · ${summary.headline}`
+            : summary.hasError
+              ? '执行出现异常'
+              : summary.headline}
         </span>
         {summary.targetsPreview && (
-          <span className="truncate font-mono text-[11px] opacity-75">
-            {summary.targetsPreview}
-          </span>
+          <span className="truncate font-mono text-[11px] opacity-75">{summary.targetsPreview}</span>
         )}
       </div>
       <div className="pd-trace-rail min-w-0 space-y-0.5">
@@ -540,13 +516,7 @@ function ActivityTraceBlock({
               />
             );
           }
-          return (
-            <ToolTraceRow
-              key={entry.id}
-              tool={entry.tool}
-              defaultOpen={false}
-            />
-          );
+          return <ToolTraceRow key={entry.id} tool={entry.tool} defaultOpen={false} />;
         })}
       </div>
     </div>
@@ -585,12 +555,7 @@ const TurnCard = memo(function TurnCard({
 
   const showFooter =
     !isStreaming &&
-    Boolean(
-      copyableText ||
-        metricsLabel ||
-        turn.status === 'aborted' ||
-        turn.status === 'error',
-    );
+    Boolean(copyableText || metricsLabel || turn.status === 'aborted' || turn.status === 'error');
 
   return (
     <div className="min-w-0 space-y-2">
@@ -656,9 +621,7 @@ const TurnCard = memo(function TurnCard({
       {showFooter && (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] text-[var(--secondary)] opacity-75">
           {turn.status === 'aborted' && <span className="text-[var(--warn)]">已中断</span>}
-          {turn.status === 'error' && !turn.error && (
-            <span className="text-[var(--danger)]">执行失败</span>
-          )}
+          {turn.status === 'error' && !turn.error && <span className="text-[var(--danger)]">执行失败</span>}
           {metricsLabel && (
             <span
               className="min-w-0 truncate font-mono text-[10.5px] tabular-nums"

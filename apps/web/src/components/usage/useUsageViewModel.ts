@@ -17,11 +17,7 @@ import {
   type UsageMetric,
   type UsageRange,
 } from '../../lib/usage-analytics';
-import type {
-  HarnessSpeedSummary,
-  LiveFleetStatus,
-  MachineUsageSummary,
-} from './types';
+import type { HarnessSpeedSummary, LiveFleetStatus, MachineUsageSummary } from './types';
 
 export interface UseUsageViewModelParams {
   data: UsageDashboardResponse | null;
@@ -140,10 +136,7 @@ export function useUsageViewModel({
     [periodRows, pinnedDate],
   );
 
-  const displayStats = useMemo(
-    () => aggregateUsageRows(displayRows, metric),
-    [displayRows, metric],
-  );
+  const displayStats = useMemo(() => aggregateUsageRows(displayRows, metric), [displayRows, metric]);
 
   // Period-over-period delta (disabled when single day pinned or 'all')
   const periodDelta = useMemo(() => {
@@ -154,10 +147,8 @@ export function useUsageViewModel({
   }, [scopedAllTimeRows, range, todayYmd, metric, pinnedDate]);
 
   // Split options for the stacked daily bar chart
-  const canSplitByMachine =
-    !activeMachine && (data?.feed.machines?.length ?? 0) > 1;
-  const effectiveSplitBy: DailySplitBy =
-    splitBy === 'machine' && !canSplitByMachine ? 'model' : splitBy;
+  const canSplitByMachine = !activeMachine && (data?.feed.machines?.length ?? 0) > 1;
+  const effectiveSplitBy: DailySplitBy = splitBy === 'machine' && !canSplitByMachine ? 'model' : splitBy;
 
   const splitOptions = useMemo(() => {
     const opts: Array<{ value: DailySplitBy; label: string }> = [
@@ -271,15 +262,10 @@ export function useUsageViewModel({
 
   const leaderboard = useMemo(
     () =>
-      buildModelLeaderboard(
-        modelBreakdownStats.byModel,
-        data?.speed.models ?? [],
-        sortBy,
-        {
-          harnessFilter,
-          includeSpeedOnly: !activeMachine && !pinnedDate,
-        },
-      ),
+      buildModelLeaderboard(modelBreakdownStats.byModel, data?.speed.models ?? [], sortBy, {
+        harnessFilter,
+        includeSpeedOnly: !activeMachine && !pinnedDate,
+      }),
     [modelBreakdownStats.byModel, data?.speed.models, sortBy, harnessFilter, activeMachine, pinnedDate],
   );
 
@@ -294,13 +280,10 @@ export function useUsageViewModel({
 
   const tpsSeries = useMemo(
     () =>
-      buildDailyTpsSeries(
-        data?.speed.dailyTps ?? [],
-        data?.speed.recentSamples,
-        range,
-        todayYmd,
-        { model: modelFilter, harness: harnessFilter },
-      ),
+      buildDailyTpsSeries(data?.speed.dailyTps ?? [], data?.speed.recentSamples, range, todayYmd, {
+        model: modelFilter,
+        harness: harnessFilter,
+      }),
     [data?.speed.dailyTps, data?.speed.recentSamples, range, todayYmd, modelFilter, harnessFilter],
   );
 

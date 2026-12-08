@@ -85,8 +85,7 @@ export const handleSystemRoutes: ApiRouteHandler = async (req, res, reqUrl, meth
   if (method === 'PUT' && pathname === '/api/notify') {
     const rawBody = await readJsonBody<Partial<NotifyConfig> & { notify?: Partial<NotifyConfig> }>(req);
     const body = rawBody.notify && typeof rawBody.notify === 'object' ? rawBody.notify : rawBody;
-    const nextNtfyUrl =
-      body.ntfyUrl !== undefined ? String(body.ntfyUrl).trim() : config.notify.ntfyUrl;
+    const nextNtfyUrl = body.ntfyUrl !== undefined ? String(body.ntfyUrl).trim() : config.notify.ntfyUrl;
     const nextWebhookUrl =
       body.webhookUrl !== undefined ? String(body.webhookUrl).trim() : config.notify.webhookUrl;
     const nextActionBaseUrl =
@@ -174,8 +173,7 @@ export const handleSystemRoutes: ApiRouteHandler = async (req, res, reqUrl, meth
     if (body.feedUrl !== undefined && typeof body.feedUrl !== 'string') {
       throw new HttpError('Invalid feedUrl: expected string', 400);
     }
-    const nextFeedUrl =
-      body.feedUrl !== undefined ? body.feedUrl.trim() : (config.usage?.feedUrl ?? '');
+    const nextFeedUrl = body.feedUrl !== undefined ? body.feedUrl.trim() : (config.usage?.feedUrl ?? '');
     assertOptionalHttpUrl(nextFeedUrl, 'feedUrl');
     config.usage = { feedUrl: nextFeedUrl };
     saveConfig(config);

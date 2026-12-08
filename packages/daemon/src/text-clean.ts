@@ -84,10 +84,7 @@ const AGY_TRUNCATION_MARKER_RE =
  * `truncated N bytes>` fragments) either into a readable localized note or
  * stripped completely for single-line previews.
  */
-export function cleanTruncationMarkers(
-  text: string,
-  mode: 'pretty' | 'strip' = 'pretty',
-): string {
+export function cleanTruncationMarkers(text: string, mode: 'pretty' | 'strip' = 'pretty'): string {
   if (!text) return '';
   if (!/truncated\s+\d+\s+bytes/i.test(text)) return text;
   if (mode === 'strip') {

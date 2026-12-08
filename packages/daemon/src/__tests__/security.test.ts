@@ -144,7 +144,8 @@ describe('Security: native transcript ID traversal and URL scheme checks', () =>
     fs.mkdirSync(path.dirname(codexFile), { recursive: true });
     fs.writeFileSync(
       codexFile,
-      JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'CODEX_SECRET' } }) + '\n',
+      JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'CODEX_SECRET' } }) +
+        '\n',
       'utf8',
     );
 
@@ -157,17 +158,30 @@ describe('Security: native transcript ID traversal and URL scheme checks', () =>
 
   it('rejects non-http(s) action URLs in notifications and deep links', () => {
     expect(
-      resolveActionUrl({ ...DEFAULT_NOTIFY, actionBaseUrl: 'javascript:alert(1)' }, { title: 'T', body: 'B', paneId: 'w1:p1' }),
+      resolveActionUrl(
+        { ...DEFAULT_NOTIFY, actionBaseUrl: 'javascript:alert(1)' },
+        { title: 'T', body: 'B', paneId: 'w1:p1' },
+      ),
     ).toBeUndefined();
     expect(
-      resolveActionUrl({ ...DEFAULT_NOTIFY, actionBaseUrl: 'file:///etc/passwd' }, { title: 'T', body: 'B', paneId: 'w1:p1' }),
+      resolveActionUrl(
+        { ...DEFAULT_NOTIFY, actionBaseUrl: 'file:///etc/passwd' },
+        { title: 'T', body: 'B', paneId: 'w1:p1' },
+      ),
     ).toBeUndefined();
     expect(
-      resolveActionUrl({ ...DEFAULT_NOTIFY, actionBaseUrl: 'https://deck.example.com' }, { title: 'T', body: 'B', paneId: 'w1:p1' }),
+      resolveActionUrl(
+        { ...DEFAULT_NOTIFY, actionBaseUrl: 'https://deck.example.com' },
+        { title: 'T', body: 'B', paneId: 'w1:p1' },
+      ),
     ).toBe('https://deck.example.com/?agent=w1%3Ap1');
 
     const payload = buildGenericWebhookPayload(
-      { ...DEFAULT_NOTIFY, webhookUrl: 'https://hooks.example.com/notify', actionBaseUrl: 'javascript:alert(1)' },
+      {
+        ...DEFAULT_NOTIFY,
+        webhookUrl: 'https://hooks.example.com/notify',
+        actionBaseUrl: 'javascript:alert(1)',
+      },
       { title: 'T', body: 'B' },
     );
     expect(payload.body.actionUrl).toBeUndefined();
@@ -184,7 +198,11 @@ describe('Security: native transcript ID traversal and URL scheme checks', () =>
   it('ignores spoofed proxy headers from non-loopback peers and preserves active bans under map pressure', () => {
     // Non-loopback peer cannot spoof CF-Connecting-IP or X-Forwarded-For unless trustProxy is enabled
     expect(
-      resolveClientIp('203.0.113.5', { 'cf-connecting-ip': '198.51.100.1', 'x-forwarded-for': '198.51.100.2' }, false),
+      resolveClientIp(
+        '203.0.113.5',
+        { 'cf-connecting-ip': '198.51.100.1', 'x-forwarded-for': '198.51.100.2' },
+        false,
+      ),
     ).toBe('203.0.113.5');
     // Loopback proxy (e.g. cloudflared / tailscale serve) trusts forwarded client IP
     expect(resolveClientIp('127.0.0.1', { 'cf-connecting-ip': '198.51.100.1' }, false)).toBe('198.51.100.1');
@@ -279,10 +297,9 @@ describe('Security: HTTP rate limit, raw file CSP sandbox, malformed URLs, and P
 
   it('serves /api/files/raw with sandbox CSP to block same-origin XSS in workspace HTML/SVG', async () => {
     for (const file of ['xss.html', 'pic.svg']) {
-      const res = await fetch(
-        `${baseUrl}/api/files/raw?cwd=${encodeURIComponent(allowedRoot)}&rel=${file}`,
-        { headers: { Authorization: `Bearer ${authToken}` } },
-      );
+      const res = await fetch(`${baseUrl}/api/files/raw?cwd=${encodeURIComponent(allowedRoot)}&rel=${file}`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
       expect(res.status).toBe(200);
       expect(res.headers.get('x-content-type-options')).toBe('nosniff');
       const csp = res.headers.get('content-security-policy') || '';

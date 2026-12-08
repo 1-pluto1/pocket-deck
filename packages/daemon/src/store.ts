@@ -15,7 +15,7 @@ export class SessionStore {
   private readonly eventsDir: string;
   private sessions = new Map<string, ChatSession>();
 
-  constructor(private readonly dataDir: string) {
+  constructor(dataDir: string) {
     this.sessionsFile = path.join(dataDir, 'sessions.json');
     this.eventsDir = path.join(dataDir, 'events');
     fs.mkdirSync(this.eventsDir, { recursive: true, mode: 0o700 });
@@ -28,8 +28,7 @@ export class SessionStore {
       const raw = JSON.parse(fs.readFileSync(this.sessionsFile, 'utf8')) as ChatSession[];
       for (const s of raw) {
         // Recover any sessions left as 'running' across daemon restarts
-        const recovered: ChatSession =
-          s.status === 'running' ? { ...s, status: 'idle' } : s;
+        const recovered: ChatSession = s.status === 'running' ? { ...s, status: 'idle' } : s;
         this.sessions.set(recovered.id, recovered);
       }
     } catch {
@@ -63,7 +62,8 @@ export class SessionStore {
     const now = new Date().toISOString();
     const id = `s_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
     const resolvedCwd = path.resolve(req.cwd || defaultCwd);
-    const title = req.title?.trim() || `${req.engine.toUpperCase()} · ${path.basename(resolvedCwd) || 'root'}`;
+    const title =
+      req.title?.trim() || `${req.engine.toUpperCase()} · ${path.basename(resolvedCwd) || 'root'}`;
     const session: ChatSession = {
       id,
       title,
@@ -82,14 +82,17 @@ export class SessionStore {
     return session;
   }
 
-  updateSession(id: string, patch: UpdateSessionRequest & { status?: SessionStatus; nativeSessionId?: string; lastPreview?: string }): ChatSession | undefined {
+  updateSession(
+    id: string,
+    patch: UpdateSessionRequest & { status?: SessionStatus; nativeSessionId?: string; lastPreview?: string },
+  ): ChatSession | undefined {
     const existing = this.sessions.get(id);
     if (!existing) return undefined;
     const updated: ChatSession = {
       ...existing,
       title: patch.title !== undefined ? patch.title.trim() || existing.title : existing.title,
       mode: patch.mode ?? existing.mode,
-      model: patch.model !== undefined ? (patch.model.trim() || undefined) : existing.model,
+      model: patch.model !== undefined ? patch.model.trim() || undefined : existing.model,
       cwd: patch.cwd !== undefined ? path.resolve(patch.cwd) : existing.cwd,
       status: patch.status ?? existing.status,
       nativeSessionId: patch.nativeSessionId ?? existing.nativeSessionId,
@@ -131,10 +134,7 @@ export class SessionStore {
     }
 
     let nativeSessionId = session.nativeSessionId;
-    if (
-      (payload.type === 'system_note' || payload.type === 'turn_end') &&
-      payload.nativeSessionId
-    ) {
+    if ((payload.type === 'system_note' || payload.type === 'turn_end') && payload.nativeSessionId) {
       nativeSessionId = payload.nativeSessionId;
     }
 

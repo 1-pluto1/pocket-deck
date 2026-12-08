@@ -1,14 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  Camera,
-  Eye,
-  EyeOff,
-  Link2,
-  Loader2,
-  QrCode,
-  ShieldCheck,
-  X,
-} from 'lucide-react';
+import { Camera, Eye, EyeOff, Link2, Loader2, QrCode, ShieldCheck, X } from 'lucide-react';
 import { useAndroidBack } from '../lib/android-bridge';
 import { PocketDeckApi, parsePairingUri, probeHealth } from '../lib/api';
 import { isMachineIpLike, normalizeBaseUrl, pickFallbackNodeName } from '../lib/storage';
@@ -125,7 +116,11 @@ export function PairingSheet({
         setName(parsed.name);
       }
       setError(null);
-      setStatusNote(parsed.name && !isMachineIpLike(parsed.name) ? `已解析节点「${parsed.name}」` : '已解析配对链接，请设置节点别名');
+      setStatusNote(
+        parsed.name && !isMachineIpLike(parsed.name)
+          ? `已解析节点「${parsed.name}」`
+          : '已解析配对链接，请设置节点别名',
+      );
       return true;
     }
     return false;
@@ -133,11 +128,14 @@ export function PairingSheet({
 
   const startQrScan = async () => {
     setScanError(null);
-    const DetectorCtor = (window as unknown as { BarcodeDetector?: new (opts?: { formats?: string[] }) => BarcodeDetectorLike })
-      .BarcodeDetector;
+    const DetectorCtor = (
+      window as unknown as { BarcodeDetector?: new (opts?: { formats?: string[] }) => BarcodeDetectorLike }
+    ).BarcodeDetector;
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setScanError('当前环境无法调用摄像头（需 HTTPS 环境与相机权限），可直接粘贴 pocketdeck://pair?... 链接。');
+      setScanError(
+        '当前环境无法调用摄像头（需 HTTPS 环境与相机权限），可直接粘贴 pocketdeck://pair?... 链接。',
+      );
       return;
     }
 
@@ -309,63 +307,63 @@ export function PairingSheet({
       </div>
 
       {advancedMode && (
-      <div className="mb-4 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme)] p-3">
-        <div className="flex items-center justify-between gap-2">
-          <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--content)]">
-            <Link2 className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>配对 URI / 扫码</span>
-          </label>
-          <button
-            type="button"
-            onClick={scanning ? stopCamera : () => void startQrScan()}
-            className="inline-flex min-h-[30px] items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 text-xs font-medium text-[var(--accent)]"
-          >
-            {scanning ? <X className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
-            <span>{scanning ? '停止' : '扫码'}</span>
-          </button>
-        </div>
-        <input
-          type="text"
-          value={pairUri}
-          onChange={(e) => {
-            const val = e.target.value;
-            if (!applyPairingText(val)) {
-              setPairUri(val);
-            }
-          }}
-          placeholder="粘贴 pocketdeck://pair?url=...&token=..."
-          className="w-full rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3 py-2 font-mono text-xs text-[var(--primary)] placeholder:text-[var(--secondary)] focus:border-[var(--accent)] focus:outline-none"
-        />
-        {scanning && (
-          <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-black">
-            <video ref={videoRef} className="h-48 w-full object-cover" playsInline muted />
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <div className="h-32 w-32 rounded-2xl border-2 border-[var(--accent)] shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]" />
-            </div>
-            <div className="bg-[var(--entry)] px-3 py-1.5 text-center text-[11px] text-[var(--accent)]">
-              <QrCode className="mr-1 inline h-3.5 w-3.5" />
-              对准电脑终端二维码
-            </div>
+        <div className="mb-4 space-y-2 rounded-xl border border-[var(--border)] bg-[var(--theme)] p-3">
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--content)]">
+              <Link2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+              <span>配对 URI / 扫码</span>
+            </label>
+            <button
+              type="button"
+              onClick={scanning ? stopCamera : () => void startQrScan()}
+              className="inline-flex min-h-[30px] items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 text-xs font-medium text-[var(--accent)]"
+            >
+              {scanning ? <X className="h-3.5 w-3.5" /> : <Camera className="h-3.5 w-3.5" />}
+              <span>{scanning ? '停止' : '扫码'}</span>
+            </button>
           </div>
-        )}
-        {scanError && <div className="text-[11px] text-[var(--warn)]">{scanError}</div>}
-        {statusNote && <div className="text-[11px] text-[var(--ok)]">{statusNote}</div>}
-      </div>
+          <input
+            type="text"
+            value={pairUri}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (!applyPairingText(val)) {
+                setPairUri(val);
+              }
+            }}
+            placeholder="粘贴 pocketdeck://pair?url=...&token=..."
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3 py-2 font-mono text-xs text-[var(--primary)] placeholder:text-[var(--secondary)] focus:border-[var(--accent)] focus:outline-none"
+          />
+          {scanning && (
+            <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-black">
+              <video ref={videoRef} className="h-48 w-full object-cover" playsInline muted />
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <div className="h-32 w-32 rounded-2xl border-2 border-[var(--accent)] shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]" />
+              </div>
+              <div className="bg-[var(--entry)] px-3 py-1.5 text-center text-[11px] text-[var(--accent)]">
+                <QrCode className="mr-1 inline h-3.5 w-3.5" />
+                对准电脑终端二维码
+              </div>
+            </div>
+          )}
+          {scanError && <div className="text-[11px] text-[var(--warn)]">{scanError}</div>}
+          {statusNote && <div className="text-[11px] text-[var(--ok)]">{statusNote}</div>}
+        </div>
       )}
 
       <form onSubmit={(e) => void handleConnect(e)} className="space-y-3">
         {advancedMode && (
-        <div>
-          <label className="mb-1 block text-xs text-[var(--secondary)]">节点地址</label>
-          <input
-            type="url"
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="https://deck.example.com"
-            className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--theme)] px-3 font-mono text-sm text-[var(--primary)] placeholder:text-[var(--secondary)] focus:border-[var(--accent)] focus:outline-none"
-            required
-          />
-        </div>
+          <div>
+            <label className="mb-1 block text-xs text-[var(--secondary)]">节点地址</label>
+            <input
+              type="url"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="https://deck.example.com"
+              className="min-h-[42px] w-full rounded-xl border border-[var(--border)] bg-[var(--theme)] px-3 font-mono text-sm text-[var(--primary)] placeholder:text-[var(--secondary)] focus:border-[var(--accent)] focus:outline-none"
+              required
+            />
+          </div>
         )}
 
         <div>

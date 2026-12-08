@@ -69,7 +69,7 @@ export function normalizeModelName(rawModel: string): string | null {
   let s = (rawModel || '').trim();
   if (IGNORE_MODELS.has(s)) return null;
 
-  if (Object.prototype.hasOwnProperty.call(MODEL_ALIASES, s)) {
+  if (Object.hasOwn(MODEL_ALIASES, s)) {
     s = MODEL_ALIASES[s]!.trim();
     if (IGNORE_MODELS.has(s)) return null;
   }
@@ -94,7 +94,7 @@ export function normalizeModelName(rawModel: string): string | null {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(MODEL_ALIASES, s)) {
+  if (Object.hasOwn(MODEL_ALIASES, s)) {
     s = MODEL_ALIASES[s]!.trim();
   }
   if (IGNORE_MODELS.has(s)) return null;
@@ -186,22 +186,20 @@ const FAMILY_FALLBACKS: { prefix: string; rates: ModelRates }[] = [
   { prefix: 'kimi-', rates: { input: 9.5e-7, cacheRead: 1.6e-7, cacheWrite: 0, output: 4e-6 } },
 ];
 
-export function resolveModelRatesDetailed(
-  model: string,
-): { rates: ModelRates; estimated: boolean } | null {
+export function resolveModelRatesDetailed(model: string): { rates: ModelRates; estimated: boolean } | null {
   const raw = (model || '').trim();
   const norm = normalizeModelName(raw) ?? raw;
   if (!norm) return null;
 
-  if (Object.prototype.hasOwnProperty.call(MODEL_PRICING, norm)) {
+  if (Object.hasOwn(MODEL_PRICING, norm)) {
     return { rates: MODEL_PRICING[norm]!, estimated: false };
   }
-  if (raw && Object.prototype.hasOwnProperty.call(MODEL_PRICING, raw)) {
+  if (raw && Object.hasOwn(MODEL_PRICING, raw)) {
     return { rates: MODEL_PRICING[raw]!, estimated: false };
   }
 
   const lower = norm.toLowerCase();
-  if (Object.prototype.hasOwnProperty.call(MODEL_PRICING, lower)) {
+  if (Object.hasOwn(MODEL_PRICING, lower)) {
     return { rates: MODEL_PRICING[lower]!, estimated: false };
   }
 
@@ -244,25 +242,14 @@ export function getModelPriceRates(models: Iterable<string>): ModelPriceRate[] {
   return out.sort((a, b) => a.model.localeCompare(b.model));
 }
 
-export function estimateCostUsd(
-  model: string,
-  inp: number,
-  cr: number,
-  cw: number,
-  out: number,
-): number {
+export function estimateCostUsd(model: string, inp: number, cr: number, cw: number, out: number): number {
   const rates = resolveModelRates(model);
   if (!rates) return 0;
   const nInp = Number.isFinite(inp) && inp > 0 ? inp : 0;
   const nCr = Number.isFinite(cr) && cr > 0 ? cr : 0;
   const nCw = Number.isFinite(cw) && cw > 0 ? cw : 0;
   const nOut = Number.isFinite(out) && out > 0 ? out : 0;
-  return (
-    nInp * rates.input +
-    nCr * rates.cacheRead +
-    nCw * rates.cacheWrite +
-    nOut * rates.output
-  );
+  return nInp * rates.input + nCr * rates.cacheRead + nCw * rates.cacheWrite + nOut * rates.output;
 }
 
 export function estimateCacheSavingsUsd(model: string, cr: number): number {

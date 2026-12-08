@@ -1,17 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Copy, MessageSquare, WrapText } from 'lucide-react';
-import {
-  TOKEN_COLOR_VAR,
-  detectCodeLanguage,
-  highlightCodeLines,
-} from '../../lib/code-highlight';
+import { TOKEN_COLOR_VAR, detectCodeLanguage, highlightCodeLines } from '../../lib/code-highlight';
 import { MarkdownView } from '../MarkdownView';
-import {
-  INITIAL_LINE_LIMIT,
-  PROSE_DOC_RE,
-  formatBytes,
-  type PreviewFile,
-} from './diff-utils';
+import { INITIAL_LINE_LIMIT, PROSE_DOC_RE, formatBytes, type PreviewFile } from './diff-utils';
 
 export interface FilePreviewViewProps {
   file: PreviewFile;
@@ -93,9 +84,7 @@ export function FilePreviewView({
     if (!onAskAgent) return;
     if (selectedLine !== null && rawCodeLines[selectedLine - 1] !== undefined) {
       const snippet = rawCodeLines[selectedLine - 1]!.trim();
-      onAskAgent(
-        `请查看文件 \`${file.rel}\` 第 ${selectedLine} 行 (${cwd})：\n\`${snippet}\`\n`,
-      );
+      onAskAgent(`请查看文件 \`${file.rel}\` 第 ${selectedLine} 行 (${cwd})：\n\`${snippet}\`\n`);
     } else {
       onAskAgent(`请查看文件 \`${file.rel}\` (${cwd})：`);
     }
@@ -206,11 +195,7 @@ export function FilePreviewView({
                 title="复制全文"
                 aria-label="复制全文"
               >
-                {copiedFile ? (
-                  <Check className="h-3 w-3 text-[var(--ok)]" />
-                ) : (
-                  <Copy className="h-3 w-3" />
-                )}
+                {copiedFile ? <Check className="h-3 w-3 text-[var(--ok)]" /> : <Copy className="h-3 w-3" />}
                 <span>{copiedFile ? '已复制' : '复制'}</span>
               </button>
             )}
@@ -288,9 +273,7 @@ export function FilePreviewView({
                     </span>
                     <span
                       className={`min-w-0 flex-1 pl-1 text-[var(--primary)] ${
-                        activeWrap
-                          ? 'whitespace-pre-wrap [overflow-wrap:anywhere]'
-                          : 'whitespace-pre'
+                        activeWrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre'
                       }`}
                     >
                       {tokens.length === 0

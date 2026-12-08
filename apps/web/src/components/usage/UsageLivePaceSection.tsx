@@ -50,16 +50,10 @@ export function UsageLivePaceSection({
           {recent1hP50Tps ? (
             <span className="font-mono text-[14px] font-semibold tabular-nums text-[var(--primary)]">
               {fmtTps(recent1hP50Tps)}
-              <span className="ml-1 text-[11px] font-normal text-[var(--secondary)]">
-                近 1h
-              </span>
+              <span className="ml-1 text-[11px] font-normal text-[var(--secondary)]">近 1h</span>
             </span>
           ) : null}
-          <button
-            type="button"
-            onClick={onOpenChat}
-            className="pd-usage-link-btn"
-          >
+          <button type="button" onClick={onOpenChat} className="pd-usage-link-btn">
             前往对话 →
           </button>
         </div>
@@ -74,25 +68,15 @@ export function UsageLivePaceSection({
               const shownTps = s.decodeTps ?? s.effectiveTps;
               const tier = classifySpeedTier(shownTps);
               return (
-                <div
-                  key={`${s.timestamp}_${s.model}_${idx}`}
-                  className="pd-usage-rate-row"
-                >
+                <div key={`${s.timestamp}_${s.model}_${idx}`} className="pd-usage-rate-row">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span
-                        className={`pd-usage-tier-dot tier-${tier}`}
-                        aria-hidden="true"
-                      />
+                      <span className={`pd-usage-tier-dot tier-${tier}`} aria-hidden="true" />
                       <span className="truncate text-[13.5px] font-medium text-[var(--primary)]">
                         {s.model}
                       </span>
-                      <span className="shrink-0 text-[11.5px] text-[var(--secondary)]">
-                        {s.harness}
-                      </span>
-                      {s.source === 'managed-stream' && (
-                        <span className="pd-usage-stream-tag">流式</span>
-                      )}
+                      <span className="shrink-0 text-[11.5px] text-[var(--secondary)]">{s.harness}</span>
+                      {s.source === 'managed-stream' && <span className="pd-usage-stream-tag">流式</span>}
                     </div>
                     <div className="mt-0.5 text-[11.5px] tabular-nums text-[var(--secondary)]">
                       输出 {fmtTok(s.outputTokens)} · 耗时 {fmtMs(s.durationMs)}
@@ -117,9 +101,7 @@ export function UsageLivePaceSection({
               onClick={() => setShowAllRecent((v) => !v)}
               className="pd-usage-expand-btn"
             >
-              {showAllRecent
-                ? '收起'
-                : `查看更多采样 (${Math.min(20, filteredRecentSamples.length)})`}
+              {showAllRecent ? '收起' : `查看更多采样 (${Math.min(20, filteredRecentSamples.length)})`}
             </button>
           )}
         </>

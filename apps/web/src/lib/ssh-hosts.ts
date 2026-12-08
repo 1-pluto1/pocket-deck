@@ -11,9 +11,11 @@ export interface CanonicalSshHost {
   isGpuLikely: boolean;
 }
 
-const GIT_HOST_RE = /^(?:ssh\.)?(?:github\.com|gitlab\.com|gitee\.com|bitbucket\.org|codeberg\.org|ssh\.dev\.azure\.com)$/i;
+const GIT_HOST_RE =
+  /^(?:ssh\.)?(?:github\.com|gitlab\.com|gitee\.com|bitbucket\.org|codeberg\.org|ssh\.dev\.azure\.com)$/i;
 const JUMP_ALIAS_RE = /^(?:jump|bastion|relay|proxy)(?:[-_0-9].*)?$/i;
-const GPU_HINT_RE = /(?:^|[-_])(?:gpu|cuda|a40|a100|a800|h100|h200|h800|l40|l40s|v100|t4|3090|4090|5090|rtx|train|compute)(?:$|[-_0-9])/i;
+const GPU_HINT_RE =
+  /(?:^|[-_])(?:gpu|cuda|a40|a100|a800|h100|h200|h800|l40|l40s|v100|t4|3090|4090|5090|rtx|train|compute)(?:$|[-_0-9])/i;
 
 function isGitRemoteHost(entry: SshHostEntry): boolean {
   if (entry.user?.toLowerCase() === 'git') return true;
@@ -49,7 +51,11 @@ export function dedupeSshHosts(entries: SshHostEntry[] | undefined | null): Cano
   for (const entry of entries) {
     if (!entry.proxyJump) continue;
     for (const hop of entry.proxyJump.split(',')) {
-      const cleaned = hop.trim().replace(/^[^@]+@/, '').replace(/:\d+$/, '').toLowerCase();
+      const cleaned = hop
+        .trim()
+        .replace(/^[^@]+@/, '')
+        .replace(/:\d+$/, '')
+        .toLowerCase();
       if (cleaned) referencedJumps.add(cleaned);
     }
   }
@@ -74,9 +80,7 @@ export function dedupeSshHosts(entries: SshHostEntry[] | undefined | null): Cano
     const primary = pickPreferredPrimaryAlias(aliases);
     const otherAliases = aliases.filter((a) => a !== primary);
     const first = groupEntries[0]!;
-    const isJumpHost = aliases.some(
-      (a) => referencedJumps.has(a.toLowerCase()) || JUMP_ALIAS_RE.test(a),
-    );
+    const isJumpHost = aliases.some((a) => referencedJumps.has(a.toLowerCase()) || JUMP_ALIAS_RE.test(a));
     const isGpuLikely = !isJumpHost && aliases.some((a) => GPU_HINT_RE.test(a));
 
     result.push({

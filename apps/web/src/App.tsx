@@ -16,21 +16,10 @@ import {
 import type { HerdrAgentStatus, HerdrStatus, ServerInfo, ServerProfile } from '@pocket-deck/shared';
 import { useAndroidBack } from './lib/android-bridge';
 import { useBrowserFullscreen } from './lib/fullscreen';
-import {
-  PocketDeckApi,
-  detectSameOriginBaseUrl,
-  parsePairingUri,
-  probeHealth,
-} from './lib/api';
+import { PocketDeckApi, detectSameOriginBaseUrl, parsePairingUri, probeHealth } from './lib/api';
 import { notifyAgentEvent } from './lib/notifications';
 import { diagnoseConnectionError, type ConnectionDiagnosis } from './lib/connection-help';
-import {
-  applyTheme,
-  loadThemePref,
-  resolveTheme,
-  type ResolvedTheme,
-  type ThemePref,
-} from './lib/theme';
+import { applyTheme, loadThemePref, resolveTheme, type ResolvedTheme, type ThemePref } from './lib/theme';
 import {
   getServerDisplayName,
   isMachineIpLike,
@@ -63,11 +52,7 @@ export function App() {
   const [queryPair, setQueryPair] = useState<{ baseUrl: string; token: string; name?: string } | null>(null);
   const [themePref, setThemePref] = useState<ThemePref>(() => loadThemePref());
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => resolveTheme(loadThemePref()));
-  const {
-    supported: fullscreenSupported,
-    isFullscreen,
-    toggle: toggleFullscreen,
-  } = useBrowserFullscreen();
+  const { supported: fullscreenSupported, isFullscreen, toggle: toggleFullscreen } = useBrowserFullscreen();
 
   useEffect(() => {
     setResolvedTheme(applyTheme(themePref));
@@ -236,35 +221,38 @@ export function App() {
     [activeServer],
   );
 
-  const refreshServerInfo = useCallback(async (fresh = false) => {
-    if (!api) return;
-    try {
-      const info = await api.getInfo(fresh);
-      setOnlineState('online');
-      setOfflineDiag(null);
-      setServerInfo(info);
-      setHerdrStatus(info.herdr);
-      // Measure true network RTT via lightweight /api/health over the warm connection
-      void measureLatency();
-      if (
-        activeServer &&
-        info.alias &&
-        !isMachineIpLike(info.alias) &&
-        (isMachineIpLike(activeServer.name) || activeServer.name === info.hostname)
-      ) {
-        setServers(renameServer(activeServer.id, info.alias));
+  const refreshServerInfo = useCallback(
+    async (fresh = false) => {
+      if (!api) return;
+      try {
+        const info = await api.getInfo(fresh);
+        setOnlineState('online');
+        setOfflineDiag(null);
+        setServerInfo(info);
+        setHerdrStatus(info.herdr);
+        // Measure true network RTT via lightweight /api/health over the warm connection
+        void measureLatency();
+        if (
+          activeServer &&
+          info.alias &&
+          !isMachineIpLike(info.alias) &&
+          (isMachineIpLike(activeServer.name) || activeServer.name === info.hostname)
+        ) {
+          setServers(renameServer(activeServer.id, info.alias));
+        }
+        if (!loadSelectedCwd(activeServer?.id)) {
+          setActiveCwd(info.defaultCwd);
+          if (activeServer) saveSelectedCwd(info.defaultCwd, activeServer.id);
+        }
+      } catch (err) {
+        setOnlineState('offline');
+        setLatencyMs(null);
+        const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
+        setOfflineDiag(diagnoseConnectionError(err, label));
       }
-      if (!loadSelectedCwd(activeServer?.id)) {
-        setActiveCwd(info.defaultCwd);
-        if (activeServer) saveSelectedCwd(info.defaultCwd, activeServer.id);
-      }
-    } catch (err) {
-      setOnlineState('offline');
-      setLatencyMs(null);
-      const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
-      setOfflineDiag(diagnoseConnectionError(err, label));
-    }
-  }, [api, activeServer, measureLatency]);
+    },
+    [api, activeServer, measureLatency],
+  );
 
   const refreshHerdr = useCallback(async () => {
     if (!api) return;
@@ -411,7 +399,9 @@ export function App() {
     setActiveTab('chat');
   }, []);
 
-  const activeDisplayName = activeServer ? getServerDisplayName(activeServer, serverInfo?.alias) : 'PocketDeck';
+  const activeDisplayName = activeServer
+    ? getServerDisplayName(activeServer, serverInfo?.alias)
+    : 'PocketDeck';
   const activeNeedsAlias = Boolean(activeServer && isMachineIpLike(activeServer.name) && !serverInfo?.alias);
 
   useEffect(() => {
@@ -442,116 +432,116 @@ export function App() {
       {/* Pluto Sketch-Paper Minimalist Top Bar */}
       <header className="pd-bar shrink-0 border-b px-4">
         <div className="mx-auto flex h-12 w-full max-w-5xl items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('servers');
-            if (activeNeedsAlias) setFocusAliasSeq((n) => n + 1);
-          }}
-          className="flex min-w-0 items-center gap-2 text-left active:opacity-70"
-        >
-          <span
-            className="h-2 w-2 shrink-0 rounded-full"
-            style={{
-              backgroundColor:
-                onlineState === 'online'
-                  ? 'var(--ok)'
-                  : onlineState === 'checking'
-                    ? 'var(--warn)'
-                    : 'var(--danger)',
-            }}
-          />
-          <span className="font-head truncate text-[17px] font-bold tracking-tight text-[var(--primary)]">
-            {activeDisplayName}
-          </span>
-          {activeNeedsAlias ? (
-            <span
-              className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium"
-              style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
-            >
-              设别名
-            </span>
-          ) : (
-            latencyMs !== null &&
-            onlineState === 'online' && (
-              <span
-                className="font-mono text-[11px]"
-                style={{
-                  color:
-                    latencyMs >= 500
-                      ? 'var(--danger)'
-                      : latencyMs >= 180
-                        ? 'var(--warn)'
-                        : 'var(--secondary)',
-                }}
-                title="网络往返延迟 (RTT · /api/health)"
-              >
-                {latencyMs}ms
-              </span>
-            )
-          )}
-        </button>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          {blockedAgentsCount > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                if (firstBlockedPaneId) {
-                  setPendingAgentTarget(firstBlockedPaneId);
-                }
-                setActiveTab('chat');
-              }}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
-              style={{ backgroundColor: 'var(--warn-soft)', color: 'var(--warn)' }}
-            >
-              <AlertTriangle className="h-3 w-3" />
-              <span>{blockedAgentsCount} 待审批</span>
-            </button>
-          )}
-          {workingAgentsCount > 0 && blockedAgentsCount === 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                if (firstWorkingPaneId) {
-                  setPendingAgentTarget(firstWorkingPaneId);
-                }
-                setActiveTab('chat');
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
-              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-            >
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
-              <span>{workingAgentsCount} 运行</span>
-            </button>
-          )}
-          {fullscreenSupported && (
-            <button
-              type="button"
-              data-pd-fullscreen-btn="1"
-              onClick={async () => {
-                const res = await toggleFullscreen();
-                if (!res.ok) {
-                  showToast('当前浏览器拦截了全屏，可在夸克菜单开启全屏或添加到主屏幕', 'warn');
-                }
-              }}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] transition active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
-              title={isFullscreen ? '退出全屏' : '进入全屏'}
-              aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
-            >
-              {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-            </button>
-          )}
           <button
             type="button"
-            onClick={toggleThemeQuick}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] transition active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
-            title={resolvedTheme === 'dark' ? '切换明亮模式' : '切换暗黑模式'}
-            aria-label="切换明暗主题"
+            onClick={() => {
+              setActiveTab('servers');
+              if (activeNeedsAlias) setFocusAliasSeq((n) => n + 1);
+            }}
+            className="flex min-w-0 items-center gap-2 text-left active:opacity-70"
           >
-            {resolvedTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{
+                backgroundColor:
+                  onlineState === 'online'
+                    ? 'var(--ok)'
+                    : onlineState === 'checking'
+                      ? 'var(--warn)'
+                      : 'var(--danger)',
+              }}
+            />
+            <span className="font-head truncate text-[17px] font-bold tracking-tight text-[var(--primary)]">
+              {activeDisplayName}
+            </span>
+            {activeNeedsAlias ? (
+              <span
+                className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+                style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
+              >
+                设别名
+              </span>
+            ) : (
+              latencyMs !== null &&
+              onlineState === 'online' && (
+                <span
+                  className="font-mono text-[11px]"
+                  style={{
+                    color:
+                      latencyMs >= 500
+                        ? 'var(--danger)'
+                        : latencyMs >= 180
+                          ? 'var(--warn)'
+                          : 'var(--secondary)',
+                  }}
+                  title="网络往返延迟 (RTT · /api/health)"
+                >
+                  {latencyMs}ms
+                </span>
+              )
+            )}
           </button>
-        </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {blockedAgentsCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (firstBlockedPaneId) {
+                    setPendingAgentTarget(firstBlockedPaneId);
+                  }
+                  setActiveTab('chat');
+                }}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+                style={{ backgroundColor: 'var(--warn-soft)', color: 'var(--warn)' }}
+              >
+                <AlertTriangle className="h-3 w-3" />
+                <span>{blockedAgentsCount} 待审批</span>
+              </button>
+            )}
+            {workingAgentsCount > 0 && blockedAgentsCount === 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (firstWorkingPaneId) {
+                    setPendingAgentTarget(firstWorkingPaneId);
+                  }
+                  setActiveTab('chat');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+              >
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+                <span>{workingAgentsCount} 运行</span>
+              </button>
+            )}
+            {fullscreenSupported && (
+              <button
+                type="button"
+                data-pd-fullscreen-btn="1"
+                onClick={async () => {
+                  const res = await toggleFullscreen();
+                  if (!res.ok) {
+                    showToast('当前浏览器拦截了全屏，可在夸克菜单开启全屏或添加到主屏幕', 'warn');
+                  }
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] transition active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+                title={isFullscreen ? '退出全屏' : '进入全屏'}
+                aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+              >
+                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={toggleThemeQuick}
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] transition active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+              title={resolvedTheme === 'dark' ? '切换明亮模式' : '切换暗黑模式'}
+              aria-label="切换明暗主题"
+            >
+              {resolvedTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -568,9 +558,7 @@ export function App() {
             <div className="truncate font-medium">
               {offlineDiag?.title ?? `节点「${activeDisplayName}」连接已断开`}
             </div>
-            {offlineDiag?.hint && (
-              <div className="truncate text-[10.5px] opacity-85">{offlineDiag.hint}</div>
-            )}
+            {offlineDiag?.hint && <div className="truncate text-[10.5px] opacity-85">{offlineDiag.hint}</div>}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             {offlineDiag?.action === 'reauth' && (
@@ -606,7 +594,11 @@ export function App() {
             {toast.text}
           </div>
         )}
-        <div className={activeTab === 'chat' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'}>
+        <div
+          className={
+            activeTab === 'chat' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
+          }
+        >
           <ChatTab
             api={api}
             serverInfo={serverInfo}
@@ -626,7 +618,11 @@ export function App() {
         </div>
 
         {terminalMounted && (
-          <div className={activeTab === 'terminal' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'}>
+          <div
+            className={
+              activeTab === 'terminal' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
+            }
+          >
             <Suspense
               fallback={
                 <div className="flex h-full items-center justify-center gap-2 text-xs text-[var(--secondary)]">
@@ -650,7 +646,11 @@ export function App() {
           </div>
         )}
 
-        <div className={activeTab === 'workspace' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'}>
+        <div
+          className={
+            activeTab === 'workspace' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
+          }
+        >
           <WorkspaceTab
             api={api}
             serverInfo={serverInfo}
@@ -662,7 +662,11 @@ export function App() {
           />
         </div>
 
-        <div className={activeTab === 'usage' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'}>
+        <div
+          className={
+            activeTab === 'usage' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
+          }
+        >
           <UsageTab
             api={api}
             herdrStatus={herdrStatus}
@@ -672,7 +676,11 @@ export function App() {
           />
         </div>
 
-        <div className={activeTab === 'servers' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'}>
+        <div
+          className={
+            activeTab === 'servers' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
+          }
+        >
           <ServersTab
             api={api}
             servers={servers}
@@ -693,48 +701,48 @@ export function App() {
       {/* Pluto Clean Bottom 5-Tab Bar */}
       <nav className="pd-bar pd-bottom-nav shrink-0 border-t px-2 py-1">
         <div className="mx-auto grid w-full max-w-xl grid-cols-5">
-        {[
-          {
-            id: 'chat' as const,
-            label: '对话',
-            icon: MessageSquare,
-            badge: blockedAgentsCount > 0 ? 'warn' : workingAgentsCount > 0 ? 'accent' : null,
-          },
-          { id: 'terminal' as const, label: '终端', icon: TerminalIcon, badge: null },
-          { id: 'workspace' as const, label: '代码', icon: FolderGit2, badge: null },
-          { id: 'usage' as const, label: '用量', icon: BarChart3, badge: null },
-          { id: 'servers' as const, label: '节点', icon: Server, badge: null },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`relative flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl text-[10.5px] font-medium transition active:opacity-70 ${
-                active ? 'text-[var(--accent)]' : 'text-[var(--secondary)]'
-              }`}
-            >
-              <div className="relative">
-                <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.2 : 1.75} />
-                {item.badge === 'warn' && (
-                  <span
-                    className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full"
-                    style={{ backgroundColor: 'var(--warn)' }}
-                  />
-                )}
-                {item.badge === 'accent' && (
-                  <span
-                    className="absolute -top-0.5 -right-1 h-2 w-2 animate-pulse rounded-full"
-                    style={{ backgroundColor: 'var(--accent)' }}
-                  />
-                )}
-              </div>
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
+          {[
+            {
+              id: 'chat' as const,
+              label: '对话',
+              icon: MessageSquare,
+              badge: blockedAgentsCount > 0 ? 'warn' : workingAgentsCount > 0 ? 'accent' : null,
+            },
+            { id: 'terminal' as const, label: '终端', icon: TerminalIcon, badge: null },
+            { id: 'workspace' as const, label: '代码', icon: FolderGit2, badge: null },
+            { id: 'usage' as const, label: '用量', icon: BarChart3, badge: null },
+            { id: 'servers' as const, label: '节点', icon: Server, badge: null },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`relative flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl text-[10.5px] font-medium transition active:opacity-70 ${
+                  active ? 'text-[var(--accent)]' : 'text-[var(--secondary)]'
+                }`}
+              >
+                <div className="relative">
+                  <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.2 : 1.75} />
+                  {item.badge === 'warn' && (
+                    <span
+                      className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full"
+                      style={{ backgroundColor: 'var(--warn)' }}
+                    />
+                  )}
+                  {item.badge === 'accent' && (
+                    <span
+                      className="absolute -top-0.5 -right-1 h-2 w-2 animate-pulse rounded-full"
+                      style={{ backgroundColor: 'var(--accent)' }}
+                    />
+                  )}
+                </div>
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </div>
       </nav>
     </div>

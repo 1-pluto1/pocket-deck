@@ -41,9 +41,7 @@ export function ModelDetailPanel({
           <div className="pd-usage-range-labels">
             <span className="inline-flex items-center gap-1.5">
               <span className={`pd-usage-tier-dot tier-${row.tier}`} aria-hidden="true" />
-              <strong className="font-medium text-[var(--primary)]">
-                {speedTierLabel(row.tier)}
-              </strong>
+              <strong className="font-medium text-[var(--primary)]">{speedTierLabel(row.tier)}</strong>
               <span>步速区间 (tok/s)</span>
             </span>
             <span className="font-mono text-[11.5px] tabular-nums text-[var(--content)]">
@@ -76,9 +74,7 @@ export function ModelDetailPanel({
         </div>
         <div className="pd-usage-detail-cell">
           <span className="pd-usage-detail-k">首字 TTFT</span>
-          <span className="pd-usage-detail-v">
-            {fmtMs(row.p50TtftMs ?? row.avgTtftMs)}
-          </span>
+          <span className="pd-usage-detail-v">{fmtMs(row.p50TtftMs ?? row.avgTtftMs)}</span>
         </div>
         <div className="pd-usage-detail-cell">
           <span className="pd-usage-detail-k">单步均耗</span>
@@ -133,9 +129,7 @@ export function ModelDetailPanel({
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-x-2.5 text-right text-[11.5px] tabular-nums text-[var(--secondary)]">
-                    <span className="font-semibold text-[var(--primary)]">
-                      {fmtTps(h.p50Tps)}
-                    </span>
+                    <span className="font-semibold text-[var(--primary)]">{fmtTps(h.p50Tps)}</span>
                     <span>缓存 {fmtRatePct(h.cacheHitRate)}</span>
                     <span>n={fmtInt(h.samples)}</span>
                     <span>{fmtTok(h.outputTokens)} out</span>

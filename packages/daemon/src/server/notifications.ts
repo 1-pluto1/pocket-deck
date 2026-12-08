@@ -14,7 +14,12 @@ export type NotifyPayload = Parameters<typeof dispatchNotification>[1];
 export function notifySessionTurnComplete(
   config: DaemonConfig,
   session: ChatSession,
-  result: { status: 'completed' | 'error' | 'aborted'; error?: string; durationMs?: number; preview?: string },
+  result: {
+    status: 'completed' | 'error' | 'aborted';
+    error?: string;
+    durationMs?: number;
+    preview?: string;
+  },
 ): void {
   if (result.status === 'aborted') return;
   if (result.status === 'error' && config.notify.notifyOnError) {

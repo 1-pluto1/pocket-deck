@@ -32,10 +32,7 @@ export function FileBrowserView({
   onLoadDir,
   onOpenFile,
 }: FileBrowserViewProps) {
-  const breadcrumbs = useMemo(
-    () => (relPath ? relPath.split('/').filter(Boolean) : []),
-    [relPath],
-  );
+  const breadcrumbs = useMemo(() => (relPath ? relPath.split('/').filter(Boolean) : []), [relPath]);
 
   const filteredEntries = useMemo(() => {
     const q = fileQuery.trim().toLowerCase();
@@ -137,9 +134,7 @@ export function FileBrowserView({
                   ) : (
                     <FileIcon className="h-4 w-4 shrink-0 text-[var(--secondary)]" />
                   )}
-                  <span className="truncate font-mono text-[13px] text-[var(--primary)]">
-                    {entry.name}
-                  </span>
+                  <span className="truncate font-mono text-[13px] text-[var(--primary)]">{entry.name}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-[var(--secondary)]">
                   <span>{entry.isDir ? '' : formatBytes(entry.sizeBytes)}</span>

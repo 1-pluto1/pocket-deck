@@ -1,11 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type {
-  ChatEvent,
-  UsageConfig,
-  UsageDashboardResponse,
-} from '@pocket-deck/shared';
+import type { ChatEvent, UsageConfig, UsageDashboardResponse } from '@pocket-deck/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentRunner, createStreamParser } from '../adapters/index.js';
 import {
@@ -149,7 +145,9 @@ describe('usage config persistence & env override', () => {
 describe('stream parser & runner usage/speed telemetry', () => {
   it('extracts cacheReadTokens, cacheWriteTokens, and model across Claude, AGY, and Codex parsers', () => {
     const claude = createStreamParser('claude', 'turn_c');
-    claude.feedLine(JSON.stringify({ type: 'system', subtype: 'init', session_id: 'c1', model: 'claude-sonnet-4-6' }));
+    claude.feedLine(
+      JSON.stringify({ type: 'system', subtype: 'init', session_id: 'c1', model: 'claude-sonnet-4-6' }),
+    );
     claude.feedLine(
       JSON.stringify({
         type: 'stream_event',
@@ -314,7 +312,8 @@ describe('UsageAnalyticsService local scanners, filtering, percentiles, and remo
       {
         type: 'USER_INPUT',
         created_at: '2026-12-05T08:10:00Z',
-        content: 'The user changed setting `Model Selection` from Auto to Orchestrator (Neon). No need to comment.',
+        content:
+          'The user changed setting `Model Selection` from Auto to Orchestrator (Neon). No need to comment.',
       },
       {
         type: 'PLANNER_RESPONSE',
@@ -449,7 +448,12 @@ describe('UsageAnalyticsService local scanners, filtering, percentiles, and remo
         message: {
           id: 'msg_1',
           model: 'deepseek-flash',
-          usage: { input_tokens: 200, cache_read_input_tokens: 800, cache_creation_input_tokens: 0, output_tokens: 100 },
+          usage: {
+            input_tokens: 200,
+            cache_read_input_tokens: 800,
+            cache_creation_input_tokens: 0,
+            output_tokens: 100,
+          },
         },
       },
       {
@@ -459,7 +463,12 @@ describe('UsageAnalyticsService local scanners, filtering, percentiles, and remo
         message: {
           id: 'msg_1',
           model: 'deepseek-flash',
-          usage: { input_tokens: 200, cache_read_input_tokens: 800, cache_creation_input_tokens: 0, output_tokens: 600 },
+          usage: {
+            input_tokens: 200,
+            cache_read_input_tokens: 800,
+            cache_creation_input_tokens: 0,
+            output_tokens: 600,
+          },
         },
       },
       // Multi-chunk without api-request: span = 5000ms -> 500 / 5s = 100.0 tok/s
@@ -470,7 +479,12 @@ describe('UsageAnalyticsService local scanners, filtering, percentiles, and remo
         message: {
           id: 'msg_2',
           model: 'claude-sonnet-4-6-20260514',
-          usage: { input_tokens: 300, cache_read_input_tokens: 2700, cache_creation_input_tokens: 0, output_tokens: 200 },
+          usage: {
+            input_tokens: 300,
+            cache_read_input_tokens: 2700,
+            cache_creation_input_tokens: 0,
+            output_tokens: 200,
+          },
         },
       },
       {
@@ -480,7 +494,12 @@ describe('UsageAnalyticsService local scanners, filtering, percentiles, and remo
         message: {
           id: 'msg_2',
           model: 'claude-sonnet-4-6-20260514',
-          usage: { input_tokens: 300, cache_read_input_tokens: 2700, cache_creation_input_tokens: 0, output_tokens: 500 },
+          usage: {
+            input_tokens: 300,
+            cache_read_input_tokens: 2700,
+            cache_creation_input_tokens: 0,
+            output_tokens: 500,
+          },
         },
       },
       // Synthetic model must be ignored
@@ -500,7 +519,11 @@ describe('UsageAnalyticsService local scanners, filtering, percentiles, and remo
     const codexSid = '11111111-2222-3333-4444-555555555555';
     const codexLog = path.join(homeDir, `.codex/sessions/2026/12/05/rollout-${codexSid}.jsonl`);
     writeJsonl(codexLog, [
-      { type: 'session_meta', timestamp: '2026-12-05T07:00:00Z', payload: { id: codexSid, model: 'gpt-5.3-codex' } },
+      {
+        type: 'session_meta',
+        timestamp: '2026-12-05T07:00:00Z',
+        payload: { id: codexSid, model: 'gpt-5.3-codex' },
+      },
       { type: 'turn_context', timestamp: '2026-12-05T07:00:00Z', payload: { model: 'gpt-5.3-codex' } },
       {
         type: 'event_msg',
@@ -527,7 +550,11 @@ describe('UsageAnalyticsService local scanners, filtering, percentiles, and remo
     // Smaller duplicate in archived_sessions should be ignored
     const codexArchived = path.join(homeDir, `.codex/archived_sessions/rollout-${codexSid}.jsonl`);
     writeJsonl(codexArchived, [
-      { type: 'session_meta', timestamp: '2026-12-05T07:00:00Z', payload: { id: codexSid, model: 'gpt-5.3-codex' } },
+      {
+        type: 'session_meta',
+        timestamp: '2026-12-05T07:00:00Z',
+        payload: { id: codexSid, model: 'gpt-5.3-codex' },
+      },
     ]);
 
     // 4. PocketDeck managed sessions (managed-stream with TTFT & decodeTps)
@@ -666,7 +693,13 @@ describe('UsageAnalyticsService local scanners, filtering, percentiles, and remo
             status: 'completed',
             exitCode: 0,
             durationMs: 4000,
-            usage: { inputTokens: 500, outputTokens: 400, ttftMs: 500, decodeMs: 3500, model: 'gemini-4-neon' },
+            usage: {
+              inputTokens: 500,
+              outputTokens: 400,
+              ttftMs: 500,
+              decodeMs: 3500,
+              model: 'gemini-4-neon',
+            },
           },
         }) +
         '\n',
@@ -986,9 +1019,7 @@ describe('HTTP usage endpoints (/api/usage, /api/usage/config)', () => {
       expect(dash3.feed.source).toBe('local');
       expect(dash3.feed.feedUrlConfigured).toBe(false);
       expect(Array.isArray(dash3.pricing)).toBe(true);
-      expect(dash3.pricing!.some((p) => p.model === 'gemini-4-neon' && p.outputPer1M === 10)).toBe(
-        true,
-      );
+      expect(dash3.pricing!.some((p) => p.model === 'gemini-4-neon' && p.outputPer1M === 10)).toBe(true);
     } finally {
       if (prevCfgDir === undefined) delete process.env.POCKET_DECK_CONFIG_DIR;
       else process.env.POCKET_DECK_CONFIG_DIR = prevCfgDir;

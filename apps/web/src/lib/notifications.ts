@@ -34,7 +34,9 @@ export async function getLocalNotificationStatus(): Promise<'granted' | 'denied'
   return 'unsupported';
 }
 
-export async function ensureLocalNotificationPermission(): Promise<'granted' | 'denied' | 'prompt' | 'unsupported'> {
+export async function ensureLocalNotificationPermission(): Promise<
+  'granted' | 'denied' | 'prompt' | 'unsupported'
+> {
   if (isNativePlatform()) {
     try {
       let perm = await LocalNotifications.checkPermissions();

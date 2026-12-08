@@ -33,15 +33,48 @@ describe('NDJSON stream parsers', () => {
 
       const chunks = [
         { type: 'stream_event', event: { type: 'message_start', message: { usage: { input_tokens: 42 } } } },
-        { type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } },
-        { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Plan first' } } },
+        {
+          type: 'stream_event',
+          event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+        },
+        {
+          type: 'stream_event',
+          event: {
+            type: 'content_block_delta',
+            index: 0,
+            delta: { type: 'thinking_delta', thinking: 'Plan first' },
+          },
+        },
         { type: 'stream_event', event: { type: 'content_block_stop', index: 0 } },
-        { type: 'stream_event', event: { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } } },
-        { type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Hello ' } } },
-        { type: 'stream_event', event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'world' } } },
+        {
+          type: 'stream_event',
+          event: { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+        },
+        {
+          type: 'stream_event',
+          event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Hello ' } },
+        },
+        {
+          type: 'stream_event',
+          event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'world' } },
+        },
         { type: 'stream_event', event: { type: 'content_block_stop', index: 1 } },
-        { type: 'stream_event', event: { type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'tu_1', name: 'ReadFile', input: {} } } },
-        { type: 'stream_event', event: { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"path":"a.ts"}' } } },
+        {
+          type: 'stream_event',
+          event: {
+            type: 'content_block_start',
+            index: 2,
+            content_block: { type: 'tool_use', id: 'tu_1', name: 'ReadFile', input: {} },
+          },
+        },
+        {
+          type: 'stream_event',
+          event: {
+            type: 'content_block_delta',
+            index: 2,
+            delta: { type: 'input_json_delta', partial_json: '{"path":"a.ts"}' },
+          },
+        },
         { type: 'stream_event', event: { type: 'content_block_stop', index: 2 } },
       ];
 
@@ -50,7 +83,13 @@ describe('NDJSON stream parsers', () => {
         { type: 'thinking_delta', turnId: 't_agy_1', text: 'Plan first' },
         { type: 'text_delta', turnId: 't_agy_1', text: 'Hello ' },
         { type: 'text_delta', turnId: 't_agy_1', text: 'world' },
-        { type: 'tool_start', turnId: 't_agy_1', toolId: 'tu_1', toolName: 'ReadFile', input: '{"path":"a.ts"}' },
+        {
+          type: 'tool_start',
+          turnId: 't_agy_1',
+          toolId: 'tu_1',
+          toolName: 'ReadFile',
+          input: '{"path":"a.ts"}',
+        },
       ]);
 
       // Assistant snapshot after partials should deduplicate text, thinking, and tool_use
@@ -74,12 +113,21 @@ describe('NDJSON stream parsers', () => {
         JSON.stringify({
           type: 'user',
           message: {
-            content: [{ type: 'tool_result', tool_use_id: 'tu_1', content: 'file contents', is_error: false }],
+            content: [
+              { type: 'tool_result', tool_use_id: 'tu_1', content: 'file contents', is_error: false },
+            ],
           },
         }),
       );
       expect(toolRes.events).toEqual([
-        { type: 'tool_result', turnId: 't_agy_1', toolId: 'tu_1', toolName: 'ReadFile', output: 'file contents', isError: false },
+        {
+          type: 'tool_result',
+          turnId: 't_agy_1',
+          toolId: 'tu_1',
+          toolName: 'ReadFile',
+          output: 'file contents',
+          isError: false,
+        },
       ]);
 
       const finalRes = parser.feedLine(
@@ -124,9 +172,7 @@ describe('NDJSON stream parsers', () => {
       });
       expect(p.usage).toEqual({ inputTokens: 100, outputTokens: 25 });
 
-      const g = parser.feedLine(
-        JSON.stringify({ type: 'GENERIC', content: 'All 12 tests passed' }),
-      );
+      const g = parser.feedLine(JSON.stringify({ type: 'GENERIC', content: 'All 12 tests passed' }));
       expect(g.events).toHaveLength(1);
       expect(g.events[0]).toMatchObject({
         type: 'tool_result',
@@ -135,9 +181,7 @@ describe('NDJSON stream parsers', () => {
         isError: false,
       });
 
-      const err = parser.feedLine(
-        JSON.stringify({ type: 'ERROR_MESSAGE', error: 'Quota exceeded' }),
-      );
+      const err = parser.feedLine(JSON.stringify({ type: 'ERROR_MESSAGE', error: 'Quota exceeded' }));
       expect(err.error).toBe('Quota exceeded');
       expect(err.events[0]).toMatchObject({ type: 'system_note', level: 'error', text: 'Quota exceeded' });
     });
@@ -167,7 +211,11 @@ describe('NDJSON stream parsers', () => {
       const d1 = parser.feedLine(
         JSON.stringify({
           type: 'stream_event',
-          event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Inspecting ' } },
+          event: {
+            type: 'content_block_delta',
+            index: 0,
+            delta: { type: 'text_delta', text: 'Inspecting ' },
+          },
         }),
       );
       expect(d1.events).toEqual([{ type: 'text_delta', turnId: 't_claude_1', text: 'Inspecting ' }]);
@@ -186,19 +234,39 @@ describe('NDJSON stream parsers', () => {
       );
       // Text deduplicated; tool_use not streamed so emitted now
       expect(a1.events).toEqual([
-        { type: 'tool_start', turnId: 't_claude_1', toolId: 'toolu_1', toolName: 'Bash', input: '{"command":"ls"}' },
+        {
+          type: 'tool_start',
+          turnId: 't_claude_1',
+          toolId: 'toolu_1',
+          toolName: 'Bash',
+          input: '{"command":"ls"}',
+        },
       ]);
 
       const u1 = parser.feedLine(
         JSON.stringify({
           type: 'user',
           message: {
-            content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [{ type: 'text', text: 'README.md' }], is_error: false }],
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_1',
+                content: [{ type: 'text', text: 'README.md' }],
+                is_error: false,
+              },
+            ],
           },
         }),
       );
       expect(u1.events).toEqual([
-        { type: 'tool_result', turnId: 't_claude_1', toolId: 'toolu_1', toolName: 'Bash', output: 'README.md', isError: false },
+        {
+          type: 'tool_result',
+          turnId: 't_claude_1',
+          toolId: 'toolu_1',
+          toolName: 'Bash',
+          output: 'README.md',
+          isError: false,
+        },
       ]);
 
       // Step 2 without stream_event partials should emit normally
@@ -227,12 +295,23 @@ describe('NDJSON stream parsers', () => {
     it('surfaces claude result errors cleanly', () => {
       const out = parseNdjsonLine(
         'claude',
-        JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Auth failed'] }),
+        JSON.stringify({
+          type: 'result',
+          subtype: 'error_during_execution',
+          is_error: true,
+          errors: ['Auth failed'],
+        }),
         't_err',
       );
       expect(out.error).toBe('Auth failed');
       expect(out.events).toEqual([
-        { type: 'system_note', turnId: 't_err', level: 'error', text: 'Auth failed', nativeSessionId: undefined },
+        {
+          type: 'system_note',
+          turnId: 't_err',
+          level: 'error',
+          text: 'Auth failed',
+          nativeSessionId: undefined,
+        },
       ]);
     });
   });
@@ -250,7 +329,10 @@ describe('NDJSON stream parsers', () => {
         JSON.stringify({ type: 'item.updated', item: { id: 'rs_1', type: 'reasoning', text: 'Think' } }),
       );
       const r2 = parser.feedLine(
-        JSON.stringify({ type: 'item.completed', item: { id: 'rs_1', type: 'reasoning', text: 'Think deeper' } }),
+        JSON.stringify({
+          type: 'item.completed',
+          item: { id: 'rs_1', type: 'reasoning', text: 'Think deeper' },
+        }),
       );
       expect(r1.events).toEqual([{ type: 'thinking_delta', turnId: 't_codex_1', text: 'Think' }]);
       expect(r2.events).toEqual([{ type: 'thinking_delta', turnId: 't_codex_1', text: ' deeper' }]);
@@ -268,44 +350,102 @@ describe('NDJSON stream parsers', () => {
       const cDone = parser.feedLine(
         JSON.stringify({
           type: 'item.completed',
-          item: { id: 'cmd_1', type: 'command_execution', command: 'pytest -q', aggregated_output: '1 failed', exit_code: 1, status: 'failed' },
+          item: {
+            id: 'cmd_1',
+            type: 'command_execution',
+            command: 'pytest -q',
+            aggregated_output: '1 failed',
+            exit_code: 1,
+            status: 'failed',
+          },
         }),
       );
       expect(cDone.events).toEqual([
-        { type: 'tool_result', turnId: 't_codex_1', toolId: 'cmd_1', toolName: 'shell', output: '1 failed', isError: true },
+        {
+          type: 'tool_result',
+          turnId: 't_codex_1',
+          toolId: 'cmd_1',
+          toolName: 'shell',
+          output: '1 failed',
+          isError: true,
+        },
       ]);
 
       const fc = parser.feedLine(
         JSON.stringify({
           type: 'item.completed',
-          item: { id: 'fc_1', type: 'file_change', changes: [{ path: 'src/a.ts', kind: 'modify' }], status: 'completed' },
+          item: {
+            id: 'fc_1',
+            type: 'file_change',
+            changes: [{ path: 'src/a.ts', kind: 'modify' }],
+            status: 'completed',
+          },
         }),
       );
       expect(fc.events).toEqual([
-        { type: 'tool_start', turnId: 't_codex_1', toolId: 'fc_1', toolName: 'file_change', input: 'modify: src/a.ts' },
-        { type: 'tool_result', turnId: 't_codex_1', toolId: 'fc_1', toolName: 'file_change', output: 'modify: src/a.ts', isError: false },
+        {
+          type: 'tool_start',
+          turnId: 't_codex_1',
+          toolId: 'fc_1',
+          toolName: 'file_change',
+          input: 'modify: src/a.ts',
+        },
+        {
+          type: 'tool_result',
+          turnId: 't_codex_1',
+          toolId: 'fc_1',
+          toolName: 'file_change',
+          output: 'modify: src/a.ts',
+          isError: false,
+        },
       ]);
 
       const mcpStart = parser.feedLine(
         JSON.stringify({
           type: 'item.started',
-          item: { id: 'mcp_1', type: 'mcp_tool_call', server: 'github', tool: 'get_issue', arguments: { number: 7 }, status: 'in_progress' },
+          item: {
+            id: 'mcp_1',
+            type: 'mcp_tool_call',
+            server: 'github',
+            tool: 'get_issue',
+            arguments: { number: 7 },
+            status: 'in_progress',
+          },
         }),
       );
       const mcpDone = parser.feedLine(
         JSON.stringify({
           type: 'item.completed',
-          item: { id: 'mcp_1', type: 'mcp_tool_call', server: 'github', tool: 'get_issue', result: { content: [{ text: 'Issue #7' }] }, status: 'completed' },
+          item: {
+            id: 'mcp_1',
+            type: 'mcp_tool_call',
+            server: 'github',
+            tool: 'get_issue',
+            result: { content: [{ text: 'Issue #7' }] },
+            status: 'completed',
+          },
         }),
       );
-      expect(mcpStart.events[0]).toMatchObject({ type: 'tool_start', toolName: 'github.get_issue', input: '{"number":7}' });
-      expect(mcpDone.events[0]).toMatchObject({ type: 'tool_result', toolName: 'github.get_issue', output: 'Issue #7', isError: false });
+      expect(mcpStart.events[0]).toMatchObject({
+        type: 'tool_start',
+        toolName: 'github.get_issue',
+        input: '{"number":7}',
+      });
+      expect(mcpDone.events[0]).toMatchObject({
+        type: 'tool_result',
+        toolName: 'github.get_issue',
+        output: 'Issue #7',
+        isError: false,
+      });
 
       const m1 = parser.feedLine(
         JSON.stringify({ type: 'item.updated', item: { id: 'msg_1', type: 'agent_message', text: 'Fixed' } }),
       );
       const m2 = parser.feedLine(
-        JSON.stringify({ type: 'item.completed', item: { id: 'msg_1', type: 'agent_message', text: 'Fixed!' } }),
+        JSON.stringify({
+          type: 'item.completed',
+          item: { id: 'msg_1', type: 'agent_message', text: 'Fixed!' },
+        }),
       );
       expect(m1.events).toEqual([{ type: 'text_delta', turnId: 't_codex_1', text: 'Fixed' }]);
       expect(m2.events).toEqual([{ type: 'text_delta', turnId: 't_codex_1', text: '!' }]);
@@ -353,25 +493,35 @@ describe('AgentRunner', () => {
       'agy --conversation conv-abc-123 --mode accept-edits --model gemini-4-hydrogen',
     );
 
-    expect(
-      runner.buildInteractiveResumeCommand({ ...base, engine: 'claude', mode: 'plan' }),
-    ).toBe('claude --resume conv-abc-123 --permission-mode plan --model gemini-4-hydrogen');
+    expect(runner.buildInteractiveResumeCommand({ ...base, engine: 'claude', mode: 'plan' })).toBe(
+      'claude --resume conv-abc-123 --permission-mode plan --model gemini-4-hydrogen',
+    );
 
     expect(
-      runner.buildInteractiveResumeCommand({ ...base, engine: 'claude', mode: 'accept-edits', nativeSessionId: undefined, model: undefined }),
+      runner.buildInteractiveResumeCommand({
+        ...base,
+        engine: 'claude',
+        mode: 'accept-edits',
+        nativeSessionId: undefined,
+        model: undefined,
+      }),
     ).toBe('claude --permission-mode acceptEdits');
 
-    expect(
-      runner.buildInteractiveResumeCommand({ ...base, engine: 'codex', mode: 'plan' }),
-    ).toBe('codex resume -s read-only -m gemini-4-hydrogen conv-abc-123');
+    expect(runner.buildInteractiveResumeCommand({ ...base, engine: 'codex', mode: 'plan' })).toBe(
+      'codex resume -s read-only -m gemini-4-hydrogen conv-abc-123',
+    );
 
     expect(
-      runner.buildInteractiveResumeCommand({ ...base, engine: 'codex', mode: 'auto', nativeSessionId: undefined, model: "gpt-5 'quoted'" }),
+      runner.buildInteractiveResumeCommand({
+        ...base,
+        engine: 'codex',
+        mode: 'auto',
+        nativeSessionId: undefined,
+        model: "gpt-5 'quoted'",
+      }),
     ).toBe("codex -s workspace-write -m 'gpt-5 '\\''quoted'\\'''");
 
-    expect(
-      runner.buildInteractiveResumeCommand({ ...base, engine: 'shell' }),
-    ).toMatch(/-l$/);
+    expect(runner.buildInteractiveResumeCommand({ ...base, engine: 'shell' })).toMatch(/-l$/);
   });
 
   it('streams shell execution and supports aborting running processes', async () => {

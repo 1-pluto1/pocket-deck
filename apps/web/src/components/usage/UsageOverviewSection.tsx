@@ -1,11 +1,6 @@
 import { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import type {
-  DailyTpsPoint,
-  ModelPriceRate,
-  UsageMachineFeed,
-  UsageRow,
-} from '@pocket-deck/shared';
+import type { DailyTpsPoint, ModelPriceRate, UsageMachineFeed, UsageRow } from '@pocket-deck/shared';
 import {
   fmtInt,
   fmtMs,
@@ -29,19 +24,11 @@ import {
   type UsageRange,
   type YearActivityMode,
 } from '../../lib/usage-analytics';
-import {
-  StackedDailyChart,
-  TpsTrendChart,
-  YearActivityChart,
-} from './UsageCharts';
+import { StackedDailyChart, TpsTrendChart, YearActivityChart } from './UsageCharts';
 import { UsagePricingSheet } from './UsagePricingSheet';
 import type { LiveFleetStatus, MachineUsageSummary } from './types';
 
-function periodTitleLabel(
-  range: UsageRange,
-  pinnedDate: string | null,
-  todayYmd: string,
-): string {
+function periodTitleLabel(range: UsageRange, pinnedDate: string | null, todayYmd: string): string {
   if (pinnedDate) {
     return `单日 · ${formatShortMd(pinnedDate, todayYmd)}`;
   }
@@ -177,8 +164,7 @@ export function UsageOverviewSection({
     return '点击或左右滑动柱条查看单日明细';
   }, [overviewChartTab, activeChartDate, tpsSeries, stackedDailyChart]);
 
-  const promptTotal =
-    displayStats.inputTokens + displayStats.cacheReadTokens + displayStats.cacheWriteTokens;
+  const promptTotal = displayStats.inputTokens + displayStats.cacheReadTokens + displayStats.cacheWriteTokens;
   const spanDays =
     pinnedDate || range === 'today'
       ? 1
@@ -216,21 +202,13 @@ export function UsageOverviewSection({
       {/* Overview header line: Period label + "查看价目表 →" */}
       <div className="pd-usage-overview-head">
         <span className="pd-usage-overview-title">
-          {metric === 'cost' ? '估算花费' : '总用量'} ·{' '}
-          {periodTitleLabel(range, pinnedDate, todayYmd)}
+          {metric === 'cost' ? '估算花费' : '总用量'} · {periodTitleLabel(range, pinnedDate, todayYmd)}
         </span>
 
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onOpenChat}
-            className="pd-usage-live-pill"
-            title="点击前往对话"
-          >
+          <button type="button" onClick={onOpenChat} className="pd-usage-live-pill" title="点击前往对话">
             <span
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                workingAgents > 0 ? 'animate-pulse' : ''
-              }`}
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${workingAgents > 0 ? 'animate-pulse' : ''}`}
               style={{ backgroundColor: liveDotColor }}
             />
             <span>{liveStatusText}</span>
@@ -251,11 +229,7 @@ export function UsageOverviewSection({
 
       {/* Inline Model Pricing Table Sheet */}
       {pricingOpen && (
-        <UsagePricingSheet
-          pricing={pricingList}
-          activeModels={activeModelSet}
-          onClose={onClosePricing}
-        />
+        <UsagePricingSheet pricing={pricingList} activeModels={activeModelSet} onClose={onClosePricing} />
       )}
 
       {/* Hero Figure + Period-over-Period Delta + Right Secondary Strip */}
@@ -266,9 +240,7 @@ export function UsageOverviewSection({
               className="pd-usage-hero-val"
               title={`${fmtInt(displayStats.totalTokens)} tokens · ${fmtUsd(displayStats.costUsd, false)}`}
             >
-              {metric === 'cost'
-                ? fmtUsd(displayStats.costUsd, true)
-                : fmtTok(displayStats.totalTokens)}
+              {metric === 'cost' ? fmtUsd(displayStats.costUsd, true) : fmtTok(displayStats.totalTokens)}
             </span>
             {periodDelta.text && (
               <span className="pd-usage-delta">
@@ -361,11 +333,7 @@ export function UsageOverviewSection({
         <div className="pd-usage-narrowed">
           <span className="pd-usage-filter-label">聚焦</span>
           {pinnedDate && (
-            <button
-              type="button"
-              onClick={onClearPinnedDate}
-              className="pd-usage-filter-chip"
-            >
+            <button type="button" onClick={onClearPinnedDate} className="pd-usage-filter-chip">
               <span>只看 {formatShortMd(pinnedDate, todayYmd)}</span>
               <X className="h-3 w-3" />
             </button>
@@ -400,11 +368,7 @@ export function UsageOverviewSection({
               <X className="h-3 w-3" />
             </button>
           )}
-          <button
-            type="button"
-            onClick={onClearAllFilters}
-            className="pd-usage-filter-clear"
-          >
+          <button type="button" onClick={onClearAllFilters} className="pd-usage-filter-clear">
             清除
           </button>
         </div>
@@ -418,9 +382,7 @@ export function UsageOverviewSection({
               {overviewReadout}
             </p>
           ) : (
-            <span className="text-[13px] font-medium text-[var(--primary)]">
-              年度活跃与累计
-            </span>
+            <span className="text-[13px] font-medium text-[var(--primary)]">年度活跃与累计</span>
           )}
 
           <div className="pd-usage-tabs pd-usage-tabs-sm" role="group" aria-label="图表模式">
@@ -494,9 +456,7 @@ export function UsageOverviewSection({
                   key={m.machine.id}
                   type="button"
                   onClick={() => onToggleMachineFilter(m.machine.id)}
-                  className={`pd-usage-named-row ${
-                    activeMachine?.id === m.machine.id ? 'is-selected' : ''
-                  }`}
+                  className={`pd-usage-named-row ${activeMachine?.id === m.machine.id ? 'is-selected' : ''}`}
                 >
                   <span className="truncate text-[var(--secondary)]">{m.label}</span>
                   <span className="shrink-0 font-medium tabular-nums text-[var(--primary)]">
@@ -514,9 +474,7 @@ export function UsageOverviewSection({
                   key={h.name}
                   type="button"
                   onClick={() => onToggleHarnessFilter(h.name)}
-                  className={`pd-usage-named-row ${
-                    harnessFilter === h.name ? 'is-selected' : ''
-                  }`}
+                  className={`pd-usage-named-row ${harnessFilter === h.name ? 'is-selected' : ''}`}
                 >
                   <span className="truncate text-[var(--secondary)]">{h.name}</span>
                   <span className="shrink-0 font-medium tabular-nums text-[var(--primary)]">

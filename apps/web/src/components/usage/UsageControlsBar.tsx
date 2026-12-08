@@ -101,9 +101,7 @@ export function UsageControlsBar({
               {activeMachine ? machineDisplayLabel(activeMachine) : '全部机器'}
             </span>
             <ChevronDown
-              className={`h-3 w-3 opacity-75 transition-transform ${
-                machineMenuOpen ? 'rotate-180' : ''
-              }`}
+              className={`h-3 w-3 opacity-75 transition-transform ${machineMenuOpen ? 'rotate-180' : ''}`}
             />
           </button>
 
@@ -118,9 +116,7 @@ export function UsageControlsBar({
               >
                 <span className="pd-usage-dropdown-item-main">
                   <span className="pd-usage-dropdown-item-name">全部机器</span>
-                  <span className="pd-usage-dropdown-item-sub">
-                    {fmtTok(allMachinesTotalTokens)} tokens
-                  </span>
+                  <span className="pd-usage-dropdown-item-sub">{fmtTok(allMachinesTotalTokens)} tokens</span>
                 </span>
                 {!activeMachine && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
               </button>

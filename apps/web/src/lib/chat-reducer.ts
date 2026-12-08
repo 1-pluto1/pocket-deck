@@ -280,10 +280,7 @@ export function buildChatTimelineState(events: ChatEvent[]): ChatTimelineState {
   };
 }
 
-export function appendEventsToTimeline(
-  prev: ChatTimelineState,
-  incoming: ChatEvent[],
-): ChatTimelineState {
+export function appendEventsToTimeline(prev: ChatTimelineState, incoming: ChatEvent[]): ChatTimelineState {
   if (incoming.length === 0) return prev;
   const merged = mergeChatEvents(prev.events, incoming);
   const lastSeq = merged.length > 0 ? merged[merged.length - 1]!.seq : prev.lastSeq;

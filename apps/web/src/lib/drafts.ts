@@ -35,10 +35,7 @@ function writeJsonRecord(key: string, data: Record<string, unknown>): void {
   }
 }
 
-export function buildConversationDraftKey(
-  kind: 'herdr' | 'session',
-  targetId: string,
-): string {
+export function buildConversationDraftKey(kind: 'herdr' | 'session', targetId: string): string {
   return `${kind}:${targetId}`;
 }
 

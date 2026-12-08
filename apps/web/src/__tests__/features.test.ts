@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TimelineItem } from '../lib/chat-reducer';
-import {
-  buildExportFilename,
-  filterTimelineItems,
-  formatTimelineAsMarkdown,
-} from '../lib/chat-export';
+import { buildExportFilename, filterTimelineItems, formatTimelineAsMarkdown } from '../lib/chat-export';
 import { ApiError } from '../lib/api';
 import {
   classifyHerdrStatus,
@@ -59,7 +55,14 @@ const SAMPLE_ITEMS: TimelineItem[] = [
     seq: 1,
     timestamp: '2026-12-04T08:00:00Z',
     text: 'Check the authentication rate limiter',
-    attachments: [{ name: 'trace.log', path: '/ws/.pocket-deck-uploads/trace.log', mimeType: 'text/plain', sizeBytes: 120 }],
+    attachments: [
+      {
+        name: 'trace.log',
+        path: '/ws/.pocket-deck-uploads/trace.log',
+        mimeType: 'text/plain',
+        sizeBytes: 120,
+      },
+    ],
   },
   {
     kind: 'turn',
@@ -178,7 +181,9 @@ describe('connection-help: actionable offline & auth diagnostics', () => {
       kind: 'auth',
       action: 'reauth',
     });
-    expect(diagnoseConnectionError(new ApiError('Locked for 15 minutes', 429, '/api/info'), 'ProdBox')).toMatchObject({
+    expect(
+      diagnoseConnectionError(new ApiError('Locked for 15 minutes', 429, '/api/info'), 'ProdBox'),
+    ).toMatchObject({
       kind: 'rate_limit',
       action: 'retry',
     });
@@ -385,9 +390,15 @@ describe('timeline-groups: consecutive tool run collapsing & display sanitizatio
     expect(grouped).toHaveLength(5);
     expect(grouped[0]).toMatchObject({ kind: 'step', step: { kind: 'thinking' } });
     expect(grouped[1]).toMatchObject({ kind: 'tool_run', tools: [{ toolId: '1' }, { toolId: '2' }] });
-    expect(grouped[2]).toMatchObject({ kind: 'step', step: { kind: 'tool', tool: { toolId: '3', status: 'error' } } });
+    expect(grouped[2]).toMatchObject({
+      kind: 'step',
+      step: { kind: 'tool', tool: { toolId: '3', status: 'error' } },
+    });
     // Single isolated done tool stays as a normal step
-    expect(grouped[3]).toMatchObject({ kind: 'step', step: { kind: 'tool', tool: { toolId: '4', status: 'done' } } });
+    expect(grouped[3]).toMatchObject({
+      kind: 'step',
+      step: { kind: 'tool', tool: { toolId: '4', status: 'done' } },
+    });
     expect(grouped[4]).toMatchObject({ kind: 'step', step: { kind: 'text' } });
   });
 
@@ -409,7 +420,11 @@ describe('timeline-groups: consecutive tool run collapsing & display sanitizatio
         tool: {
           toolId: 'c1',
           toolName: 'default_api:read_file',
-          input: JSON.stringify({ Path: '/workspace/apps/web/src/TimelineView.tsx', StartLine: 1, EndLine: 120 }),
+          input: JSON.stringify({
+            Path: '/workspace/apps/web/src/TimelineView.tsx',
+            StartLine: 1,
+            EndLine: 120,
+          }),
           status: 'done',
         },
       },
@@ -424,7 +439,12 @@ describe('timeline-groups: consecutive tool run collapsing & display sanitizatio
             edits: [
               {
                 path: 'apps/web/src/TimelineView.tsx',
-                hunks: [{ target: 'const a = 1;\nconst oldLine = true;\nconst z = 9;', replacement: 'const a = 1;\nconst newLine = false;\nconst extra = 2;\nconst z = 9;' }],
+                hunks: [
+                  {
+                    target: 'const a = 1;\nconst oldLine = true;\nconst z = 9;',
+                    replacement: 'const a = 1;\nconst newLine = false;\nconst extra = 2;\nconst z = 9;',
+                  },
+                ],
               },
               {
                 path: 'apps/web/src/index.css',
@@ -543,7 +563,9 @@ describe('markdown tables: horizontal scroll wrapper, alignment, and pipes insid
     expect(html).toContain('<th style="text-align:left">状态</th>');
     expect(html).toContain('<th style="text-align:center">类型签名</th>');
     expect(html).toContain('<th style="text-align:right">耗时</th>');
-    expect(html).toContain('<div class="pd-cell"><code class="pd-inline-code">blocked | working</code></div>');
+    expect(html).toContain(
+      '<div class="pd-cell"><code class="pd-inline-code">blocked | working</code></div>',
+    );
     expect(html).toContain('<div class="pd-cell">foo | bar</div>');
     expect(html).toContain('<td style="text-align:right"><div class="pd-cell">12ms</div></td>');
   });
@@ -564,7 +586,9 @@ describe('markdown tables: horizontal scroll wrapper, alignment, and pipes insid
       '一手结果：overnight_phase4_mcnemar_ALL4.json · P041_v17 · P046_v1 · P046_v2 · P046_v3',
     );
     expect(plainRow).toContain('class="pd-chip-line"');
-    expect(plainRow).toContain('class="pd-inline-code pd-inline-token">overnight_phase4_mcnemar_ALL4.json</code>');
+    expect(plainRow).toContain(
+      'class="pd-inline-code pd-inline-token">overnight_phase4_mcnemar_ALL4.json</code>',
+    );
     expect(plainRow).toContain('class="pd-inline-code pd-inline-token">P046_v3</code>');
 
     // Ordinary prose with middots is NOT converted to a chip row, and intraword __ stays intact

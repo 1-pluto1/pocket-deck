@@ -4,11 +4,7 @@ import { extractToken } from './http-utils.js';
 
 export function isLoopbackAddress(remoteAddress?: string): boolean {
   if (!remoteAddress) return false;
-  return (
-    remoteAddress === '127.0.0.1' ||
-    remoteAddress === '::1' ||
-    remoteAddress === '::ffff:127.0.0.1'
-  );
+  return remoteAddress === '127.0.0.1' || remoteAddress === '::1' || remoteAddress === '::ffff:127.0.0.1';
 }
 
 export function resolveClientIp(
@@ -29,10 +25,7 @@ export function resolveClientIp(
 }
 
 export class AuthRateLimiter {
-  private readonly records = new Map<
-    string,
-    { fails: number; blockedUntil: number; lastSeenAt: number }
-  >();
+  private readonly records = new Map<string, { fails: number; blockedUntil: number; lastSeenAt: number }>();
 
   constructor(
     private readonly maxFails = 10,
@@ -63,10 +56,7 @@ export class AuthRateLimiter {
 
   recordFailure(ip: string, now = Date.now()): { locked: boolean } {
     const prev = this.records.get(ip);
-    const prevActive =
-      prev &&
-      prev.blockedUntil === 0 &&
-      now - prev.lastSeenAt <= this.windowMs;
+    const prevActive = prev && prev.blockedUntil === 0 && now - prev.lastSeenAt <= this.windowMs;
     const nextFails = (prevActive ? prev.fails : 0) + 1;
     const blockedUntil = nextFails >= this.maxFails ? now + this.blockMs : 0;
 
@@ -107,9 +97,7 @@ export class AuthRateLimiter {
   }
 }
 
-export type AuthCheckResult =
-  | { ok: true }
-  | { ok: false; status: 401 | 429; message: string };
+export type AuthCheckResult = { ok: true } | { ok: false; status: 401 | 429; message: string };
 
 export function createAuthGuard(config: DaemonConfig, limiter: AuthRateLimiter) {
   return function checkAuthWithRateLimit(req: IncomingMessage, reqUrl: URL): AuthCheckResult {

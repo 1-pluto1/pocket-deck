@@ -43,8 +43,7 @@ function shellQuote(value: string): string {
 
 function isImageAttachment(att: AttachmentRef): boolean {
   return (
-    att.mimeType.toLowerCase().startsWith('image/') ||
-    /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(att.path)
+    att.mimeType.toLowerCase().startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(att.path)
   );
 }
 
@@ -170,13 +169,7 @@ export class AgentRunner {
     }
 
     if (session.engine === 'claude') {
-      const args = [
-        '--print',
-        '--output-format',
-        'stream-json',
-        '--verbose',
-        '--include-partial-messages',
-      ];
+      const args = ['--print', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'];
       if (session.nativeSessionId) {
         args.push('--resume', session.nativeSessionId);
       }
@@ -250,7 +243,7 @@ export class AgentRunner {
     }
 
     const effectiveMode = req.mode ?? existing.mode;
-    const effectiveModel = req.model !== undefined ? (req.model.trim() || undefined) : existing.model;
+    const effectiveModel = req.model !== undefined ? req.model.trim() || undefined : existing.model;
     const updatedSession = this.store.updateSession(sessionId, {
       mode: effectiveMode,
       model: effectiveModel ?? '',
@@ -295,9 +288,7 @@ export class AgentRunner {
     this.running.set(sessionId, task);
 
     const parser =
-      updatedSession.engine === 'shell'
-        ? null
-        : new NdjsonStreamParser(updatedSession.engine, turnId);
+      updatedSession.engine === 'shell' ? null : new NdjsonStreamParser(updatedSession.engine, turnId);
 
     let capturedSessionId = updatedSession.nativeSessionId;
     let lastUsage: UsageInfo | undefined;
@@ -310,10 +301,7 @@ export class AgentRunner {
 
     const emitParsedEvents = (events: ChatEventPayload[]) => {
       for (const ev of events) {
-        if (
-          firstOutputMs === undefined &&
-          (ev.type === 'text_delta' || ev.type === 'thinking_delta')
-        ) {
+        if (firstOutputMs === undefined && (ev.type === 'text_delta' || ev.type === 'thinking_delta')) {
           firstOutputMs = Date.now();
         }
         this.emit(sessionId, ev);

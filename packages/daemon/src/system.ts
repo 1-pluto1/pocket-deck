@@ -17,6 +17,7 @@ import type {
 } from '@pocket-deck/shared';
 import { getHerdrStatus } from './adapters/herdr.js';
 import { isPathWithinRoot } from './config.js';
+import { DAEMON_VERSION } from './version.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -67,8 +68,12 @@ export async function detectEngines(force = false): Promise<AgentEngineInfo[]> {
 
   const [agyVer, claudeVer, codexVer] = await Promise.all([
     agyPath ? safeExec(agyPath, ['--version'], 2000) : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
-    claudePath ? safeExec(claudePath, ['--version'], 2000) : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
-    codexPath ? safeExec(codexPath, ['--version'], 2000) : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
+    claudePath
+      ? safeExec(claudePath, ['--version'], 2000)
+      : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
+    codexPath
+      ? safeExec(codexPath, ['--version'], 2000)
+      : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
   ]);
 
   const list: AgentEngineInfo[] = [
@@ -189,7 +194,10 @@ export async function getTailscaleStatus(force = false): Promise<TailscaleStatus
         });
       }
 
-      peers.sort((a, b) => Number(Boolean(b.isSelf)) - Number(Boolean(a.isSelf)) || Number(b.online) - Number(a.online));
+      peers.sort(
+        (a, b) =>
+          Number(Boolean(b.isSelf)) - Number(Boolean(a.isSelf)) || Number(b.online) - Number(a.online),
+      );
 
       return {
         available: true,
@@ -550,7 +558,16 @@ export async function getRemoteSshGpuStatus(alias: string, force = false): Promi
       "nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits && echo '---PROCS---' && nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader,nounits";
     const res = await safeExec(
       'ssh',
-      ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=6', '-o', 'StrictHostKeyChecking=accept-new', alias, remoteCmd],
+      [
+        '-o',
+        'BatchMode=yes',
+        '-o',
+        'ConnectTimeout=6',
+        '-o',
+        'StrictHostKeyChecking=accept-new',
+        alias,
+        remoteCmd,
+      ],
       9500,
     );
     if (!res.ok) {
@@ -620,7 +637,7 @@ export async function getServerInfo(
       ]);
 
       const info: ServerInfo = {
-        version: '0.1.0',
+        version: DAEMON_VERSION,
         hostname: os.hostname(),
         ...(cleanAlias ? { alias: cleanAlias } : {}),
         platform: process.platform,
@@ -639,11 +656,13 @@ export async function getServerInfo(
     })();
 
     serverInfoInFlight.set(cacheKey, run);
-    run.finally(() => {
-      if (serverInfoInFlight.get(cacheKey) === run) {
-        serverInfoInFlight.delete(cacheKey);
-      }
-    }).catch(() => {});
+    run
+      .finally(() => {
+        if (serverInfoInFlight.get(cacheKey) === run) {
+          serverInfoInFlight.delete(cacheKey);
+        }
+      })
+      .catch(() => {});
     return run;
   };
 

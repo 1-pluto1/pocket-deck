@@ -10,7 +10,12 @@ import {
 import { escapeHtml, renderMarkdownToHtml } from '../lib/markdown';
 import { detectCodeLanguage, highlightCodeLines } from '../lib/code-highlight';
 import { dedupeSshHosts, getGpuHostCandidates } from '../lib/ssh-hosts';
-import { getServerDisplayName, isMachineIpLike, normalizeBaseUrl, pickFallbackNodeName } from '../lib/storage';
+import {
+  getServerDisplayName,
+  isMachineIpLike,
+  normalizeBaseUrl,
+  pickFallbackNodeName,
+} from '../lib/storage';
 
 describe('chat-reducer', () => {
   it('reduces full turn lifecycle with thinking, text, tools, and usage', () => {
@@ -43,7 +48,13 @@ describe('chat-reducer', () => {
         seq: 5,
         sessionId: 's1',
         timestamp: '2026-12-04T00:00:03Z',
-        payload: { type: 'tool_start', turnId: 't1', toolId: 'call_1', toolName: 'Bash', input: 'git status' },
+        payload: {
+          type: 'tool_start',
+          turnId: 't1',
+          toolId: 'call_1',
+          toolName: 'Bash',
+          input: 'git status',
+        },
       },
       {
         seq: 6,
@@ -226,7 +237,9 @@ describe('markdown', () => {
     ].join('\n');
     const nestedHtml = renderMarkdownToHtml(nestedMd);
     expect(nestedHtml.match(/<ol\b/g)).toHaveLength(1);
-    expect(nestedHtml).toContain('<li><strong>First point</strong>\n<ul><li>detail A</li><li>detail B</li></ul></li>');
+    expect(nestedHtml).toContain(
+      '<li><strong>First point</strong>\n<ul><li>detail A</li><li>detail B</li></ul></li>',
+    );
     expect(nestedHtml).toContain('<li><strong>Second point</strong>\n<ul><li>detail C</li></ul></li>');
     expect(nestedHtml).toContain('<li><strong>Third point</strong></li>');
 
@@ -235,14 +248,9 @@ describe('markdown', () => {
     expect(looseHtml).toBe('<ol><li>Alpha</li><li>Beta</li><li>Gamma</li></ol>');
 
     // 3. Ordered items interrupted by a code block -> second <ol> preserves start="2"
-    const interruptedMd = [
-      '1. Run tests:',
-      '```bash',
-      'pnpm test',
-      '```',
-      '',
-      '2. Build artifacts',
-    ].join('\n');
+    const interruptedMd = ['1. Run tests:', '```bash', 'pnpm test', '```', '', '2. Build artifacts'].join(
+      '\n',
+    );
     const interruptedHtml = renderMarkdownToHtml(interruptedMd);
     expect(interruptedHtml).toContain('<ol><li>Run tests:</li></ol>');
     expect(interruptedHtml).toContain('<ol start="2"><li>Build artifacts</li></ol>');
@@ -307,9 +315,9 @@ describe('pairing URI and URL normalization', () => {
     expect(
       getServerDisplayName({ name: 'ip-10-0-0-42', baseUrl: 'https://deck.example.com' }, '主力机'),
     ).toBe('主力机');
-    expect(
-      getServerDisplayName({ name: 'ip-10-0-0-42', baseUrl: 'http://100.64.0.1:8787' }),
-    ).toBe('未命名节点');
+    expect(getServerDisplayName({ name: 'ip-10-0-0-42', baseUrl: 'http://100.64.0.1:8787' })).toBe(
+      '未命名节点',
+    );
     expect(
       pickFallbackNodeName({
         typed: '',

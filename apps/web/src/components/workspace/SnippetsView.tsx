@@ -101,10 +101,7 @@ export function SnippetsView({
       </div>
 
       {newSnippetOpen && (
-        <form
-          onSubmit={(e) => void handleAddSnippet(e)}
-          className="pd-surface space-y-2.5 rounded-xl p-3.5"
-        >
+        <form onSubmit={(e) => void handleAddSnippet(e)} className="pd-surface space-y-2.5 rounded-xl p-3.5">
           <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
@@ -160,13 +157,9 @@ export function SnippetsView({
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-head text-[15px] font-bold text-[var(--primary)]">
-                        {sn.name}
-                      </span>
+                      <span className="font-head text-[15px] font-bold text-[var(--primary)]">{sn.name}</span>
                       {sn.category && (
-                        <span className="font-mono text-[10px] text-[var(--secondary)]">
-                          {sn.category}
-                        </span>
+                        <span className="font-mono text-[10px] text-[var(--secondary)]">{sn.category}</span>
                       )}
                     </div>
                     <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--secondary)]">
@@ -180,11 +173,7 @@ export function SnippetsView({
                       disabled={running}
                       className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent-soft)] px-3 text-xs font-medium text-[var(--accent)] disabled:opacity-50"
                     >
-                      {running ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Play className="h-3 w-3" />
-                      )}
+                      {running ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
                       <span>运行</span>
                     </button>
                     <button

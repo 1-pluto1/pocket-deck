@@ -174,7 +174,14 @@ describe('system parsers & workspace discovery', () => {
 
     const parsed = parseNvidiaSmiOutput(raw);
     expect(parsed.gpus).toEqual([
-      { index: 0, name: 'NVIDIA RTX 4090', utilPercent: 82, memUsedMiB: 18432, memTotalMiB: 24576, tempC: 68 },
+      {
+        index: 0,
+        name: 'NVIDIA RTX 4090',
+        utilPercent: 82,
+        memUsedMiB: 18432,
+        memTotalMiB: 24576,
+        tempC: 68,
+      },
       { index: 1, name: 'NVIDIA RTX 4090', utilPercent: 0, memUsedMiB: 256, memTotalMiB: 24576, tempC: 34 },
     ]);
     expect(parsed.processes).toEqual([{ pid: 4210, name: 'python3', usedMemMiB: 18100 }]);

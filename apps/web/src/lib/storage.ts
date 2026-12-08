@@ -40,7 +40,10 @@ export function normalizeBaseUrl(raw: string): string {
 }
 
 export function isMachineIpLike(raw?: string | null): boolean {
-  const value = (raw ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  const value = (raw ?? '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/.*$/, '');
   if (!value) return true;
   const host = value.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
   if (!host) return true;
@@ -156,9 +159,11 @@ function generateId(): string {
   return `srv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function upsertServer(
-  input: Omit<ServerProfile, 'id' | 'name'> & { id?: string; name?: string },
-): { servers: ServerProfile[]; activeId: string; saved: ServerProfile } {
+export function upsertServer(input: Omit<ServerProfile, 'id' | 'name'> & { id?: string; name?: string }): {
+  servers: ServerProfile[];
+  activeId: string;
+  saved: ServerProfile;
+} {
   const current = loadServers();
   const normalizedUrl = normalizeBaseUrl(input.baseUrl);
   const existingIndex = current.findIndex(
@@ -171,7 +176,8 @@ export function upsertServer(
     name: pickFallbackNodeName({ typed: input.name, baseUrl: normalizedUrl }),
     baseUrl: normalizedUrl,
     token: input.token.trim(),
-    tailscaleIp: input.tailscaleIp?.trim() || (existingIndex >= 0 ? current[existingIndex]!.tailscaleIp : undefined),
+    tailscaleIp:
+      input.tailscaleIp?.trim() || (existingIndex >= 0 ? current[existingIndex]!.tailscaleIp : undefined),
     lastConnectedAt: input.lastConnectedAt ?? new Date().toISOString(),
   };
 

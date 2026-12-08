@@ -186,17 +186,17 @@ function computeCompactHunk(
 
   let oldEnd = oldLines.length;
   let newEnd = newLines.length;
-  while (
-    oldEnd > prefix &&
-    newEnd > prefix &&
-    oldLines[oldEnd - 1] === newLines[newEnd - 1]
-  ) {
+  while (oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
     oldEnd -= 1;
     newEnd -= 1;
   }
 
-  const removedSlice = oldLines.slice(prefix, oldEnd).filter((l, i, arr) => !(arr.length === 1 && l === '' && oldText === ''));
-  const addedSlice = newLines.slice(prefix, newEnd).filter((l, i, arr) => !(arr.length === 1 && l === '' && newText === ''));
+  const removedSlice = oldLines
+    .slice(prefix, oldEnd)
+    .filter((l, _i, arr) => !(arr.length === 1 && l === '' && oldText === ''));
+  const addedSlice = newLines
+    .slice(prefix, newEnd)
+    .filter((l, _i, arr) => !(arr.length === 1 && l === '' && newText === ''));
 
   const truncated =
     removedSlice.length > MAX_DIFF_LINES_PER_SIDE || addedSlice.length > MAX_DIFF_LINES_PER_SIDE;
@@ -259,18 +259,13 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
           }
         }
 
-        const target =
-          files.length > 1
-            ? `${files[0]} 等 ${files.length} 个文件`
-            : files[0] || '';
+        const target = files.length > 1 ? `${files[0]} 等 ${files.length} 个文件` : files[0] || '';
         return {
           verb,
           rawName,
           target,
           diffStats:
-            totalAdded > 0 || totalRemoved > 0
-              ? { added: totalAdded, removed: totalRemoved }
-              : undefined,
+            totalAdded > 0 || totalRemoved > 0 ? { added: totalAdded, removed: totalRemoved } : undefined,
           diffHunks: hunks.length > 0 ? hunks.slice(0, 6) : undefined,
         };
       }
@@ -309,8 +304,7 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
         verb,
         rawName,
         target: base || rawName,
-        diffStats:
-          c.added > 0 || c.removed > 0 ? { added: c.added, removed: c.removed } : undefined,
+        diffStats: c.added > 0 || c.removed > 0 ? { added: c.added, removed: c.removed } : undefined,
         diffHunks: [c.hunk],
       };
     }
@@ -354,9 +348,7 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
         rawName,
         target: base || rawName,
         diffStats:
-          totalAdded > 0 || totalRemoved > 0
-            ? { added: totalAdded, removed: totalRemoved }
-            : undefined,
+          totalAdded > 0 || totalRemoved > 0 ? { added: totalAdded, removed: totalRemoved } : undefined,
         diffHunks: hunks.slice(0, 6),
       };
     }
@@ -439,16 +431,14 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
     const multiPaths =
       (Array.isArray(obj.paths) && obj.paths) ||
       (Array.isArray(obj.outlines) && obj.outlines) ||
-      (Array.isArray(obj.slices) &&
-        (obj.slices as Array<Record<string, unknown>>).map((s) => s.path)) ||
+      (Array.isArray(obj.slices) && (obj.slices as Array<Record<string, unknown>>).map((s) => s.path)) ||
       undefined;
     if (multiPaths && multiPaths.length > 0) {
       const names = multiPaths
         .filter((p): p is string => typeof p === 'string' && Boolean(p.trim()))
         .map(shortBasename);
       if (names.length > 0) {
-        const target =
-          names.length > 1 ? `${names[0]} 等 ${names.length} 个文件` : names[0]!;
+        const target = names.length > 1 ? `${names[0]} 等 ${names.length} 个文件` : names[0]!;
         return {
           verb,
           rawName,
@@ -495,9 +485,7 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
     // 7. Plan / steps / subagent role
     if (Array.isArray(obj.steps) && obj.steps.length > 0) {
       const stepsArr = obj.steps as Array<Record<string, unknown>>;
-      const active =
-        stepsArr.find((s) => s.status === 'in_progress') ??
-        stepsArr[stepsArr.length - 1];
+      const active = stepsArr.find((s) => s.status === 'in_progress') ?? stepsArr[stepsArr.length - 1];
       const title = active && typeof active.title === 'string' ? active.title : '';
       if (title) {
         return { verb, rawName, target: clampInline(title, 46) };
@@ -710,11 +698,7 @@ export function formatUsageCompact(usage?: UsageInfo, durationMs?: number): stri
     parts.push(formatCompactDuration(durationMs));
   }
 
-  if (
-    !hasTps &&
-    usage &&
-    (usage.inputTokens !== undefined || usage.outputTokens !== undefined)
-  ) {
+  if (!hasTps && usage && (usage.inputTokens !== undefined || usage.outputTokens !== undefined)) {
     const inp = formatCompactCount(usage.inputTokens ?? 0);
     const out = formatCompactCount(usage.outputTokens ?? 0);
     parts.push(`${inp}/${out} tok`);

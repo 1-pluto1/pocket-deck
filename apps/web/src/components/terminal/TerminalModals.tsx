@@ -81,9 +81,7 @@ export function TerminalTargetPickerModal({
               </div>
             </div>
           ) : (
-            <div className="py-8 text-center text-xs text-[var(--secondary)]">
-              暂无运行中的 Agent 终端
-            </div>
+            <div className="py-8 text-center text-xs text-[var(--secondary)]">暂无运行中的 Agent 终端</div>
           )}
         </div>
       </div>
@@ -113,11 +111,7 @@ export function TerminalPasteModal({
       <div className="pd-surface max-h-[86dvh] w-full max-w-md overflow-y-auto rounded-2xl p-4 shadow-xl">
         <div className="mb-2 flex items-center justify-between">
           <div className="font-head text-base font-bold text-[var(--primary)]">粘贴到终端</div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 text-[var(--secondary)]"
-          >
+          <button type="button" onClick={onClose} className="p-1 text-[var(--secondary)]">
             <X className="h-4 w-4" />
           </button>
         </div>

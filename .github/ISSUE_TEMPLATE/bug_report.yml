@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a defect, crash, mobile browser glitch, or daemon issue
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear, concise description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open PocketDeck on ...
+        2. Tap ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Client environment
+      description: Device, OS, and browser / PWA / Android APK version
+      placeholder: "e.g. Android 15 · Chrome 134 PWA / PocketDeck APK v0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host daemon environment
+      description: OS, Node.js version, agent CLI (agy / claude / codex / herdr), and tunnel/network
+      placeholder: "e.g. Ubuntu 24.04 · Node 22 · Claude Code + Herdr · Tailscale"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Paste sanitized error messages or `pocket-deck doctor` output (never include tokens or private URLs).
+      render: shell

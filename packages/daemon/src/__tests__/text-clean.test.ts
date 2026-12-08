@@ -2,15 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  peekNativeTranscriptSummary,
-  readNativeTranscriptEvents,
-} from '../adapters/transcripts.js';
-import {
-  cleanTruncationMarkers,
-  stripTerminalEscapes,
-  trimIncompleteUtf8Tail,
-} from '../text-clean.js';
+import { peekNativeTranscriptSummary, readNativeTranscriptEvents } from '../adapters/transcripts.js';
+import { cleanTruncationMarkers, stripTerminalEscapes, trimIncompleteUtf8Tail } from '../text-clean.js';
 
 const tempDirs: string[] = [];
 
@@ -61,9 +54,7 @@ describe('text-clean: UTF-8 boundary, ANSI escape, and AGY truncation sanitizati
     expect(cleanTruncationMarkers('前面内容\n<truncated 2790 bytes>\n后面内容', 'pretty')).toBe(
       '前面内容\n…（已省略 2790 字节）…\n后面内容',
     );
-    expect(cleanTruncationMarkers('部分截断 truncated 2790 bytes> 末尾', 'strip')).toBe(
-      '部分截断   末尾',
-    );
+    expect(cleanTruncationMarkers('部分截断 truncated 2790 bytes> 末尾', 'strip')).toBe('部分截断   末尾');
     // Normal prose without angle brackets is untouched
     expect(cleanTruncationMarkers('buffer truncated 12 bytes in test', 'pretty')).toBe(
       'buffer truncated 12 bytes in test',
@@ -152,9 +143,7 @@ describe('text-clean: UTF-8 boundary, ANSI escape, and AGY truncation sanitizati
     expect(toolResEv?.payload.type === 'tool_result' && toolResEv.payload.output).toContain(
       '已省略 4096 字节',
     );
-    expect(toolResEv?.payload.type === 'tool_result' && toolResEv.payload.output).not.toContain(
-      '<truncated',
-    );
+    expect(toolResEv?.payload.type === 'tool_result' && toolResEv.payload.output).not.toContain('<truncated');
 
     // Peek summary also strips truncation markers cleanly
     const peek = peekNativeTranscriptSummary('agy', sessionId, {

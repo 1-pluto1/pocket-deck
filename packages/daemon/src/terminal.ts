@@ -254,13 +254,7 @@ export async function resolvePtyCommand(
 
   const backend: TerminalBackend =
     req.backend ??
-    (req.herdrTarget
-      ? 'herdr-agent'
-      : req.sshHost
-        ? 'ssh'
-        : req.tmuxSession
-          ? 'tmux'
-          : 'shell');
+    (req.herdrTarget ? 'herdr-agent' : req.sshHost ? 'ssh' : req.tmuxSession ? 'tmux' : 'shell');
 
   const shell = process.env.SHELL || '/bin/bash';
   const [tmuxBin, herdrBin] = await Promise.all([
@@ -272,11 +266,7 @@ export async function resolvePtyCommand(
 
   switch (backend) {
     case 'herdr-agent': {
-      const target = validateSafeIdentifier(
-        req.herdrTarget ?? '',
-        HERDR_AGENT_RE,
-        'herdr agent target',
-      );
+      const target = validateSafeIdentifier(req.herdrTarget ?? '', HERDR_AGENT_RE, 'herdr agent target');
       if (!herdrBin) {
         throw new Error('herdr CLI is not available on this host');
       }
@@ -289,11 +279,7 @@ export async function resolvePtyCommand(
     }
 
     case 'herdr-shell': {
-      const target = validateSafeIdentifier(
-        req.herdrTarget ?? '',
-        HERDR_SESSION_RE,
-        'herdr terminal target',
-      );
+      const target = validateSafeIdentifier(req.herdrTarget ?? '', HERDR_SESSION_RE, 'herdr terminal target');
       if (!herdrBin) {
         throw new Error('herdr CLI is not available on this host');
       }
@@ -571,10 +557,7 @@ export class PtySession {
   }
 }
 
-export async function handoffToTmux(
-  session: ChatSession,
-  resumeCommand: string,
-): Promise<HotSwitchResponse> {
+export async function handoffToTmux(session: ChatSession, resumeCommand: string): Promise<HotSwitchResponse> {
   const tmuxBin = await resolveBinary('tmux');
   if (!tmuxBin) {
     throw new Error('tmux is not installed on this server');

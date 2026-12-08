@@ -108,7 +108,7 @@ export function buildWorkspaceSuggestions(input: {
   // Rank: active current workspace -> directories with live agents -> recent -> rest
   items.sort((a, b) => {
     if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
-    if ((a.activeAgents > 0) !== (b.activeAgents > 0)) return a.activeAgents > 0 ? -1 : 1;
+    if (a.activeAgents > 0 !== b.activeAgents > 0) return a.activeAgents > 0 ? -1 : 1;
     if (a.isRecent !== b.isRecent) return a.isRecent ? -1 : 1;
     return a.name.localeCompare(b.name);
   });

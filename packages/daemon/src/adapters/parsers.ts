@@ -23,9 +23,7 @@ interface ActiveTextOrThinkingBlock {
 type ActiveBlock = ActiveToolBlock | ActiveTextOrThinkingBlock;
 
 function asRecord(val: unknown): Record<string, unknown> | null {
-  return val && typeof val === 'object' && !Array.isArray(val)
-    ? (val as Record<string, unknown>)
-    : null;
+  return val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : null;
 }
 
 function asString(val: unknown): string | undefined {
@@ -111,7 +109,9 @@ function extractUsage(
     : undefined;
   const outputTokens = u ? (asNumber(u.output_tokens) ?? asNumber(u.outputTokens)) : undefined;
   const costUsd =
-    (topObj ? (asNumber(topObj.total_cost_usd) ?? asNumber(topObj.cost_usd) ?? asNumber(topObj.costUsd)) : undefined) ??
+    (topObj
+      ? (asNumber(topObj.total_cost_usd) ?? asNumber(topObj.cost_usd) ?? asNumber(topObj.costUsd))
+      : undefined) ??
     (u ? (asNumber(u.cost_usd) ?? asNumber(u.total_cost_usd) ?? asNumber(u.costUsd)) : undefined);
 
   let rawModel =
@@ -364,7 +364,13 @@ export class NdjsonStreamParser {
           nativeSessionId: sid,
         });
       }
-      return { events, nativeSessionId: sid, usage: lineUsage, error: lineError, finalText: this.getFinalText() };
+      return {
+        events,
+        nativeSessionId: sid,
+        usage: lineUsage,
+        error: lineError,
+        finalText: this.getFinalText(),
+      };
     }
 
     if (type === 'stream_event') {
@@ -461,7 +467,8 @@ export class NdjsonStreamParser {
       const content = msg.content;
 
       if (typeof content === 'string') {
-        const topThinking = asString(msg.thinking) ?? asString(msg.thought) ?? asString(obj.thinking) ?? asString(obj.thought);
+        const topThinking =
+          asString(msg.thinking) ?? asString(msg.thought) ?? asString(obj.thinking) ?? asString(obj.thought);
         if (!this.sawThinkingPartials && topThinking) {
           this.recordThinking(events, topThinking);
         }
@@ -469,7 +476,8 @@ export class NdjsonStreamParser {
           this.recordText(events, content);
         }
       } else if (Array.isArray(content)) {
-        const topThinking = asString(msg.thinking) ?? asString(msg.thought) ?? asString(obj.thinking) ?? asString(obj.thought);
+        const topThinking =
+          asString(msg.thinking) ?? asString(msg.thought) ?? asString(obj.thinking) ?? asString(obj.thought);
         if (!this.sawThinkingPartials && topThinking) {
           this.recordThinking(events, topThinking);
         }
@@ -533,7 +541,9 @@ export class NdjsonStreamParser {
       const subtype = asString(obj.subtype);
       const isError = Boolean(obj.is_error) || Boolean(subtype && subtype.startsWith('error'));
       if (isError) {
-        const errs = Array.isArray(obj.errors) ? obj.errors.filter((e): e is string => typeof e === 'string') : [];
+        const errs = Array.isArray(obj.errors)
+          ? obj.errors.filter((e): e is string => typeof e === 'string')
+          : [];
         lineError = asString(obj.error) || errs.join('; ') || asString(obj.result) || 'Execution failed';
         events.push({
           type: 'system_note',
@@ -676,7 +686,12 @@ export class NdjsonStreamParser {
         output: extractTextContent(obj.output ?? obj.content),
         isError: Boolean(obj.is_error),
       });
-    } else if (type === 'thinking' || type === 'thought' || type === 'reasoning' || type === 'thinking_delta') {
+    } else if (
+      type === 'thinking' ||
+      type === 'thought' ||
+      type === 'reasoning' ||
+      type === 'thinking_delta'
+    ) {
       const t =
         asString(obj.thinking) ??
         asString(obj.thought) ??
@@ -690,7 +705,13 @@ export class NdjsonStreamParser {
       if (t) this.recordText(events, t);
     }
 
-    return { events, nativeSessionId: sid, usage: lineUsage, error: lineError, finalText: this.getFinalText() };
+    return {
+      events,
+      nativeSessionId: sid,
+      usage: lineUsage,
+      error: lineError,
+      finalText: this.getFinalText(),
+    };
   }
 
   private emitCodexDelta(
@@ -758,7 +779,10 @@ export class NdjsonStreamParser {
       } else if (itemType === 'reasoning') {
         let text = asString(item.text) ?? '';
         if (!text && Array.isArray(item.summary)) {
-          text = item.summary.map((s) => extractTextContent(s)).filter(Boolean).join('\n');
+          text = item.summary
+            .map((s) => extractTextContent(s))
+            .filter(Boolean)
+            .join('\n');
         }
         this.emitCodexDelta(events, this.codexReasoningByItem, itemId, text, 'thinking');
       } else if (itemType === 'command_execution') {
@@ -814,7 +838,7 @@ export class NdjsonStreamParser {
       } else if (itemType === 'mcp_tool_call') {
         const server = asString(item.server);
         const tool = asString(item.tool) || asString(item.name);
-        const toolName = server && tool ? `${server}.${tool}` : (tool || server || 'mcp_tool');
+        const toolName = server && tool ? `${server}.${tool}` : tool || server || 'mcp_tool';
         const input = stringifyInput(item.arguments ?? item.input);
         if (!this.codexStartedTools.has(itemId)) {
           this.codexStartedTools.add(itemId);
@@ -825,7 +849,8 @@ export class NdjsonStreamParser {
           const errRec = asRecord(item.error);
           const errMsg = asString(item.error) ?? (errRec ? asString(errRec.message) : undefined);
           const isError = Boolean(item.error) || status === 'failed';
-          const output = errMsg ?? (item.result !== undefined ? extractTextContent(item.result) : (status || 'completed'));
+          const output =
+            errMsg ?? (item.result !== undefined ? extractTextContent(item.result) : status || 'completed');
           events.push({
             type: 'tool_result',
             turnId: this.turnId,

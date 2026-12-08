@@ -72,7 +72,9 @@ export function ComposerBar({
       const mime = rawFile.type || 'image/png';
       const rawExt = mime.includes('/') ? (mime.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '') : 'bin';
       const ext = rawExt === 'jpeg' ? 'jpg' : rawExt || 'png';
-      const hasDistinctName = Boolean(rawFile.name && rawFile.name !== 'image.png' && rawFile.name !== 'blob');
+      const hasDistinctName = Boolean(
+        rawFile.name && rawFile.name !== 'image.png' && rawFile.name !== 'blob',
+      );
       const name = hasDistinctName
         ? rawFile.name
         : `screenshot-${Date.now()}-${pastedFiles.length + 1}.${ext}`;
@@ -158,10 +160,7 @@ export function ComposerBar({
                       <span
                         className="shrink-0 font-mono text-xs font-semibold"
                         style={{
-                          color:
-                            item.category === 'settings' || active
-                              ? 'var(--accent)'
-                              : 'var(--primary)',
+                          color: item.category === 'settings' || active ? 'var(--accent)' : 'var(--primary)',
                         }}
                       >
                         {item.command}
@@ -213,11 +212,7 @@ export function ComposerBar({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--entry)] px-2 py-1 font-mono text-[11px] text-[var(--content)]"
                 >
                   {thumb ? (
-                    <img
-                      src={thumb}
-                      alt={att.name}
-                      className="h-7 w-7 rounded-md object-cover"
-                    />
+                    <img src={thumb} alt={att.name} className="h-7 w-7 rounded-md object-cover" />
                   ) : (
                     <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                   )}

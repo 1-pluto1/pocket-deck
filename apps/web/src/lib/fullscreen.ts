@@ -80,9 +80,7 @@ export async function enterBrowserFullscreen(): Promise<boolean> {
   if (typeof document === 'undefined') return false;
   if (getFullscreenElement()) return true;
 
-  const rootOk = await requestElementFullscreen(
-    document.documentElement as VendorFullscreenElement | null,
-  );
+  const rootOk = await requestElementFullscreen(document.documentElement as VendorFullscreenElement | null);
   if (rootOk) return true;
 
   return requestElementFullscreen(document.body as VendorFullscreenElement | null);

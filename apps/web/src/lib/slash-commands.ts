@@ -487,10 +487,7 @@ export function extractSlashQuery(input: string): string | null {
   return input.slice(1).toLowerCase();
 }
 
-export function filterSlashCommands(
-  engine: string | undefined,
-  input: string,
-): SlashCommandDef[] {
+export function filterSlashCommands(engine: string | undefined, input: string): SlashCommandDef[] {
   const query = extractSlashQuery(input);
   if (query === null) return [];
   const all = getSlashCommandsForEngine(engine);

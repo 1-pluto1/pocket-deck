@@ -16,11 +16,7 @@ function fmtRatePer1M(usd: number): string {
   return `$${usd.toFixed(2).replace(/\.00$/, '')}`;
 }
 
-export function UsagePricingSheet({
-  pricing,
-  activeModels,
-  onClose,
-}: UsagePricingSheetProps) {
+export function UsagePricingSheet({ pricing, activeModels, onClose }: UsagePricingSheetProps) {
   const [onlyActive, setOnlyActive] = useState(true);
 
   const visibleRows = useMemo(() => {
@@ -29,10 +25,7 @@ export function UsagePricingSheet({
     return filtered.length > 0 ? filtered : pricing;
   }, [pricing, activeModels, onlyActive]);
 
-  const showCacheWrite = useMemo(
-    () => visibleRows.some((r) => r.cacheWritePer1M > 0),
-    [visibleRows],
-  );
+  const showCacheWrite = useMemo(() => visibleRows.some((r) => r.cacheWritePer1M > 0), [visibleRows]);
 
   const canToggleScope = activeModels.size > 0 && pricing.length > activeModels.size;
 
@@ -41,9 +34,7 @@ export function UsagePricingSheet({
       <div className="pd-usage-pricing-head">
         <div>
           <h3 className="pd-usage-pricing-title">参考价目表</h3>
-          <p className="pd-usage-pricing-sub">
-            单位 USD / 1M tokens，用于将各模型用量折算为统一等值金额。
-          </p>
+          <p className="pd-usage-pricing-sub">单位 USD / 1M tokens，用于将各模型用量折算为统一等值金额。</p>
         </div>
         <div className="flex items-center gap-2">
           {canToggleScope && (
@@ -66,12 +57,7 @@ export function UsagePricingSheet({
               </button>
             </div>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="pd-usage-toggle"
-            aria-label="关闭价目表"
-          >
+          <button type="button" onClick={onClose} className="pd-usage-toggle" aria-label="关闭价目表">
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -104,9 +90,7 @@ export function UsagePricingSheet({
                   </td>
                   <td className="is-num">{fmtRatePer1M(row.inputPer1M)}</td>
                   <td className="is-num">{fmtRatePer1M(row.cacheReadPer1M)}</td>
-                  {showCacheWrite && (
-                    <td className="is-num">{fmtRatePer1M(row.cacheWritePer1M)}</td>
-                  )}
+                  {showCacheWrite && <td className="is-num">{fmtRatePer1M(row.cacheWritePer1M)}</td>}
                   <td className="is-num">{fmtRatePer1M(row.outputPer1M)}</td>
                 </tr>
               ))}

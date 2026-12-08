@@ -112,11 +112,7 @@ export function ManagedChatView({
                   className={`h-2 w-2 shrink-0 rounded-full ${isRunning ? 'animate-pulse' : ''}`}
                   style={{
                     backgroundColor:
-                      wsState !== 'connected'
-                        ? 'var(--warn)'
-                        : isRunning
-                          ? 'var(--accent)'
-                          : 'var(--ok)',
+                      wsState !== 'connected' ? 'var(--warn)' : isRunning ? 'var(--accent)' : 'var(--ok)',
                   }}
                 />
                 <span className="font-head truncate text-[16px] font-bold text-[var(--primary)]">
@@ -162,10 +158,7 @@ export function ManagedChatView({
         className="pd-chat-scroll scrollbar-thin relative min-h-0 w-full min-w-0 max-w-full flex-1 px-4 py-4 md:px-6 md:py-6"
       >
         <div className="mx-auto w-full min-w-0 max-w-3xl">
-          <TimelineView
-            items={timelineItems}
-            isActiveStream={Boolean(isRunning)}
-          />
+          <TimelineView items={timelineItems} isActiveStream={Boolean(isRunning)} />
           <ConversationNoticePills notices={notices} />
         </div>
         <ScrollToBottomPill visible={!stickToBottom} onClick={onScrollToBottom} />

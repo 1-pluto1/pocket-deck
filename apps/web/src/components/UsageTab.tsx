@@ -1,17 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, SlidersHorizontal } from 'lucide-react';
-import type {
-  HerdrStatus,
-  UsageDashboardResponse,
-} from '@pocket-deck/shared';
+import type { HerdrStatus, UsageDashboardResponse } from '@pocket-deck/shared';
 import type { PocketDeckApi } from '../lib/api';
 import { useAndroidBack } from '../lib/android-bridge';
-import type {
-  DailySplitBy,
-  LeaderboardSort,
-  UsageMetric,
-  UsageRange,
-} from '../lib/usage-analytics';
+import type { DailySplitBy, LeaderboardSort, UsageMetric, UsageRange } from '../lib/usage-analytics';
 import { UsageBreakdownSection } from './usage/UsageBreakdownSection';
 import { UsageControlsBar } from './usage/UsageControlsBar';
 import { UsageFeedSettingsDrawer } from './usage/UsageFeedSettingsDrawer';
@@ -33,13 +25,7 @@ function readInitialCompactMode(): boolean {
   return window.matchMedia('(max-width: 640px)').matches;
 }
 
-export function UsageTab({
-  api,
-  herdrStatus,
-  visible,
-  onOpenChat,
-  onToast,
-}: UsageTabProps) {
+export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: UsageTabProps) {
   const [data, setData] = useState<UsageDashboardResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -83,12 +69,7 @@ export function UsageTab({
 
   // Strictly gate Android/Browser Back by `visible`
   useAndroidBack(
-    visible &&
-      (machineMenuOpen ||
-        pricingOpen ||
-        settingsOpen ||
-        expandedModel !== null ||
-        hasActiveFilter),
+    visible && (machineMenuOpen || pricingOpen || settingsOpen || expandedModel !== null || hasActiveFilter),
     () => {
       if (machineMenuOpen) {
         setMachineMenuOpen(false);
@@ -338,11 +319,7 @@ export function UsageTab({
         ) : error && !data ? (
           <div className="pd-usage-empty space-y-2">
             <p>{error}</p>
-            <button
-              type="button"
-              onClick={() => void loadUsage(true)}
-              className="pd-usage-toggle is-active"
-            >
+            <button type="button" onClick={() => void loadUsage(true)} className="pd-usage-toggle is-active">
               重试
             </button>
           </div>
@@ -417,7 +394,10 @@ export function UsageTab({
 
             {/* Methodology Footnote */}
             <p className="pd-usage-footnote">
-              日边界按 Asia/Shanghai (UTC+8) 统计；折算金额按参考价目表统一估算。有效步速（Effective Step TPS）只读采自本机 CLI 日志，剔除耗时 &lt; 2s、&gt; 600s 或输出 &lt; 150 tokens 的短步噪声后统计 P10 / P50 / P90；PocketDeck 托管流式会话另行记录首字延迟（TTFT）与解码速率（Decode TPS）。速度分层：≥ 150 tok/s 极速、60–149 tok/s 流畅、&lt; 60 tok/s 偏慢。
+              日边界按 Asia/Shanghai (UTC+8) 统计；折算金额按参考价目表统一估算。有效步速（Effective Step
+              TPS）只读采自本机 CLI 日志，剔除耗时 &lt; 2s、&gt; 600s 或输出 &lt; 150 tokens 的短步噪声后统计
+              P10 / P50 / P90；PocketDeck 托管流式会话另行记录首字延迟（TTFT）与解码速率（Decode
+              TPS）。速度分层：≥ 150 tok/s 极速、60–149 tok/s 流畅、&lt; 60 tok/s 偏慢。
             </p>
           </>
         )}

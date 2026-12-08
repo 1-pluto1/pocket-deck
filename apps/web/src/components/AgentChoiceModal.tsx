@@ -96,11 +96,7 @@ export function AgentChoiceModal({
 
   const handleConfirmMulti = async () => {
     if (submitting) return;
-    const keys = buildMultiSelectKeys(
-      Array.from(selectedMulti),
-      prompt.options,
-      prompt.cursorIndex,
-    );
+    const keys = buildMultiSelectKeys(Array.from(selectedMulti), prompt.options, prompt.cursorIndex);
     const chosenLabels = prompt.options
       .filter((o) => selectedMulti.has(o.index))
       .map((o) => o.label)
@@ -149,9 +145,7 @@ export function AgentChoiceModal({
             >
               {badgeText}
             </span>
-            <span className="truncate font-mono text-[11px] text-[var(--secondary)]">
-              {agentLabel}
-            </span>
+            <span className="truncate font-mono text-[11px] text-[var(--secondary)]">{agentLabel}</span>
           </div>
           <button
             type="button"
@@ -217,121 +211,121 @@ export function AgentChoiceModal({
 
           {/* Selectable Options */}
           {prompt.options.length > 0 && (
-          <div className="space-y-2">
-            {prompt.options.map((opt) => {
-              const isChecked = prompt.multiSelect && selectedMulti.has(opt.index);
-              const isCustomOpen = customOption?.id === opt.id;
-              const isHighlighted = isChecked || isCustomOpen;
+            <div className="space-y-2">
+              {prompt.options.map((opt) => {
+                const isChecked = prompt.multiSelect && selectedMulti.has(opt.index);
+                const isCustomOpen = customOption?.id === opt.id;
+                const isHighlighted = isChecked || isCustomOpen;
 
-              let borderColor = 'var(--border)';
-              let bgColor = 'var(--theme)';
-              let badgeBg = 'var(--code-bg)';
-              let badgeFg = 'var(--secondary)';
+                let borderColor = 'var(--border)';
+                let bgColor = 'var(--theme)';
+                let badgeBg = 'var(--code-bg)';
+                let badgeFg = 'var(--secondary)';
 
-              if (isHighlighted) {
-                borderColor = 'var(--accent)';
-                bgColor = 'var(--accent-soft)';
-                badgeBg = 'var(--accent)';
-                badgeFg = 'var(--entry)';
-              } else if (opt.recommended) {
-                borderColor = 'color-mix(in srgb, var(--accent) 45%, var(--border))';
-                badgeBg = 'var(--accent-soft)';
-                badgeFg = 'var(--accent)';
-              } else if (opt.tone === 'confirm') {
-                badgeBg = 'var(--ok-soft)';
-                badgeFg = 'var(--ok)';
-              } else if (opt.tone === 'danger') {
-                badgeBg = 'var(--danger-soft)';
-                badgeFg = 'var(--danger)';
-              }
+                if (isHighlighted) {
+                  borderColor = 'var(--accent)';
+                  bgColor = 'var(--accent-soft)';
+                  badgeBg = 'var(--accent)';
+                  badgeFg = 'var(--entry)';
+                } else if (opt.recommended) {
+                  borderColor = 'color-mix(in srgb, var(--accent) 45%, var(--border))';
+                  badgeBg = 'var(--accent-soft)';
+                  badgeFg = 'var(--accent)';
+                } else if (opt.tone === 'confirm') {
+                  badgeBg = 'var(--ok-soft)';
+                  badgeFg = 'var(--ok)';
+                } else if (opt.tone === 'danger') {
+                  badgeBg = 'var(--danger-soft)';
+                  badgeFg = 'var(--danger)';
+                }
 
-              return (
-                <div key={opt.id} className="space-y-2">
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => void handleOptionClick(opt)}
-                    className="flex min-h-[46px] w-full items-start gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left transition active:scale-[0.99] active:opacity-85 disabled:opacity-60"
-                    style={{ borderColor, backgroundColor: bgColor }}
-                  >
-                    <span
-                      className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold"
-                      style={{ backgroundColor: badgeBg, color: badgeFg }}
+                return (
+                  <div key={opt.id} className="space-y-2">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleOptionClick(opt)}
+                      className="flex min-h-[46px] w-full items-start gap-2.5 rounded-2xl border px-3.5 py-2.5 text-left transition active:scale-[0.99] active:opacity-85 disabled:opacity-60"
+                      style={{ borderColor, backgroundColor: bgColor }}
                     >
-                      {prompt.multiSelect ? (
-                        isChecked ? (
-                          <Check className="h-3 w-3" />
+                      <span
+                        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold"
+                        style={{ backgroundColor: badgeBg, color: badgeFg }}
+                      >
+                        {prompt.multiSelect ? (
+                          isChecked ? (
+                            <Check className="h-3 w-3" />
+                          ) : (
+                            (opt.number ?? opt.index + 1)
+                          )
+                        ) : opt.number !== undefined ? (
+                          opt.number
+                        ) : opt.tone === 'confirm' ? (
+                          '✓'
+                        ) : opt.tone === 'danger' ? (
+                          '×'
                         ) : (
-                          opt.number ?? opt.index + 1
-                        )
-                      ) : opt.number !== undefined ? (
-                        opt.number
-                      ) : opt.tone === 'confirm' ? (
-                        '✓'
-                      ) : opt.tone === 'danger' ? (
-                        '×'
-                      ) : (
-                        opt.index + 1
-                      )}
-                    </span>
+                          opt.index + 1
+                        )}
+                      </span>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[13.5px] leading-snug font-medium text-[var(--primary)]">
-                          {opt.label}
-                        </span>
-                        {opt.recommended && (
-                          <span
-                            className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
-                            style={{
-                              backgroundColor: 'var(--accent-soft)',
-                              color: 'var(--accent)',
-                            }}
-                          >
-                            推荐
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[13.5px] leading-snug font-medium text-[var(--primary)]">
+                            {opt.label}
                           </span>
+                          {opt.recommended && (
+                            <span
+                              className="rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+                              style={{
+                                backgroundColor: 'var(--accent-soft)',
+                                color: 'var(--accent)',
+                              }}
+                            >
+                              推荐
+                            </span>
+                          )}
+                        </div>
+                        {opt.description && (
+                          <div className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--secondary)]">
+                            {opt.description}
+                          </div>
                         )}
                       </div>
-                      {opt.description && (
-                        <div className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--secondary)]">
-                          {opt.description}
-                        </div>
-                      )}
-                    </div>
-                  </button>
+                    </button>
 
-                  {isCustomOpen && (
-                    <form
-                      onSubmit={(e) => void handleSendCustom(e)}
-                      className="flex items-center gap-2 pl-2"
-                    >
-                      <input
-                        type="text"
-                        value={customText}
-                        onChange={(e) => setCustomText(e.target.value)}
-                        placeholder="输入自定义回复…"
-                        autoFocus
-                        disabled={submitting}
-                        className="min-h-[40px] flex-1 rounded-xl border border-[var(--accent)] bg-[var(--theme)] px-3 text-xs text-[var(--primary)] placeholder:text-[var(--secondary)] focus:outline-none"
-                      />
-                      <button
-                        type="submit"
-                        disabled={submitting || !customText.trim()}
-                        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-medium text-[var(--entry)] active:opacity-85 disabled:opacity-50"
+                    {isCustomOpen && (
+                      <form
+                        onSubmit={(e) => void handleSendCustom(e)}
+                        className="flex items-center gap-2 pl-2"
                       >
-                        {submitting ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Send className="h-3.5 w-3.5" />
-                        )}
-                        <span>发送</span>
-                      </button>
-                    </form>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                        <input
+                          type="text"
+                          value={customText}
+                          onChange={(e) => setCustomText(e.target.value)}
+                          placeholder="输入自定义回复…"
+                          autoFocus
+                          disabled={submitting}
+                          className="min-h-[40px] flex-1 rounded-xl border border-[var(--accent)] bg-[var(--theme)] px-3 text-xs text-[var(--primary)] placeholder:text-[var(--secondary)] focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={submitting || !customText.trim()}
+                          className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-[var(--accent)] px-3.5 text-xs font-medium text-[var(--entry)] active:opacity-85 disabled:opacity-50"
+                        >
+                          {submitting ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Send className="h-3.5 w-3.5" />
+                          )}
+                          <span>发送</span>
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           )}
 
           {interactiveControls && !isInteractiveFallback && onStepKey && (
@@ -363,14 +357,8 @@ export function AgentChoiceModal({
               onClick={() => void handleConfirmMulti()}
               className="touch-target flex w-full items-center justify-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-sm font-medium text-[var(--entry)] active:opacity-85 disabled:opacity-60"
             >
-              {submitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Check className="h-4 w-4" />
-              )}
-              <span>
-                {selectedMulti.size > 0 ? `确认选择（${selectedMulti.size} 项）` : '确认提交'}
-              </span>
+              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+              <span>{selectedMulti.size > 0 ? `确认选择（${selectedMulti.size} 项）` : '确认提交'}</span>
             </button>
           )}
 
@@ -382,11 +370,7 @@ export function AgentChoiceModal({
                 onClick={() => setShowRawScreen((v) => !v)}
                 className="inline-flex items-center gap-1 text-[11px] text-[var(--secondary)] active:opacity-75"
               >
-                {showRawScreen ? (
-                  <ChevronDown className="h-3 w-3" />
-                ) : (
-                  <ChevronRight className="h-3 w-3" />
-                )}
+                {showRawScreen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
                 <span>查看终端原文</span>
               </button>
               {showRawScreen && (

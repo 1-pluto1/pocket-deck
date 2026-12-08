@@ -64,11 +64,7 @@ function pushGuardDepthTo(targetDepth: number): void {
   while (sentinelDepth < targetDepth) {
     const nextDepth = sentinelDepth + 1;
     try {
-      window.history.pushState(
-        { [BACK_GUARD_KEY]: true, depth: nextDepth },
-        '',
-        window.location.href,
-      );
+      window.history.pushState({ [BACK_GUARD_KEY]: true, depth: nextDepth }, '', window.location.href);
       sentinelDepth = nextDepth;
     } catch {
       break;

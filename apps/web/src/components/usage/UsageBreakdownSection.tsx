@@ -172,19 +172,12 @@ export function UsageBreakdownSection({
                 let barPct = 0;
                 let barCls = 'pd-usage-row-bar';
                 if (sortBy === 'tps') {
-                  barPct =
-                    row.hasSpeed && row.p50Tps
-                      ? Math.max(2, (row.p50Tps / maxLbTps) * 100)
-                      : 0;
+                  barPct = row.hasSpeed && row.p50Tps ? Math.max(2, (row.p50Tps / maxLbTps) * 100) : 0;
                   barCls = `pd-usage-row-bar tier-${row.tier}`;
                 } else if (sortBy === 'cost') {
-                  barPct =
-                    row.costUsd > 0 ? Math.max(1.5, (row.costUsd / maxLbCost) * 100) : 0;
+                  barPct = row.costUsd > 0 ? Math.max(1.5, (row.costUsd / maxLbCost) * 100) : 0;
                 } else {
-                  barPct =
-                    row.totalTokens > 0
-                      ? Math.max(1.5, (row.totalTokens / maxLbTokens) * 100)
-                      : 0;
+                  barPct = row.totalTokens > 0 ? Math.max(1.5, (row.totalTokens / maxLbTokens) * 100) : 0;
                 }
 
                 let primaryMetric = '—';
@@ -246,10 +239,7 @@ export function UsageBreakdownSection({
                       </div>
 
                       <div className="pd-usage-row-bar-wrap" aria-hidden="true">
-                        <div
-                          className={barCls}
-                          style={{ width: `${barPct.toFixed(2)}%` }}
-                        />
+                        <div className={barCls} style={{ width: `${barPct.toFixed(2)}%` }} />
                       </div>
 
                       <div className="pd-usage-row-meta">
@@ -266,9 +256,7 @@ export function UsageBreakdownSection({
                             </span>
                           )}
                         </span>
-                        <span className="pd-usage-row-sub">
-                          {subParts.join(' · ') || '无样本'}
-                        </span>
+                        <span className="pd-usage-row-sub">{subParts.join(' · ') || '无样本'}</span>
                       </div>
                     </div>
 
@@ -349,17 +337,12 @@ export function UsageBreakdownSection({
                           <span className="mr-1.5 text-[11.5px] font-normal text-[var(--secondary)]">
                             {fmtPct(val, harnessMetricTotal)}
                           </span>
-                          {metric === 'cost'
-                            ? fmtUsd(item.costUsd)
-                            : fmtTok(item.totalTokens)}
+                          {metric === 'cost' ? fmtUsd(item.costUsd) : fmtTok(item.totalTokens)}
                         </span>
                         <span className="pd-usage-row-sub">
-                          {metric === 'cost'
-                            ? fmtTok(item.totalTokens)
-                            : fmtUsd(item.costUsd)}
+                          {metric === 'cost' ? fmtTok(item.totalTokens) : fmtUsd(item.costUsd)}
                           {' · '}
-                          {fmtInt(item.turns)} 轮
-                          {hSpeed ? ` · ${fmtTps(hSpeed.p50Tps)}` : ''}
+                          {fmtInt(item.turns)} 轮{hSpeed ? ` · ${fmtTps(hSpeed.p50Tps)}` : ''}
                         </span>
                       </div>
                     </div>
@@ -418,10 +401,7 @@ export function UsageBreakdownSection({
                       </div>
 
                       <div className="pd-usage-row-bar-wrap" aria-hidden="true">
-                        <div
-                          className="pd-usage-row-bar"
-                          style={{ width: `${barPct.toFixed(2)}%` }}
-                        />
+                        <div className="pd-usage-row-bar" style={{ width: `${barPct.toFixed(2)}%` }} />
                       </div>
 
                       <div className="pd-usage-row-meta">
@@ -429,14 +409,10 @@ export function UsageBreakdownSection({
                           <span className="mr-1.5 text-[11.5px] font-normal text-[var(--secondary)]">
                             {fmtPct(val, machineMetricTotal)}
                           </span>
-                          {metric === 'cost'
-                            ? fmtUsd(m.periodCostUsd)
-                            : fmtTok(m.periodTokens)}
+                          {metric === 'cost' ? fmtUsd(m.periodCostUsd) : fmtTok(m.periodTokens)}
                         </span>
                         <span className="pd-usage-row-sub">
-                          {metric === 'cost'
-                            ? fmtTok(m.periodTokens)
-                            : fmtUsd(m.periodCostUsd)}
+                          {metric === 'cost' ? fmtTok(m.periodTokens) : fmtUsd(m.periodCostUsd)}
                           {' · '}
                           {fmtInt(m.periodTurns)} 轮 · {formatSyncTime(m.machine.updatedAt)}
                         </span>

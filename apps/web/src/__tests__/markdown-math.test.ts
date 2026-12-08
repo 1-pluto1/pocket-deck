@@ -22,9 +22,10 @@ describe('markdown LaTeX math rendering', () => {
     expect(html).toContain('层直接跨注意力读取 VLM 第');
     expect(html).toContain('层的 KV 缓存。Appendix A.4 明确指出：动层数或动。。');
     // KaTeX annotation preserves original TeX source for accessibility
-    expect(
-      Array.from(root.querySelectorAll('annotation')).map((el) => el.textContent),
-    ).toEqual(['\\ell', '\\ell']);
+    expect(Array.from(root.querySelectorAll('annotation')).map((el) => el.textContent)).toEqual([
+      '\\ell',
+      '\\ell',
+    ]);
   });
 
   it('renders inline math adjacent to CJK characters without spaces', () => {
@@ -73,7 +74,10 @@ describe('markdown LaTeX math rendering', () => {
     for (const md of cases) {
       const html = renderMarkdownToHtml(md);
       const root = parseHtml(html);
-      expect(root.querySelectorAll('.pd-math-inline .katex').length, `failed for: ${md}`).toBeGreaterThanOrEqual(1);
+      expect(
+        root.querySelectorAll('.pd-math-inline .katex').length,
+        `failed for: ${md}`,
+      ).toBeGreaterThanOrEqual(1);
     }
   });
 
@@ -163,6 +167,7 @@ describe('markdown LaTeX math rendering', () => {
       'Range $5-$10 today',
       'Set $PATH and $HOME',
       'Export $PATH:$HOME and $HOME/$USER',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: intentional shell syntax fixture
       'Interpolate ${HOME}/${USER}',
       'Java class Outer$Inner$Leaf',
       'PID is $$ and parent is $PPID',
@@ -223,7 +228,14 @@ describe('markdown LaTeX math rendering', () => {
     expect(root.querySelector('annotation')?.textContent).toBe('x');
 
     const inlineCodes = Array.from(root.querySelectorAll('code.pd-inline-code')).map((c) => c.textContent);
-    expect(inlineCodes).toEqual(['$\\ell$', '$$E = mc^2$$', '\\(x + y\\)', '\\[a + b\\]', '\\$5', 'echo $HOME']);
+    expect(inlineCodes).toEqual([
+      '$\\ell$',
+      '$$E = mc^2$$',
+      '\\(x + y\\)',
+      '\\[a + b\\]',
+      '\\$5',
+      'echo $HOME',
+    ]);
 
     const codeBlock = root.querySelector('.pd-code-block pre code')?.textContent;
     expect(codeBlock).toBe('$\\ell$ and $$E = mc^2$$\n\\[ a + b = c \\]');

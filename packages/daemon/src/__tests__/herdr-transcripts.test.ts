@@ -119,12 +119,7 @@ describe('Herdr snapshot, keys, and watcher', () => {
   });
 
   it('fires startHerdrWatcher on working->done/idle/blocked and any->blocked transitions', async () => {
-    const states: Array<'working' | 'idle' | 'blocked' | 'done'> = [
-      'working',
-      'done',
-      'idle',
-      'blocked',
-    ];
+    const states: Array<'working' | 'idle' | 'blocked' | 'done'> = ['working', 'done', 'idle', 'blocked'];
     let idx = 0;
 
     const makeStatus = (st: 'working' | 'idle' | 'blocked' | 'done'): HerdrStatus => ({
@@ -191,7 +186,8 @@ describe('Native transcript discovery and reading', () => {
         JSON.stringify({ type: 'SYSTEM_MESSAGE', content: 'sys', created_at: '2026-12-04T01:00:00Z' }),
         JSON.stringify({
           type: 'USER_INPUT',
-          content: '<USER_REQUEST>\nFix PocketDeck auth\n</USER_REQUEST>\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>',
+          content:
+            '<USER_REQUEST>\nFix PocketDeck auth\n</USER_REQUEST>\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>',
           created_at: '2026-12-04T01:00:01Z',
         }),
         JSON.stringify({
@@ -201,7 +197,11 @@ describe('Native transcript discovery and reading', () => {
           tool_calls: [{ name: 'read_file', args: { Path: 'config.ts' } }],
           created_at: '2026-12-04T01:00:02Z',
         }),
-        JSON.stringify({ type: 'GENERIC', content: 'export const X = 1;', created_at: '2026-12-04T01:00:03Z' }),
+        JSON.stringify({
+          type: 'GENERIC',
+          content: 'export const X = 1;',
+          created_at: '2026-12-04T01:00:03Z',
+        }),
       ].join('\n'),
     );
 
@@ -213,7 +213,13 @@ describe('Native transcript discovery and reading', () => {
     fs.writeFileSync(
       claudeFile,
       [
-        JSON.stringify({ type: 'user', sessionId: 'claude-sess-2', cwd: '/workspace/app', message: { role: 'user', content: 'Add SSH config parser' }, timestamp: '2026-12-04T02:00:00Z' }),
+        JSON.stringify({
+          type: 'user',
+          sessionId: 'claude-sess-2',
+          cwd: '/workspace/app',
+          message: { role: 'user', content: 'Add SSH config parser' },
+          timestamp: '2026-12-04T02:00:00Z',
+        }),
         JSON.stringify({
           type: 'assistant',
           sessionId: 'claude-sess-2',
@@ -229,7 +235,10 @@ describe('Native transcript discovery and reading', () => {
         JSON.stringify({
           type: 'user',
           sessionId: 'claude-sess-2',
-          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu_ssh', content: 'Host gpu' }] },
+          message: {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: 'tu_ssh', content: 'Host gpu' }],
+          },
           timestamp: '2026-12-04T02:00:02Z',
         }),
         JSON.stringify({
@@ -242,7 +251,11 @@ describe('Native transcript discovery and reading', () => {
     );
     fs.writeFileSync(
       claudeSub,
-      JSON.stringify({ type: 'user', sessionId: 'sub-999', message: { role: 'user', content: 'Should be skipped' } }),
+      JSON.stringify({
+        type: 'user',
+        sessionId: 'sub-999',
+        message: { role: 'user', content: 'Should be skipped' },
+      }),
     );
 
     // 3. codex transcript (with both response_item and event_msg to verify dedup)
@@ -251,14 +264,56 @@ describe('Native transcript discovery and reading', () => {
     fs.writeFileSync(
       codexFile,
       [
-        JSON.stringify({ type: 'session_meta', payload: { id: 'codex-sess-3', cwd: '/workspace/ml' }, timestamp: '2026-12-04T03:00:00Z' }),
-        JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>ignore</environment_context>' }] } }),
-        JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Train eval script' }] } }),
-        JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'Train eval script' } }),
-        JSON.stringify({ type: 'response_item', payload: { type: 'function_call', call_id: 'call_1', name: 'shell', arguments: '{"cmd":"python eval.py"}' } }),
-        JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_1', output: 'acc=0.98' } }),
-        JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Eval accuracy 0.98.' }] } }),
-        JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message: 'Eval accuracy 0.98.' } }),
+        JSON.stringify({
+          type: 'session_meta',
+          payload: { id: 'codex-sess-3', cwd: '/workspace/ml' },
+          timestamp: '2026-12-04T03:00:00Z',
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_text', text: '<environment_context>ignore</environment_context>' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_text', text: 'Train eval script' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: { type: 'user_message', message: 'Train eval script' },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'function_call',
+            call_id: 'call_1',
+            name: 'shell',
+            arguments: '{"cmd":"python eval.py"}',
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'function_call_output', call_id: 'call_1', output: 'acc=0.98' },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'output_text', text: 'Eval accuracy 0.98.' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: { type: 'agent_message', message: 'Eval accuracy 0.98.' },
+        }),
       ].join('\n'),
     );
 
@@ -277,7 +332,11 @@ describe('Native transcript discovery and reading', () => {
       'agy:agy-conv-1',
     ]);
     expect(sessions[0]).toMatchObject({ title: 'Train eval script', cwd: '/workspace/ml', messageCount: 2 });
-    expect(sessions[1]).toMatchObject({ title: 'Add SSH config parser', cwd: '/workspace/app', messageCount: 3 });
+    expect(sessions[1]).toMatchObject({
+      title: 'Add SSH config parser',
+      cwd: '/workspace/app',
+      messageCount: 3,
+    });
     expect(sessions[2]).toMatchObject({ title: 'Fix PocketDeck auth', messageCount: 2 });
 
     // Read agy events
@@ -294,7 +353,11 @@ describe('Native transcript discovery and reading', () => {
     // Read claude events with afterSeq
     const claudeEvents = await readNativeTranscriptEvents('claude', 'claude-sess-2', 2, roots);
     expect(claudeEvents.map((e) => e.seq)).toEqual([3, 4, 5]);
-    expect(claudeEvents[1]?.payload).toMatchObject({ type: 'tool_result', toolName: 'Read', output: 'Host gpu' });
+    expect(claudeEvents[1]?.payload).toMatchObject({
+      type: 'tool_result',
+      toolName: 'Read',
+      output: 'Host gpu',
+    });
 
     // Read codex events (no duplicate user_message or assistant text)
     const codexEvents = await readNativeTranscriptEvents('codex', 'codex-sess-3', 0, roots);

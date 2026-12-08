@@ -1,10 +1,11 @@
 {
   "name": "pocket-deck",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Self-hosted, no-GMS Android APK & PWA control deck for AI coding agents and remote servers over Tailscale (zero ACP).",
+  "description": "A simple, self-hosted, Zero-GMS & Zero-ACP pocket remote for Claude Code, Codex, and AGY.",
   "license": "MIT",
   "type": "module",
+  "packageManager": "pnpm@12.26.0",
   "engines": {
     "node": ">=20.0.0"
   },
@@ -13,8 +14,15 @@
     "dev:web": "pnpm --filter @pocket-deck/web dev",
     "build": "pnpm --filter @pocket-deck/shared build && pnpm --filter @pocket-deck/web build && pnpm --filter @pocket-deck/daemon build",
     "typecheck": "pnpm -r typecheck",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "check": "biome check .",
     "test": "pnpm --filter @pocket-deck/daemon test && pnpm --filter @pocket-deck/web test",
     "start": "node packages/daemon/dist/cli.js start",
     "android:sync": "pnpm --filter @pocket-deck/web android:sync"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10"
   }
 }

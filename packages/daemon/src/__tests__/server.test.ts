@@ -17,12 +17,10 @@ import { type DaemonConfig, DEFAULT_NOTIFY, DEFAULT_SNIPPETS, DEFAULT_USAGE } fr
 import { WorkspaceFileError, saveUpload } from '../files.js';
 import { dispatchNotification } from '../notify.js';
 import { type PocketDeckServerHandle, createPocketDeckServer } from '../server.js';
+import { DAEMON_VERSION } from '../version.js';
 import { resolvePtyCommand } from '../terminal.js';
 
-function openWs(
-  url: string,
-  onMessage?: (raw: WebSocket.RawData) => void,
-): Promise<WebSocket> {
+function openWs(url: string, onMessage?: (raw: WebSocket.RawData) => void): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
     if (onMessage) {
@@ -169,11 +167,7 @@ describe('PocketDeck daemon HTTP & WebSocket integration', () => {
     fs.writeFileSync(path.join(repoDir, 'staged.txt'), 'initial\nstaged-change\n', 'utf8');
     execFileSync('git', ['add', 'staged.txt'], { cwd: repoDir });
     fs.writeFileSync(path.join(repoDir, 'untracked.txt'), 'hello untracked\nsecond line\n', 'utf8');
-    fs.writeFileSync(
-      path.join(repoDir, 'large.txt'),
-      'A'.repeat(300 * 1024),
-      'utf8',
-    );
+    fs.writeFileSync(path.join(repoDir, 'large.txt'), 'A'.repeat(300 * 1024), 'utf8');
     fs.writeFileSync(
       path.join(repoDir, 'pixel.png'),
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
@@ -213,10 +207,7 @@ describe('PocketDeck daemon HTTP & WebSocket integration', () => {
     }
   });
 
-  async function api(
-    pathname: string,
-    init: RequestInit & { noAuth?: boolean } = {},
-  ): Promise<Response> {
+  async function api(pathname: string, init: RequestInit & { noAuth?: boolean } = {}): Promise<Response> {
     const { noAuth, headers: rawHeaders, ...rest } = init;
     const headers = new Headers(rawHeaders);
     if (!noAuth) {
@@ -233,7 +224,7 @@ describe('PocketDeck daemon HTTP & WebSocket integration', () => {
     expect(healthRes.status).toBe(200);
     const health = (await healthRes.json()) as { ok: boolean; version: string; hostname: string };
     expect(health.ok).toBe(true);
-    expect(health.version).toBe('0.1.0');
+    expect(health.version).toBe(DAEMON_VERSION);
 
     const unauthInfo = await api('/api/info', { noAuth: true });
     expect(unauthInfo.status).toBe(401);
@@ -341,7 +332,9 @@ describe('PocketDeck daemon HTTP & WebSocket integration', () => {
     const events = received
       .filter((m): m is Extract<ChatWsServerMsg, { type: 'event' }> => m.type === 'event')
       .map((m) => m.event);
-    expect(events.some((e) => e.payload.type === 'text_delta' && e.payload.text.includes('pocketdeck-stream-ok'))).toBe(true);
+    expect(
+      events.some((e) => e.payload.type === 'text_delta' && e.payload.text.includes('pocketdeck-stream-ok')),
+    ).toBe(true);
     const maxSeq = events[events.length - 1]!.seq;
     expect(maxSeq).toBeGreaterThanOrEqual(3);
 
@@ -376,9 +369,7 @@ describe('PocketDeck daemon HTTP & WebSocket integration', () => {
     expect(listing.entries.some((e) => e.name === 'tracked.txt')).toBe(true);
 
     // Text preview truncated to 256 KB
-    const largeRes = await api(
-      `/api/files/content?cwd=${encodeURIComponent(repoDir)}&rel=large.txt`,
-    );
+    const largeRes = await api(`/api/files/content?cwd=${encodeURIComponent(repoDir)}&rel=large.txt`);
     expect(largeRes.status).toBe(200);
     const large = (await largeRes.json()) as {
       isBinary: boolean;
@@ -392,9 +383,7 @@ describe('PocketDeck daemon HTTP & WebSocket integration', () => {
     expect(large.rawUrl).toContain('/api/files/raw');
 
     // Binary preview & raw image serving
-    const binRes = await api(
-      `/api/files/content?cwd=${encodeURIComponent(repoDir)}&rel=pixel.png`,
-    );
+    const binRes = await api(`/api/files/content?cwd=${encodeURIComponent(repoDir)}&rel=pixel.png`);
     expect(binRes.status).toBe(200);
     const binJson = (await binRes.json()) as { isBinary: boolean; mimeType: string; content?: string };
     expect(binJson.isBinary).toBe(true);
@@ -430,17 +419,13 @@ describe('PocketDeck daemon HTTP & WebSocket integration', () => {
     expect(gitStatus.files.some((f) => f.path === 'staged.txt' && f.staged)).toBe(true);
     expect(gitStatus.files.some((f) => f.path === 'untracked.txt' && f.status === '??')).toBe(true);
 
-    const untrackedDiffRes = await api(
-      `/api/git/diff?cwd=${encodeURIComponent(repoDir)}&path=untracked.txt`,
-    );
+    const untrackedDiffRes = await api(`/api/git/diff?cwd=${encodeURIComponent(repoDir)}&path=untracked.txt`);
     expect(untrackedDiffRes.status).toBe(200);
     const untrackedDiff = (await untrackedDiffRes.json()) as { diff: string };
     expect(untrackedDiff.diff).toContain('+hello untracked');
     expect(untrackedDiff.diff).toContain('+second line');
 
-    const stagedDiffRes = await api(
-      `/api/git/diff?cwd=${encodeURIComponent(repoDir)}&path=staged.txt`,
-    );
+    const stagedDiffRes = await api(`/api/git/diff?cwd=${encodeURIComponent(repoDir)}&path=staged.txt`);
     expect(stagedDiffRes.status).toBe(200);
     const stagedDiff = (await stagedDiffRes.json()) as { diff: string };
     expect(stagedDiff.diff).toContain('+staged-change');
@@ -463,14 +448,11 @@ describe('PocketDeck daemon HTTP & WebSocket integration', () => {
     expect(fs.readFileSync(uploaded1.attachment.path, 'utf8')).toBe('fake-png-bytes');
 
     // Raw binary upload
-    const rawUploadRes = await api(
-      `/api/upload?cwd=${encodeURIComponent(repoDir)}&filename=note.txt`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain' },
-        body: Buffer.from('raw-upload-body'),
-      },
-    );
+    const rawUploadRes = await api(`/api/upload?cwd=${encodeURIComponent(repoDir)}&filename=note.txt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: Buffer.from('raw-upload-body'),
+    });
     expect(rawUploadRes.status).toBe(201);
     const uploaded2 = (await rawUploadRes.json()) as { attachment: { path: string } };
     expect(fs.readFileSync(uploaded2.attachment.path, 'utf8')).toBe('raw-upload-body');

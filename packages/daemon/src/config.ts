@@ -42,7 +42,8 @@ export const DEFAULT_SNIPPETS: Snippet[] = [
   {
     id: 'gpu-status',
     name: 'GPU Status',
-    command: 'if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi; elif grep -qiE "^Host[[:space:]]+(.*[[:space:]])?gpu([[:space:]]|$)" ~/.ssh/config 2>/dev/null; then ssh -o BatchMode=yes -o ConnectTimeout=5 gpu nvidia-smi; else echo "No local NVIDIA GPU and no Host gpu in ~/.ssh/config"; fi',
+    command:
+      'if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi; elif grep -qiE "^Host[[:space:]]+(.*[[:space:]])?gpu([[:space:]]|$)" ~/.ssh/config 2>/dev/null; then ssh -o BatchMode=yes -o ConnectTimeout=5 gpu nvidia-smi; else echo "No local NVIDIA GPU and no Host gpu in ~/.ssh/config"; fi',
     category: 'Compute',
     description: 'Inspect local NVIDIA GPUs, or auto-fallback to ssh gpu',
   },
@@ -92,7 +93,9 @@ export function generateAuthToken(): string {
 }
 
 export function loadConfig(
-  overrides?: Partial<Pick<DaemonConfig, 'host' | 'port' | 'nodeName' | 'defaultCwd' | 'allowedRoot' | 'authToken' | 'dataDir'>>,
+  overrides?: Partial<
+    Pick<DaemonConfig, 'host' | 'port' | 'nodeName' | 'defaultCwd' | 'allowedRoot' | 'authToken' | 'dataDir'>
+  >,
 ): DaemonConfig {
   const configDir = getConfigDir();
   const configPath = getConfigPath();
@@ -113,27 +116,18 @@ export function loadConfig(
   }
 
   const authToken =
-    overrides?.authToken ||
-    process.env.POCKET_DECK_TOKEN ||
-    saved.authToken ||
-    generateAuthToken();
+    overrides?.authToken || process.env.POCKET_DECK_TOKEN || saved.authToken || generateAuthToken();
 
   if (!saved.authToken && !process.env.POCKET_DECK_TOKEN && !overrides?.authToken) {
     needsSave = true;
   }
 
   const defaultCwd = path.resolve(
-    overrides?.defaultCwd ||
-      process.env.POCKET_DECK_CWD ||
-      saved.defaultCwd ||
-      process.cwd(),
+    overrides?.defaultCwd || process.env.POCKET_DECK_CWD || saved.defaultCwd || process.cwd(),
   );
 
   const allowedRoot = path.resolve(
-    overrides?.allowedRoot ||
-      process.env.POCKET_DECK_ALLOWED_ROOT ||
-      saved.allowedRoot ||
-      defaultCwd,
+    overrides?.allowedRoot || process.env.POCKET_DECK_ALLOWED_ROOT || saved.allowedRoot || defaultCwd,
   );
 
   if (
@@ -145,30 +139,22 @@ export function loadConfig(
     needsSave = true;
   }
 
-  const dataDir = path.resolve(
-    overrides?.dataDir ||
-      saved.dataDir ||
-      getDataDir(),
-  );
+  const dataDir = path.resolve(overrides?.dataDir || saved.dataDir || getDataDir());
 
   const portEnv = process.env.POCKET_DECK_PORT ? Number(process.env.POCKET_DECK_PORT) : undefined;
   const port = overrides?.port ?? (Number.isFinite(portEnv) ? portEnv : undefined) ?? saved.port ?? 8787;
   const host = overrides?.host || process.env.POCKET_DECK_HOST || saved.host || '0.0.0.0';
   const rawNodeName = overrides?.nodeName ?? process.env.POCKET_DECK_NAME ?? saved.nodeName;
-  const nodeName = typeof rawNodeName === 'string' && rawNodeName.trim() ? rawNodeName.trim().slice(0, 48) : undefined;
+  const nodeName =
+    typeof rawNodeName === 'string' && rawNodeName.trim() ? rawNodeName.trim().slice(0, 48) : undefined;
 
   const savedNotify = saved.notify ?? ({} as Partial<NotifyConfig>);
   const notify: NotifyConfig = {
-    ntfyUrl:
-      typeof savedNotify.ntfyUrl === 'string' ? savedNotify.ntfyUrl : DEFAULT_NOTIFY.ntfyUrl,
-    ntfyTopic:
-      typeof savedNotify.ntfyTopic === 'string' ? savedNotify.ntfyTopic : DEFAULT_NOTIFY.ntfyTopic,
-    ntfyToken:
-      typeof savedNotify.ntfyToken === 'string' ? savedNotify.ntfyToken : DEFAULT_NOTIFY.ntfyToken,
+    ntfyUrl: typeof savedNotify.ntfyUrl === 'string' ? savedNotify.ntfyUrl : DEFAULT_NOTIFY.ntfyUrl,
+    ntfyTopic: typeof savedNotify.ntfyTopic === 'string' ? savedNotify.ntfyTopic : DEFAULT_NOTIFY.ntfyTopic,
+    ntfyToken: typeof savedNotify.ntfyToken === 'string' ? savedNotify.ntfyToken : DEFAULT_NOTIFY.ntfyToken,
     webhookUrl:
-      typeof savedNotify.webhookUrl === 'string'
-        ? savedNotify.webhookUrl
-        : DEFAULT_NOTIFY.webhookUrl,
+      typeof savedNotify.webhookUrl === 'string' ? savedNotify.webhookUrl : DEFAULT_NOTIFY.webhookUrl,
     serverChanKey:
       typeof savedNotify.serverChanKey === 'string'
         ? savedNotify.serverChanKey
@@ -192,16 +178,13 @@ export function loadConfig(
   };
 
   const envUsageUrl = process.env.POCKET_DECK_USAGE_URL?.trim() ?? '';
-  const savedUsageUrl =
-    typeof saved.usage?.feedUrl === 'string' ? saved.usage.feedUrl.trim() : '';
+  const savedUsageUrl = typeof saved.usage?.feedUrl === 'string' ? saved.usage.feedUrl.trim() : '';
   const usage: UsageConfig = {
     feedUrl: envUsageUrl || savedUsageUrl,
   };
 
   const snippets: Snippet[] =
-    Array.isArray(saved.snippets) && saved.snippets.length > 0
-      ? saved.snippets
-      : DEFAULT_SNIPPETS;
+    Array.isArray(saved.snippets) && saved.snippets.length > 0 ? saved.snippets : DEFAULT_SNIPPETS;
 
   const config: DaemonConfig = {
     host,

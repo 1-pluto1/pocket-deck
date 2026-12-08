@@ -328,13 +328,57 @@ describe('usage-analytics charts, heatmap & TPS trend builders', () => {
 
   it('builds unfiltered and filtered daily TPS trend series', () => {
     const dailyTps: DailyTpsPoint[] = [
-      { date: '2026-12-01', samples: 10, p50Tps: 95, p90Tps: 140, outputTokens: 20_000, topModel: 'claude-sonnet-4-6' },
-      { date: '2026-12-05', samples: 15, p50Tps: 165, p90Tps: 210, avgTtftMs: 900, outputTokens: 35_000, topModel: 'gemini-4-neon' },
+      {
+        date: '2026-12-01',
+        samples: 10,
+        p50Tps: 95,
+        p90Tps: 140,
+        outputTokens: 20_000,
+        topModel: 'claude-sonnet-4-6',
+      },
+      {
+        date: '2026-12-05',
+        samples: 15,
+        p50Tps: 165,
+        p90Tps: 210,
+        avgTtftMs: 900,
+        outputTokens: 35_000,
+        topModel: 'gemini-4-neon',
+      },
     ];
     const recentSamples: RecentSpeedSample[] = [
-      { timestamp: '2026-12-05T07:00:00Z', date: '2026-12-05', harness: 'Antigravity', model: 'gemini-4-neon', outputTokens: 800, durationMs: 5000, effectiveTps: 160, source: 'local-log' },
-      { timestamp: '2026-12-05T08:00:00Z', date: '2026-12-05', harness: 'PocketDeck', model: 'gemini-4-neon', outputTokens: 600, durationMs: 3200, effectiveTps: 187.5, ttftMs: 800, decodeTps: 200, source: 'managed-stream' },
-      { timestamp: '2026-12-03T10:00:00Z', date: '2026-12-03', harness: 'Claude Code', model: 'claude-sonnet-4-6', outputTokens: 500, durationMs: 6000, effectiveTps: 83.3, source: 'local-log' },
+      {
+        timestamp: '2026-12-05T07:00:00Z',
+        date: '2026-12-05',
+        harness: 'Antigravity',
+        model: 'gemini-4-neon',
+        outputTokens: 800,
+        durationMs: 5000,
+        effectiveTps: 160,
+        source: 'local-log',
+      },
+      {
+        timestamp: '2026-12-05T08:00:00Z',
+        date: '2026-12-05',
+        harness: 'PocketDeck',
+        model: 'gemini-4-neon',
+        outputTokens: 600,
+        durationMs: 3200,
+        effectiveTps: 187.5,
+        ttftMs: 800,
+        decodeTps: 200,
+        source: 'managed-stream',
+      },
+      {
+        timestamp: '2026-12-03T10:00:00Z',
+        date: '2026-12-03',
+        harness: 'Claude Code',
+        model: 'claude-sonnet-4-6',
+        outputTokens: 500,
+        durationMs: 6000,
+        effectiveTps: 83.3,
+        source: 'local-log',
+      },
     ];
 
     const unfiltered = buildDailyTpsSeries(dailyTps, recentSamples, '7d', '2026-12-05');
@@ -450,12 +494,18 @@ describe('usage-analytics compact formatters & conversation micro-metrics', () =
     expect(fmtMs(undefined)).toBe('—');
 
     expect(formatSyncTime('2026-12-05T06:15:00Z')).toContain('14:15');
-    expect(formatDailyUsageReadout(undefined, '2026-12-05')).toBe(
-      '2026-12-05 · 0 tokens · $0.00 · 0 轮',
-    );
+    expect(formatDailyUsageReadout(undefined, '2026-12-05')).toBe('2026-12-05 · 0 tokens · $0.00 · 0 轮');
     expect(
       formatDailyTpsReadout(
-        { date: '2026-12-05', samples: 12, p50Tps: 150, p90Tps: 200, avgTtftMs: 1100, outputTokens: 5000, topModel: 'gemini-4-neon' },
+        {
+          date: '2026-12-05',
+          samples: 12,
+          p50Tps: 150,
+          p90Tps: 200,
+          avgTtftMs: 1100,
+          outputTokens: 5000,
+          topModel: 'gemini-4-neon',
+        },
         '2026-12-05',
       ),
     ).toBe('2026-12-05 · P50 150 tok/s · P90 200 tok/s · n=12 · TTFT 1.1s · gemini-4-neon');
@@ -476,9 +526,9 @@ describe('usage-analytics compact formatters & conversation micro-metrics', () =
       ),
     ).toBe('gemini-4-neon · 118 tok/s · 6.2s · $0.04');
 
-    expect(
-      formatUsageCompact({ model: 'claude-sonnet-4-6', effectiveTps: 84.6 }, 3400),
-    ).toBe('claude-sonnet-4-6 · 85 tok/s · 3.4s');
+    expect(formatUsageCompact({ model: 'claude-sonnet-4-6', effectiveTps: 84.6 }, 3400)).toBe(
+      'claude-sonnet-4-6 · 85 tok/s · 3.4s',
+    );
 
     // Duration-only fallback produces no stray separators
     expect(formatUsageCompact(undefined, 1800)).toBe('1.8s');
@@ -553,10 +603,7 @@ describe('PocketDeckApi usage endpoints', () => {
     );
 
     await api.getUsage(true);
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:8787/api/usage?refresh=1',
-      expect.anything(),
-    );
+    expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:8787/api/usage?refresh=1', expect.anything());
 
     const cfg = await api.getUsageConfig();
     expect(cfg.feedUrl).toBe('https://example.com/usage.json');
@@ -671,10 +718,43 @@ describe('UsageTab visibility lifecycle & rendering', () => {
   it('computes still.fail period-over-period delta, nice Y-axis scale, stacked split bars, and 3-mode annual grid', () => {
     const deltaRows: UsageRow[] = [
       // Current 7d window (2026-11-29..2026-12-05): $120
-      { date: '2026-12-05', harness: 'Antigravity', model: 'm1', inputTokens: 1000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 200, costUsd: 80, turns: 10, sessions: 1 },
-      { date: '2026-12-02', harness: 'Codex', model: 'm2', inputTokens: 1000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 200, costUsd: 40, turns: 5, sessions: 1 },
+      {
+        date: '2026-12-05',
+        harness: 'Antigravity',
+        model: 'm1',
+        inputTokens: 1000,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 200,
+        costUsd: 80,
+        turns: 10,
+        sessions: 1,
+      },
+      {
+        date: '2026-12-02',
+        harness: 'Codex',
+        model: 'm2',
+        inputTokens: 1000,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 200,
+        costUsd: 40,
+        turns: 5,
+        sessions: 1,
+      },
       // Previous 7d window (2026-11-22..2026-11-28): $100
-      { date: '2026-11-26', harness: 'Antigravity', model: 'm1', inputTokens: 1000, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 200, costUsd: 100, turns: 10, sessions: 1 },
+      {
+        date: '2026-11-26',
+        harness: 'Antigravity',
+        model: 'm1',
+        inputTokens: 1000,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 200,
+        costUsd: 100,
+        turns: 10,
+        sessions: 1,
+      },
     ];
 
     const d7 = computePeriodDelta(deltaRows, '7d', '2026-12-05', 'cost');

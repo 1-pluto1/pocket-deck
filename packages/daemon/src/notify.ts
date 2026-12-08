@@ -42,10 +42,7 @@ export function isSafeHttpUrl(raw: string): boolean {
   }
 }
 
-export function resolveActionUrl(
-  config: NotifyConfig,
-  payload: NotificationPayload,
-): string | undefined {
+export function resolveActionUrl(config: NotifyConfig, payload: NotificationPayload): string | undefined {
   const raw = (payload.actionUrl || config.actionBaseUrl || '').trim();
   if (!raw || !isSafeHttpUrl(raw)) return undefined;
   if (!payload.paneId) return raw;
@@ -206,10 +203,7 @@ async function sendServerChan(config: NotifyConfig, payload: NotificationPayload
   }
 }
 
-async function sendGenericWebhook(
-  config: NotifyConfig,
-  payload: NotificationPayload,
-): Promise<NotifyResult> {
+async function sendGenericWebhook(config: NotifyConfig, payload: NotificationPayload): Promise<NotifyResult> {
   if (!config.webhookUrl?.trim()) {
     return { channel: 'webhook', ok: false, detail: 'missing webhookUrl' };
   }

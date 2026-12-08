@@ -137,9 +137,7 @@ export function StackedDailyChart({
                 <span
                   className="pd-usage-legend-dot"
                   style={{
-                    backgroundColor: isDimmed
-                      ? 'var(--tertiary)'
-                      : seriesColorVar(s.colorIdx, s.isOther),
+                    backgroundColor: isDimmed ? 'var(--tertiary)' : seriesColorVar(s.colorIdx, s.isOther),
                   }}
                   aria-hidden="true"
                 />
@@ -255,7 +253,7 @@ export function StackedDailyChart({
 
           // Compute displayed value when a single series is isolated
           const focusedSegValue = activeSeriesKey
-            ? day.segments.find((s) => s.key === activeSeriesKey)?.value ?? 0
+            ? (day.segments.find((s) => s.key === activeSeriesKey)?.value ?? 0)
             : day.totalValue;
 
           const totalH =
@@ -437,8 +435,7 @@ export function YearActivityChart({
       return `${grid.startDate} 至 ${grid.endDate} · 点击任意日期查看`;
     }
     const wk =
-      (hoveredWeek !== null ? grid.weekCols[hoveredWeek] : null) ??
-      grid.weekCols[grid.weekCols.length - 1];
+      (hoveredWeek !== null ? grid.weekCols[hoveredWeek] : null) ?? grid.weekCols[grid.weekCols.length - 1];
     if (!wk) return '暂无活动记录';
     if (mode === 'weekly') {
       return `${formatShortMd(wk.startDate)}–${formatShortMd(wk.endDate)} 周 · ${fmtTok(wk.totalTokens)} tokens · ${fmtUsd(wk.costUsd)} · ${fmtInt(wk.turns)} 轮`;
@@ -622,12 +619,7 @@ interface TpsTrendChartProps {
   onTogglePinDate: (date: string) => void;
 }
 
-export function TpsTrendChart({
-  series,
-  activeDate,
-  onHoverDate,
-  onTogglePinDate,
-}: TpsTrendChartProps) {
+export function TpsTrendChart({ series, activeDate, onHoverDate, onTogglePinDate }: TpsTrendChartProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   if (series.length === 0) {
@@ -647,10 +639,7 @@ export function TpsTrendChart({
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
-  const rawMax = Math.max(
-    1,
-    ...series.map((pt) => Math.max(pt.p50Tps, pt.p90Tps)),
-  );
+  const rawMax = Math.max(1, ...series.map((pt) => Math.max(pt.p50Tps, pt.p90Tps)));
   const { top: scaleTop, mid: scaleMid } = niceChartScale(rawMax);
   const yOf = (val: number) => padT + plotH - (Math.min(val, scaleTop) / scaleTop) * plotH;
 
@@ -714,13 +703,7 @@ export function TpsTrendChart({
               y2={tk.y}
               className={idx === 2 ? 'pd-usage-baseline' : 'pd-usage-gridline'}
             />
-            <text
-              x={padL - 7}
-              y={tk.y + 3.5}
-              textAnchor="end"
-              fontSize="10.5"
-              className="pd-usage-axis-txt"
-            >
+            <text x={padL - 7} y={tk.y + 3.5} textAnchor="end" fontSize="10.5" className="pd-usage-axis-txt">
               {tk.label}
             </text>
           </g>

@@ -3,12 +3,7 @@ import { flushSync } from 'react-dom';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import {
-  ChevronDown,
-  Keyboard,
-  RefreshCw,
-  Send,
-} from 'lucide-react';
+import { ChevronDown, Keyboard, RefreshCw, Send } from 'lucide-react';
 import type { HerdrStatus, ServerInfo, TerminalClientMsg, TerminalServerMsg } from '@pocket-deck/shared';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
@@ -258,7 +253,9 @@ export function TerminalTab({
         fit.fit();
         const ws = wsRef.current;
         if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows } satisfies TerminalClientMsg));
+          ws.send(
+            JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows } satisfies TerminalClientMsg),
+          );
         }
       } catch {
         // ignore
@@ -414,8 +411,13 @@ export function TerminalTab({
     ws.onclose = () => {
       if (pingTimer) clearInterval(pingTimer);
       setWsState((prev) => (prev === 'error' ? 'error' : 'closed'));
-      if (!disposed && !intentionalExit && visibleRef.current && !(typeof document !== 'undefined' && document.hidden)) {
-        const delay = Math.min(6000, 1000 * Math.pow(1.7, reconnectAttemptRef.current));
+      if (
+        !disposed &&
+        !intentionalExit &&
+        visibleRef.current &&
+        !(typeof document !== 'undefined' && document.hidden)
+      ) {
+        const delay = Math.min(6000, 1000 * 1.7 ** reconnectAttemptRef.current);
         reconnectAttemptRef.current += 1;
         retryTimer = setTimeout(() => {
           if (!disposed) setReconnectSeq((n) => n + 1);
@@ -488,7 +490,11 @@ export function TerminalTab({
             className="h-2 w-2 shrink-0 rounded-full"
             style={{
               backgroundColor:
-                wsState === 'connected' ? 'var(--ok)' : wsState === 'connecting' ? 'var(--warn)' : 'var(--danger)',
+                wsState === 'connected'
+                  ? 'var(--ok)'
+                  : wsState === 'connecting'
+                    ? 'var(--warn)'
+                    : 'var(--danger)',
             }}
           />
           <span className="truncate font-mono text-xs font-medium text-[var(--primary)]">

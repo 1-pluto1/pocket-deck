@@ -48,6 +48,8 @@ Please preserve these core design principles in every PR:
 Before opening a pull request, run the full local check suite:
 
 ```bash
+pnpm lint
+pnpm format:check
 pnpm build
 pnpm -r typecheck
 VITEST_MAX_THREADS=2 pnpm test

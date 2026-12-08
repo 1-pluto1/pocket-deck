@@ -62,12 +62,7 @@ describe('slash commands catalog, filtering, and interactive menu trigger', () =
     expect(isInteractiveSlashPrompt('/compact')).toBe(false);
     expect(isInteractiveSlashPrompt('hello world')).toBe(false);
 
-    const settingsScreen = [
-      'Settings',
-      '❯ 1. Model Selection',
-      '  2. Theme',
-      '  3. Permissions',
-    ].join('\n');
+    const settingsScreen = ['Settings', '❯ 1. Model Selection', '  2. Theme', '  3. Permissions'].join('\n');
 
     // Without forceParseScreen, idle status does not spuriously popup
     expect(
@@ -86,10 +81,6 @@ describe('slash commands catalog, filtering, and interactive menu trigger', () =
       forceParseScreen: true,
     });
     expect(parsed).not.toBeNull();
-    expect(parsed!.options.map((o) => o.label)).toEqual([
-      'Model Selection',
-      'Theme',
-      'Permissions',
-    ]);
+    expect(parsed!.options.map((o) => o.label)).toEqual(['Model Selection', 'Theme', 'Permissions']);
   });
 });

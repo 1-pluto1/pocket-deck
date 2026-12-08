@@ -63,9 +63,7 @@ export const handleHerdrRoutes: ApiRouteHandler = async (req, res, reqUrl, metho
     const engine: Exclude<AgentEngine, 'shell'> =
       detectedAgentName === 'claude' || detectedAgentName === 'codex' ? detectedAgentName : 'agy';
 
-    const events = nativeSessionId
-      ? await readNativeTranscriptEvents(engine, nativeSessionId, afterSeq)
-      : [];
+    const events = nativeSessionId ? await readNativeTranscriptEvents(engine, nativeSessionId, afterSeq) : [];
     sendJson(res, 200, { events });
     return true;
   }

@@ -92,9 +92,7 @@ export interface UsageAnalyticsOptions {
 }
 
 function asRecord(val: unknown): Record<string, unknown> | null {
-  return val && typeof val === 'object' && !Array.isArray(val)
-    ? (val as Record<string, unknown>)
-    : null;
+  return val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : null;
 }
 
 function asNonEmptyString(val: unknown): string | undefined {
@@ -268,7 +266,9 @@ function walkJsonlFiles(dir: string, out: string[] = [], visitedDirs = new Set<s
   return out;
 }
 
-function pickBestByKey(items: { key: string; filePath: string; stat: fs.Stats }[]): { key: string; filePath: string; stat: fs.Stats }[] {
+function pickBestByKey(
+  items: { key: string; filePath: string; stat: fs.Stats }[],
+): { key: string; filePath: string; stat: fs.Stats }[] {
   const best = new Map<string, { key: string; filePath: string; stat: fs.Stats }>();
   for (const item of items) {
     const prev = best.get(item.key);
@@ -283,7 +283,11 @@ function pickBestByKey(items: { key: string; filePath: string; stat: fs.Stats }[
   return Array.from(best.values());
 }
 
-function parseAntigravityFile(filePath: string, convId: string, fileMtimeMs: number): {
+function parseAntigravityFile(
+  filePath: string,
+  convId: string,
+  fileMtimeMs: number,
+): {
   usageRecords: ParsedUsageRecord[];
   speedSamples: ValidatedSpeedSample[];
 } {
@@ -433,7 +437,10 @@ function parseAntigravityFile(filePath: string, convId: string, fileMtimeMs: num
   return { usageRecords, speedSamples };
 }
 
-function parseClaudeFile(filePath: string, fileMtimeMs: number): {
+function parseClaudeFile(
+  filePath: string,
+  fileMtimeMs: number,
+): {
   usageRecords: ParsedUsageRecord[];
   speedSamples: ValidatedSpeedSample[];
 } {
@@ -490,10 +497,7 @@ function parseClaudeFile(filePath: string, fileMtimeMs: number): {
     if (msg && usage) {
       const rawModel = asNonEmptyString(msg.model) ?? '';
       const normModel = normalizeModelName(rawModel);
-      const msgId =
-        asNonEmptyString(msg.id) ??
-        asNonEmptyString(obj.requestId) ??
-        asNonEmptyString(obj.uuid);
+      const msgId = asNonEmptyString(msg.id) ?? asNonEmptyString(obj.requestId) ?? asNonEmptyString(obj.uuid);
 
       if (normModel && msgId) {
         const inp = nonNegInt(usage.input_tokens);
@@ -502,9 +506,7 @@ function parseClaudeFile(filePath: string, fileMtimeMs: number): {
         const out = nonNegInt(usage.output_tokens);
         if (inp + cr + cw + out > 0) {
           const objSessionId = asNonEmptyString(obj.sessionId);
-          const rootSid = isSubagent
-            ? (objSessionId ?? parentParentName)
-            : (objSessionId ?? fileStem);
+          const rootSid = isSubagent ? (objSessionId ?? parentParentName) : (objSessionId ?? fileStem);
 
           const scoreIn = inp + cr + cw;
           const existing = byMsg.get(msgId);
@@ -588,11 +590,7 @@ function parseClaudeFile(filePath: string, fileMtimeMs: number): {
     });
 
     let durationMs: number | null = null;
-    if (
-      rec.prevEventType === 'api-request' &&
-      rec.prevEventTsMs !== null &&
-      rec.lastChunkTsMs !== null
-    ) {
+    if (rec.prevEventType === 'api-request' && rec.prevEventTsMs !== null && rec.lastChunkTsMs !== null) {
       const dt = rec.lastChunkTsMs - rec.prevEventTsMs;
       if (dt >= SPEED_FILTER_RULE.minDurationMs && dt <= SPEED_FILTER_RULE.maxDurationMs) {
         durationMs = dt;
@@ -674,7 +672,11 @@ function readCodexSessionId(filePath: string): string {
   return m?.[1] ?? stem;
 }
 
-function parseCodexFile(filePath: string, sessionId: string, fileMtimeMs: number): {
+function parseCodexFile(
+  filePath: string,
+  sessionId: string,
+  fileMtimeMs: number,
+): {
   usageRecords: ParsedUsageRecord[];
   speedSamples: ValidatedSpeedSample[];
 } {
@@ -825,8 +827,7 @@ function parseCodexFile(filePath: string, sessionId: string, fileMtimeMs: number
 
     if (
       tsMs !== null &&
-      ((otype === 'event_msg' &&
-        (payload?.type === 'user_message' || payload?.type === 'task_started')) ||
+      ((otype === 'event_msg' && (payload?.type === 'user_message' || payload?.type === 'task_started')) ||
         (otype === 'response_item' && payload?.type === 'function_call_output'))
     ) {
       stepStartTsMs = tsMs;
@@ -839,7 +840,10 @@ function parseCodexFile(filePath: string, sessionId: string, fileMtimeMs: number
   return { usageRecords, speedSamples };
 }
 
-function parseManagedEventsFile(filePath: string, fileMtimeMs: number): {
+function parseManagedEventsFile(
+  filePath: string,
+  fileMtimeMs: number,
+): {
   usageRecords: ParsedUsageRecord[];
   speedSamples: ValidatedSpeedSample[];
 } {
@@ -898,8 +902,7 @@ function parseManagedEventsFile(filePath: string, fileMtimeMs: number): {
 
     if (inp + cr + cw + out > 0) {
       const recordedCost = nonNegFloat(usage?.costUsd);
-      const costUsd =
-        recordedCost > 0 ? recordedCost : estimateCostUsd(normModel, inp, cr, cw, out);
+      const costUsd = recordedCost > 0 ? recordedCost : estimateCostUsd(normModel, inp, cr, cw, out);
       usageRecords.push({
         date: toShanghaiDate(tsMs),
         tsMs,
@@ -981,18 +984,14 @@ function unpackCompactRows(
   const out: UsageRow[] = [];
   for (const r of rawRows) {
     if (Array.isArray(r)) {
-      const date = typeof r[iDate] === 'string' && DATE_RE.test(r[iDate] as string) ? (r[iDate] as string) : null;
+      const date =
+        typeof r[iDate] === 'string' && DATE_RE.test(r[iDate] as string) ? (r[iDate] as string) : null;
       if (!date) continue;
       const hIdx = Number(r[iH]);
       const mIdx = Number(r[iM]);
       const harness =
-        Number.isInteger(hIdx) && typeof harnesses[hIdx] === 'string'
-          ? harnesses[hIdx]!
-          : 'Unknown';
-      const rawModel =
-        Number.isInteger(mIdx) && typeof models[mIdx] === 'string'
-          ? models[mIdx]!
-          : 'unknown';
+        Number.isInteger(hIdx) && typeof harnesses[hIdx] === 'string' ? harnesses[hIdx]! : 'Unknown';
+      const rawModel = Number.isInteger(mIdx) && typeof models[mIdx] === 'string' ? models[mIdx]! : 'unknown';
       const model = normalizeModelName(rawModel) ?? rawModel;
       out.push({
         date,
@@ -1044,7 +1043,8 @@ export function unpackRemoteUsageFeed(
   const harnesses = doc.harnesses.map((h) => (typeof h === 'string' ? h : String(h ?? 'Unknown')));
   const models = doc.models.map((m) => (typeof m === 'string' ? m : String(m ?? 'unknown')));
   const rows = unpackCompactRows(harnesses, models, doc.columns, doc.rows);
-  const updatedAt = asNonEmptyString(doc.updated_at) ?? asNonEmptyString(doc.generated_at) ?? fallbackUpdatedAt;
+  const updatedAt =
+    asNonEmptyString(doc.updated_at) ?? asNonEmptyString(doc.generated_at) ?? fallbackUpdatedAt;
   const timezone = asNonEmptyString(doc.timezone) ?? USAGE_TIMEZONE;
 
   const machines: UsageMachineFeed[] = [];
@@ -1127,9 +1127,7 @@ function aggregateUsageRows(records: ParsedUsageRecord[]): UsageRow[] {
   return Array.from(map.values())
     .sort(
       (a, b) =>
-        a.date.localeCompare(b.date) ||
-        a.harness.localeCompare(b.harness) ||
-        a.model.localeCompare(b.model),
+        a.date.localeCompare(b.date) || a.harness.localeCompare(b.harness) || a.model.localeCompare(b.model),
     )
     .map((b) => ({
       date: b.date,
@@ -1268,9 +1266,7 @@ function buildSpeedSummary(
     for (const [harness, hSamples] of byHarness.entries()) {
       const hTps = hSamples.map((s) => s.effectiveTps).sort((a, b) => a - b);
       const hDurSum = hSamples.reduce((acc, s) => acc + s.durationMs, 0);
-      const hTtfts = hSamples
-        .map((s) => s.ttftMs)
-        .filter((v): v is number => v !== undefined);
+      const hTtfts = hSamples.map((s) => s.ttftMs).filter((v): v is number => v !== undefined);
       const hDecodeTps = hSamples
         .map((s) => s.decodeTps)
         .filter((v): v is number => v !== undefined)
@@ -1308,15 +1304,14 @@ function buildSpeedSummary(
       });
     }
 
-    harnesses.sort((a, b) => b.samples - a.samples || b.p50Tps - a.p50Tps || a.harness.localeCompare(b.harness));
+    harnesses.sort(
+      (a, b) => b.samples - a.samples || b.p50Tps - a.p50Tps || a.harness.localeCompare(b.harness),
+    );
 
     const totals = modelTokenTotals.get(model) ?? createEmptyTotals();
     const outputTokens =
-      totals.outputTokens > 0
-        ? totals.outputTokens
-        : mSamples.reduce((acc, s) => acc + s.outputTokens, 0);
-    const totalTokens =
-      totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens + outputTokens;
+      totals.outputTokens > 0 ? totals.outputTokens : mSamples.reduce((acc, s) => acc + s.outputTokens, 0);
+    const totalTokens = totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens + outputTokens;
     const promptDenom = totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens;
     const cacheHitRate = promptDenom > 0 ? round4(totals.cacheReadTokens / promptDenom) : 0;
     const outputShare = totalTokens > 0 ? round4(outputTokens / totalTokens) : 0;
@@ -1362,9 +1357,7 @@ function buildSpeedSummary(
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, dSamples]) => {
       const dTps = dSamples.map((s) => s.effectiveTps).sort((a, b) => a - b);
-      const dTtfts = dSamples
-        .map((s) => s.ttftMs)
-        .filter((v): v is number => v !== undefined);
+      const dTtfts = dSamples.map((s) => s.ttftMs).filter((v): v is number => v !== undefined);
       let outputTokens = 0;
       const modelCounts = new Map<string, { count: number; out: number }>();
       for (const s of dSamples) {
@@ -1484,10 +1477,7 @@ export class UsageAnalyticsService {
     const agyCandidates: { key: string; filePath: string; stat: fs.Stats }[] = [];
     const geminiDir = path.join(this.homeDir, '.gemini');
     for (const rootEntry of safeReaddir(geminiDir)) {
-      if (
-        !rootEntry.name.startsWith('antigravity') ||
-        rootEntry.name.startsWith('antigravity-backup')
-      ) {
+      if (!rootEntry.name.startsWith('antigravity') || rootEntry.name.startsWith('antigravity-backup')) {
         continue;
       }
       const brainDir = path.join(geminiDir, rootEntry.name, 'brain');

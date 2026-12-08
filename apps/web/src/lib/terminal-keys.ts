@@ -80,11 +80,7 @@ function xtermModifierCode(mods: TerminalModifiers): number {
  * Encode a printable character key (with optional shifted variant) under active Ctrl/Alt/Shift modifiers
  * into the exact VT100/xterm byte sequence expected by Linux/macOS PTYs and AI CLI TUIs.
  */
-export function encodePrintableKey(
-  baseKey: string,
-  mods: TerminalModifiers,
-  shiftedKey?: string,
-): string {
+export function encodePrintableKey(baseKey: string, mods: TerminalModifiers, shiftedKey?: string): string {
   const ctrl = isModifierActive(mods.ctrl);
   const alt = isModifierActive(mods.alt);
   const shift = isModifierActive(mods.shift);

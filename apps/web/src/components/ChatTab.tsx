@@ -27,10 +27,7 @@ import {
   groupManagedSessions,
   type ConversationGroupId,
 } from '../lib/agent-groups';
-import {
-  detectAgentChoicePrompt,
-  hasPendingQuestionTool,
-} from '../lib/agent-choice';
+import { detectAgentChoicePrompt, hasPendingQuestionTool } from '../lib/agent-choice';
 import {
   getModelPresetsForEngine,
   isInteractiveSlashPrompt,
@@ -58,11 +55,7 @@ import {
 import { notifyAgentEvent, triggerHaptic } from '../lib/notifications';
 import { DirectoryPickerSheet } from './DirectoryPicker';
 import type { TerminalAttachTarget } from './TerminalTab';
-import {
-  ImportNativeSessionsModal,
-  NewSessionModal,
-  SpawnHerdrModal,
-} from './chat/ChatModals';
+import { ImportNativeSessionsModal, NewSessionModal, SpawnHerdrModal } from './chat/ChatModals';
 import { ConversationListView } from './chat/ConversationListView';
 import { HerdrChatView } from './chat/HerdrChatView';
 import { ManagedChatView } from './chat/ManagedChatView';
@@ -141,9 +134,7 @@ export function ChatTab({
   const [selectedModels, setSelectedModels] = useState<Record<string, StoredModelSelection>>(() =>
     loadSelectedModels(),
   );
-  const [localNoticesByKey, setLocalNoticesByKey] = useState<
-    Record<string, LocalConversationNotice[]>
-  >({});
+  const [localNoticesByKey, setLocalNoticesByKey] = useState<Record<string, LocalConversationNotice[]>>({});
 
   const pushLocalNotice = useCallback(
     (convKey: string, kind: LocalConversationNotice['kind'], text: string) => {
@@ -246,19 +237,16 @@ export function ChatTab({
   const activeDraftKeyRef = useRef<string | null>(activeDraftKey);
   activeDraftKeyRef.current = activeDraftKey;
 
-  const setPromptText = useCallback(
-    (next: string | ((prev: string) => string)) => {
-      setPromptTextState((prev) => {
-        const resolved = typeof next === 'function' ? next(prev) : next;
-        const key = activeDraftKeyRef.current;
-        if (key) {
-          setDraftMap((cur) => saveConversationDraft(cur, key, resolved));
-        }
-        return resolved;
-      });
-    },
-    [],
-  );
+  const setPromptText = useCallback((next: string | ((prev: string) => string)) => {
+    setPromptTextState((prev) => {
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      const key = activeDraftKeyRef.current;
+      if (key) {
+        setDraftMap((cur) => saveConversationDraft(cur, key, resolved));
+      }
+      return resolved;
+    });
+  }, []);
   const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
   const [attachmentPreviews, setAttachmentPreviews] = useState<Record<string, string>>({});
   const [uploadingCount, setUploadingCount] = useState(0);
@@ -327,8 +315,9 @@ export function ChatTab({
       setSpawnCwd(activeCwd || serverInfo?.defaultCwd || '');
     }
     if (serverInfo?.engines) {
-      const firstAvail = serverInfo.engines.find((e) => e.available && e.id !== 'shell')
-        ?? serverInfo.engines.find((e) => e.available);
+      const firstAvail =
+        serverInfo.engines.find((e) => e.available && e.id !== 'shell') ??
+        serverInfo.engines.find((e) => e.available);
       if (firstAvail) {
         setNewEngine(firstAvail.id);
       }
@@ -376,9 +365,10 @@ export function ChatTab({
           if (msg.type === 'snapshot') {
             setActiveSession(msg.session);
             setTimeline((prev) => {
-              const next = lastSeqRef.current === 0
-                ? buildChatTimelineState(msg.events)
-                : appendEventsToTimeline(prev, msg.events);
+              const next =
+                lastSeqRef.current === 0
+                  ? buildChatTimelineState(msg.events)
+                  : appendEventsToTimeline(prev, msg.events);
               lastSeqRef.current = next.lastSeq;
               return next;
             });
@@ -416,7 +406,7 @@ export function ChatTab({
         }
         if (cancelled) return;
         setWsState('reconnecting');
-        const delay = Math.min(4000, 800 * Math.pow(1.6, attempt));
+        const delay = Math.min(4000, 800 * 1.6 ** attempt);
         attempt += 1;
         reconnectTimer = setTimeout(connect, delay);
       };
@@ -444,23 +434,17 @@ export function ChatTab({
   );
 
   // Android back gesture: only active when ChatTab is visible
-  useAndroidBack(
-    visible && Boolean(activeSessionId || activeHerdrTarget),
-    () => {
-      if (activeHerdrTarget) {
-        setViewedAtMap((prev) => markConversationViewed(prev, `herdr:${activeHerdrTarget}`));
-      }
-      setActiveSessionId(null);
-      setActiveHerdrTarget(null);
-    },
-  );
-  useAndroidBack(
-    visible && !activeSessionId && !activeHerdrTarget && agentSearchOpen,
-    () => {
-      setAgentSearchOpen(false);
-      setAgentQuery('');
-    },
-  );
+  useAndroidBack(visible && Boolean(activeSessionId || activeHerdrTarget), () => {
+    if (activeHerdrTarget) {
+      setViewedAtMap((prev) => markConversationViewed(prev, `herdr:${activeHerdrTarget}`));
+    }
+    setActiveSessionId(null);
+    setActiveHerdrTarget(null);
+  });
+  useAndroidBack(visible && !activeSessionId && !activeHerdrTarget && agentSearchOpen, () => {
+    setAgentSearchOpen(false);
+    setAgentQuery('');
+  });
   useAndroidBack(visible && newModalOpen && !dirPickerTarget, () => setNewModalOpen(false));
   useAndroidBack(visible && spawnHerdrOpen && !dirPickerTarget, () => setSpawnHerdrOpen(false));
   useAndroidBack(visible && importOpen, () => setImportOpen(false));
@@ -499,7 +483,9 @@ export function ChatTab({
     if (!herdrStatus) return;
     const match =
       herdrStatus.agents.find((a) => a.paneId === pendingAgentTarget) ??
-      herdrStatus.agents.find((a) => a.workspaceLabel === pendingAgentTarget || a.agentName === pendingAgentTarget);
+      herdrStatus.agents.find(
+        (a) => a.workspaceLabel === pendingAgentTarget || a.agentName === pendingAgentTarget,
+      );
     switchHerdrAgent(match ? match.paneId : pendingAgentTarget);
     onConsumePendingAgent?.();
   }, [pendingAgentTarget, herdrStatus, switchHerdrAgent, onConsumePendingAgent]);
@@ -521,7 +507,14 @@ export function ChatTab({
     }
     onConsumePendingPromptDraft?.();
     setTimeout(() => textareaRef.current?.focus(), 80);
-  }, [pendingPromptDraft, activeHerdrTarget, activeSessionId, herdrStatus, switchHerdrAgent, onConsumePendingPromptDraft]);
+  }, [
+    pendingPromptDraft,
+    activeHerdrTarget,
+    activeSessionId,
+    herdrStatus,
+    switchHerdrAgent,
+    onConsumePendingPromptDraft,
+  ]);
 
   const loadHerdrTranscript = useCallback(
     async (agent: HerdrAgentInfo, quiet = false, fetchScreen = false, forceFull = false) => {
@@ -601,10 +594,7 @@ export function ChatTab({
   }, [activeChoicePrompt, dismissedChoiceSig]);
 
   const choiceModalOpen = Boolean(
-    visible &&
-      activeHerdrTarget &&
-      activeChoicePrompt &&
-      dismissedChoiceSig !== activeChoicePrompt.signature,
+    visible && activeHerdrTarget && activeChoicePrompt && dismissedChoiceSig !== activeChoicePrompt.signature,
   );
 
   useAndroidBack(visible && sessionSettingsOpen, () => setSessionSettingsOpen(false));
@@ -756,7 +746,8 @@ export function ChatTab({
     el.style.height = `${Math.min(140, Math.max(36, el.scrollHeight))}px`;
   }, [promptText]);
 
-  const currentCwdForUpload = activeSession?.cwd || activeHerdrAgent?.cwd || activeCwd || serverInfo?.defaultCwd || '';
+  const currentCwdForUpload =
+    activeSession?.cwd || activeHerdrAgent?.cwd || activeCwd || serverInfo?.defaultCwd || '';
 
   const uploadFiles = useCallback(
     async (files: File[]) => {
@@ -858,10 +849,7 @@ export function ChatTab({
     if (!text && attachments.length === 0) return;
 
     // Intercept local settings slash commands for managed sessions
-    if (
-      attachments.length === 0 &&
-      /^\/(?:settings|setting|config|model|permissions)\b/i.test(text)
-    ) {
+    if (attachments.length === 0 && /^\/(?:settings|setting|config|model|permissions)\b/i.test(text)) {
       setPromptText('');
       openManagedSessionSettings(activeSession);
       return;
@@ -1093,7 +1081,10 @@ export function ChatTab({
       if (!res.ok) {
         setComposerError(res.error || '发送按键失败');
       } else {
-        onToast?.(`已发送 ${keys.join(' ')} → ${activeHerdrAgent.workspaceLabel || activeHerdrAgent.paneId}`, 'ok');
+        onToast?.(
+          `已发送 ${keys.join(' ')} → ${activeHerdrAgent.workspaceLabel || activeHerdrAgent.paneId}`,
+          'ok',
+        );
         setTimeout(() => {
           void loadHerdrTranscript(activeHerdrAgent, true, true);
           void onRefreshHerdr();
@@ -1296,10 +1287,7 @@ export function ChatTab({
         (a.lastPreview || '').toLowerCase().includes(q),
     );
   }, [liveAgents, agentQuery]);
-  const agentGroupCounts = useMemo(
-    () => countHerdrAgentGroups(searchedLiveAgents),
-    [searchedLiveAgents],
-  );
+  const agentGroupCounts = useMemo(() => countHerdrAgentGroups(searchedLiveAgents), [searchedLiveAgents]);
   const effectiveAgentFilter: ConversationGroupId | 'all' =
     agentGroupFilter === 'all' || agentGroupCounts.some((g) => g.meta.id === agentGroupFilter)
       ? agentGroupFilter
@@ -1404,10 +1392,7 @@ export function ChatTab({
       );
     });
   }, [sessions, sessionQuery]);
-  const groupedManagedSessions = useMemo(
-    () => groupManagedSessions(filteredSessions),
-    [filteredSessions],
-  );
+  const groupedManagedSessions = useMemo(() => groupManagedSessions(filteredSessions), [filteredSessions]);
 
   // ---------------------------------------------------------------------------
   // VIEW A: Managed Session Chat View
@@ -1558,9 +1543,7 @@ export function ChatTab({
           openHerdrTerminal();
         }}
         onBack={() => {
-          setViewedAtMap((prev) =>
-            markConversationViewed(prev, `herdr:${activeHerdrTarget}`),
-          );
+          setViewedAtMap((prev) => markConversationViewed(prev, `herdr:${activeHerdrTarget}`));
           setActiveHerdrTarget(null);
           setHerdrEvents([]);
           setHerdrScreenText('');

@@ -45,11 +45,8 @@ const RADIO_INACTIVE_RE = /^\s*([○◯◦])\s+(.+)$/;
 const NUMBERED_OPTION_RE = new RegExp(
   `^\\s*([${CURSOR_CHARS}>•*])?\\s*(?:\\[([ xX✓✔])\\]\\s*)?(\\d{1,2})[.)]\\s+(.+)$`,
 );
-const CHECKBOX_OPTION_RE = new RegExp(
-  `^\\s*([${CURSOR_CHARS}>])?\\s*\\[([ xX✓✔])\\]\\s+(.+)$`,
-);
-const YN_PROMPT_RE =
-  /^(.+?)\s*(?:\[(y\/n|Y\/n|y\/N)\]|\((y\/n|Y\/n|y\/N|yes\/no)\))\s*[?:：]?\s*$/i;
+const CHECKBOX_OPTION_RE = new RegExp(`^\\s*([${CURSOR_CHARS}>])?\\s*\\[([ xX✓✔])\\]\\s+(.+)$`);
+const YN_PROMPT_RE = /^(.+?)\s*(?:\[(y\/n|Y\/n|y\/N)\]|\((y\/n|Y\/n|y\/N|yes\/no)\))\s*[?:：]?\s*$/i;
 
 const FOOTER_HINT_RE =
   /(?:esc\s+to\s+(?:cancel|deny|abort|exit)|enter\s+to\s+(?:confirm|select|submit)|↑\s*\/\s*↓|up\/down|arrow\s+keys|tab\s+to\s+|space\s+to\s+toggle|ctrl\+c\s+to|press\s+enter|use\s+arrows|navigate\s*·|to\s+navigate)/i;
@@ -176,7 +173,9 @@ function isFooterHintLine(line: string): boolean {
 function isLikelyStatusBarLine(line: string): boolean {
   const t = line.trim();
   if (!t) return false;
-  if (/^(?:bypass permissions|accept edits|plan mode|shift\+tab|context:|tokens?:|\? for shortcuts)/i.test(t)) {
+  if (
+    /^(?:bypass permissions|accept edits|plan mode|shift\+tab|context:|tokens?:|\? for shortcuts)/i.test(t)
+  ) {
     return true;
   }
   if (/[❯›>]\s*$/.test(t) && t.length <= 3) return true;
@@ -208,16 +207,17 @@ function extractTitleAndContext(
   let titleIdx = above.length - 1;
   for (let i = above.length - 1; i >= 0; i -= 1) {
     const candidate = above[i]!;
-    if (/[?？:：]$/.test(candidate) || /^(?:do you|would you|allow|select|choose|which|should|请|是否|允许|选择)/i.test(candidate)) {
+    if (
+      /[?？:：]$/.test(candidate) ||
+      /^(?:do you|would you|allow|select|choose|which|should|请|是否|允许|选择)/i.test(candidate)
+    ) {
       titleIdx = i;
       break;
     }
   }
 
   const title = above[titleIdx]!;
-  const contextLines = above
-    .filter((_, i) => i !== titleIdx)
-    .slice(-5);
+  const contextLines = above.filter((_, i) => i !== titleIdx).slice(-5);
 
   return { title, contextLines };
 }

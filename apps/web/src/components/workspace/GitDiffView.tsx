@@ -94,9 +94,7 @@ export function GitStatusList({
           </div>
 
           {gitStatus.files.length === 0 ? (
-            <div className="py-8 text-center text-xs text-[var(--secondary)]">
-              工作区干净，暂无未提交改动
-            </div>
+            <div className="py-8 text-center text-xs text-[var(--secondary)]">工作区干净，暂无未提交改动</div>
           ) : (
             <div className="divide-y divide-[var(--border)] border-b border-[var(--border)]">
               {gitStatus.files.map((f) => {
@@ -180,11 +178,8 @@ export function GitDiffReader({
   const gitFiles = gitStatus?.files ?? [];
   const currentIdx = gitFiles.findIndex((f) => f.path === selectedDiffFile);
   const titleLabel =
-    selectedDiffFile === '__ALL__'
-      ? '全部未提交变更'
-      : selectedDiffFile.split('/').pop() || selectedDiffFile;
-  const selectedDiffRow =
-    selectedDiffRowIdx !== null ? parsedDiffRows[selectedDiffRowIdx] : undefined;
+    selectedDiffFile === '__ALL__' ? '全部未提交变更' : selectedDiffFile.split('/').pop() || selectedDiffFile;
+  const selectedDiffRow = selectedDiffRowIdx !== null ? parsedDiffRows[selectedDiffRowIdx] : undefined;
 
   return (
     <div className="flex h-full w-full min-w-0 max-w-full flex-col overflow-x-hidden bg-transparent">
@@ -310,10 +305,7 @@ export function GitDiffReader({
         ) : parsedDiffRows.length === 0 ? (
           <div className="py-12 text-center text-xs text-[var(--secondary)]">无 Diff 输出</div>
         ) : (
-          <div
-            className="py-2 pb-12 font-mono"
-            style={{ fontSize: `${codeFontSize}px`, lineHeight: 1.6 }}
-          >
+          <div className="py-2 pb-12 font-mono" style={{ fontSize: `${codeFontSize}px`, lineHeight: 1.6 }}>
             <div className={codeWrap ? 'w-full max-w-full' : 'inline-block min-w-full'}>
               {parsedDiffRows.map((row, idx) => {
                 const rowStyle: CSSProperties =
@@ -364,9 +356,7 @@ export function GitDiffReader({
                     </span>
                     <span
                       className={`min-w-0 flex-1 ${
-                        codeWrap
-                          ? 'whitespace-pre-wrap [overflow-wrap:anywhere]'
-                          : 'whitespace-pre'
+                        codeWrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'whitespace-pre'
                       }`}
                     >
                       {row.text || '\u00a0'}

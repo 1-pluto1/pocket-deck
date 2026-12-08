@@ -9,12 +9,7 @@ export interface UsageFeedSettingsDrawerProps {
   onSaved: (savedFeedUrl: string) => void;
 }
 
-export function UsageFeedSettingsDrawer({
-  api,
-  visible,
-  onClose,
-  onSaved,
-}: UsageFeedSettingsDrawerProps) {
+export function UsageFeedSettingsDrawer({ api, visible, onClose, onSaved }: UsageFeedSettingsDrawerProps) {
   const [feedUrlDraft, setFeedUrlDraft] = useState('');
   const [savedFeedUrl, setSavedFeedUrl] = useState('');
   const [configLoading, setConfigLoading] = useState(false);
@@ -74,9 +69,7 @@ export function UsageFeedSettingsDrawer({
       }}
     >
       <div className="mb-2 flex items-center justify-between gap-2 text-xs text-[var(--secondary)]">
-        <span className="font-medium text-[var(--primary)]">
-          远程用量源 (usage.json URL)
-        </span>
+        <span className="font-medium text-[var(--primary)]">远程用量源 (usage.json URL)</span>
         {configLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />}
       </div>
       <div className="pd-usage-settings-row">
@@ -92,11 +85,7 @@ export function UsageFeedSettingsDrawer({
           className="pd-usage-input"
           aria-label="远程 usage.json 地址"
         />
-        <button
-          type="submit"
-          disabled={configLoading || configSaving}
-          className="pd-usage-toggle is-primary"
-        >
+        <button type="submit" disabled={configLoading || configSaving} className="pd-usage-toggle is-primary">
           {configSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
           <span>保存</span>
         </button>
@@ -108,20 +97,14 @@ export function UsageFeedSettingsDrawer({
         >
           清除
         </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="pd-usage-toggle"
-          aria-label="关闭设置"
-        >
+        <button type="button" onClick={onClose} className="pd-usage-toggle" aria-label="关闭设置">
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
-      {configError && (
-        <p className="mt-1.5 text-xs text-[var(--danger)]">{configError}</p>
-      )}
+      {configError && <p className="mt-1.5 text-xs text-[var(--danger)]">{configError}</p>}
       <p className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--secondary)]">
-        配置远程 <code className="font-mono">usage.json</code> 地址可聚合多台设备的历史用量；留空则仅展示本机 CLI 日志扫描结果。
+        配置远程 <code className="font-mono">usage.json</code> 地址可聚合多台设备的历史用量；留空则仅展示本机
+        CLI 日志扫描结果。
       </p>
     </form>
   );

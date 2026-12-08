@@ -92,7 +92,8 @@ export function parsePairingUri(rawInput: string): ParsedPairing | null {
   if (trimmed.startsWith('{')) {
     try {
       const obj = JSON.parse(trimmed) as Record<string, unknown>;
-      const rawUrl = typeof obj.url === 'string' ? obj.url : typeof obj.baseUrl === 'string' ? obj.baseUrl : '';
+      const rawUrl =
+        typeof obj.url === 'string' ? obj.url : typeof obj.baseUrl === 'string' ? obj.baseUrl : '';
       const token = typeof obj.token === 'string' ? obj.token.trim() : '';
       const name = typeof obj.name === 'string' ? obj.name.trim() : undefined;
       if (rawUrl && token) {
@@ -229,7 +230,7 @@ export class PocketDeckApi {
         });
 
         const text = await res.text();
-        let json: unknown = undefined;
+        let json: unknown;
         if (text) {
           try {
             json = JSON.parse(text);
@@ -240,12 +241,13 @@ export class PocketDeckApi {
 
         if (!res.ok) {
           const msg =
-            (json && typeof json === 'object' && 'error' in json && typeof (json as { error: unknown }).error === 'string'
+            (json &&
+            typeof json === 'object' &&
+            'error' in json &&
+            typeof (json as { error: unknown }).error === 'string'
               ? (json as { error: string }).error
               : undefined) ||
-            (res.status === 401
-              ? '认证失败：Bearer Token 无效'
-              : `请求失败 (${res.status})`);
+            (res.status === 401 ? '认证失败：Bearer Token 无效' : `请求失败 (${res.status})`);
           const apiErr = new ApiError(msg, res.status, path);
           const isTransientGateway = res.status === 502 || res.status === 503 || res.status === 504;
           if (isTransientGateway && attempt < maxRetries) {
@@ -263,11 +265,7 @@ export class PocketDeckApi {
         const wrapped =
           err instanceof Error && err.name === 'AbortError'
             ? new ApiError('请求超时，请检查网络连接', 408, path)
-            : new ApiError(
-                err instanceof Error ? `网络不可达: ${err.message}` : '网络请求失败',
-                0,
-                path,
-              );
+            : new ApiError(err instanceof Error ? `网络不可达: ${err.message}` : '网络请求失败', 0, path);
         if (attempt < maxRetries) {
           lastError = wrapped;
           continue;
@@ -434,10 +432,7 @@ export class PocketDeckApi {
     );
   }
 
-  sendHerdrKeys(
-    target: string,
-    keys: string[],
-  ): Promise<{ ok: boolean; output?: string; error?: string }> {
+  sendHerdrKeys(target: string, keys: string[]): Promise<{ ok: boolean; output?: string; error?: string }> {
     return this.request<{ ok: boolean; output?: string; error?: string }>(
       `/api/herdr/agents/${encodeURIComponent(target)}/keys`,
       {
@@ -511,7 +506,14 @@ export class PocketDeckApi {
   getFileContent(
     cwd: string,
     rel: string,
-  ): Promise<{ path: string; mimeType: string; isBinary: boolean; sizeBytes: number; content?: string; rawUrl: string }> {
+  ): Promise<{
+    path: string;
+    mimeType: string;
+    isBinary: boolean;
+    sizeBytes: number;
+    content?: string;
+    rawUrl: string;
+  }> {
     const qs = new URLSearchParams({ cwd, rel });
     return this.request(`/api/files/content?${qs.toString()}`);
   }
@@ -561,15 +563,20 @@ export class PocketDeckApi {
   }
 
   async getNotifyConfig(): Promise<NotifyConfig> {
-    const res = await this.request<{ notify?: NotifyConfig; config?: NotifyConfig } & Partial<NotifyConfig>>('/api/notify');
+    const res = await this.request<{ notify?: NotifyConfig; config?: NotifyConfig } & Partial<NotifyConfig>>(
+      '/api/notify',
+    );
     return (res.notify ?? res.config ?? res) as NotifyConfig;
   }
 
   async updateNotifyConfig(config: NotifyConfig): Promise<NotifyConfig> {
-    const res = await this.request<{ notify?: NotifyConfig; config?: NotifyConfig } & Partial<NotifyConfig>>('/api/notify', {
-      method: 'PUT',
-      body: JSON.stringify(config),
-    });
+    const res = await this.request<{ notify?: NotifyConfig; config?: NotifyConfig } & Partial<NotifyConfig>>(
+      '/api/notify',
+      {
+        method: 'PUT',
+        body: JSON.stringify(config),
+      },
+    );
     return (res.notify ?? res.config ?? res) as NotifyConfig;
   }
 

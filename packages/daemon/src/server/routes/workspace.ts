@@ -72,7 +72,8 @@ export const handleWorkspaceRoutes: ApiRouteHandler = async (req, res, reqUrl, m
       'Content-Length': raw.sizeBytes,
       'Cache-Control': 'private, max-age=60',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+      'Content-Security-Policy':
+        "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
       'Content-Disposition': `inline; filename="${asciiFallbackName}"; filename*=UTF-8''${encodeURIComponent(raw.filename)}`,
     });
     const stream = fs.createReadStream(raw.fullPath);
@@ -178,10 +179,7 @@ export const handleWorkspaceRoutes: ApiRouteHandler = async (req, res, reqUrl, m
     const snippet = config.snippets.find((s) => s.id === id);
     if (!snippet) throw new HttpError(`Snippet not found: ${id}`, 404);
     const body = await readJsonBody<{ cwd?: string }>(req);
-    const cwd = resolveWorkspaceCwd(
-      body.cwd?.trim() || snippet.cwd || config.defaultCwd,
-      config.allowedRoot,
-    );
+    const cwd = resolveWorkspaceCwd(body.cwd?.trim() || snippet.cwd || config.defaultCwd, config.allowedRoot);
     const startedAt = Date.now();
     const shell = process.env.SHELL || '/bin/bash';
     let result: SnippetRunResult;

@@ -24,6 +24,7 @@ import { createStaticHandler, resolveWebDistDir } from './server/static.js';
 import { createWebSocketSubsystem } from './server/ws.js';
 import { SessionStore } from './store.js';
 import { UsageAnalyticsService } from './usage.js';
+import { DAEMON_VERSION } from './version.js';
 
 export { AuthRateLimiter, HttpError, buildPairingInfo, isLoopbackAddress, resolveClientIp };
 
@@ -91,18 +92,14 @@ export function createPocketDeckServer(
     notifyAll: (payload) => dispatchNotification(config.notify, payload),
   };
 
-  async function handleApiRequest(
-    req: IncomingMessage,
-    res: ServerResponse,
-    reqUrl: URL,
-  ): Promise<void> {
+  async function handleApiRequest(req: IncomingMessage, res: ServerResponse, reqUrl: URL): Promise<void> {
     const method = (req.method || 'GET').toUpperCase();
     const pathname = reqUrl.pathname;
 
     if (method === 'GET' && pathname === '/api/health') {
       sendJson(res, 200, {
         ok: true,
-        version: '0.1.0',
+        version: DAEMON_VERSION,
         hostname: os.hostname(),
         ...(config.nodeName?.trim() ? { alias: config.nodeName.trim() } : {}),
       });

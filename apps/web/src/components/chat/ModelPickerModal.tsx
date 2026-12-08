@@ -80,9 +80,7 @@ export function ModelPickerModal({
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[13.5px] font-semibold text-[var(--primary)]">
-                      {preset.label}
-                    </span>
+                    <span className="text-[13.5px] font-semibold text-[var(--primary)]">{preset.label}</span>
                     {preset.tier && (
                       <span
                         className="rounded-full px-1.5 py-0.5 font-mono text-[10px] font-medium"
@@ -110,9 +108,7 @@ export function ModelPickerModal({
                       </span>
                     ) : null}
                   </div>
-                  <div className="mt-0.5 text-[11.5px] text-[var(--secondary)]">
-                    {preset.description}
-                  </div>
+                  <div className="mt-0.5 text-[11.5px] text-[var(--secondary)]">{preset.description}</div>
                 </div>
                 {busy ? (
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />

@@ -28,9 +28,7 @@ function normalizeStatus(raw: unknown): HerdrAgentStatus {
 }
 
 function asRecord(val: unknown): Record<string, unknown> | null {
-  return val && typeof val === 'object' && !Array.isArray(val)
-    ? (val as Record<string, unknown>)
-    : null;
+  return val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : null;
 }
 
 function asString(val: unknown): string | undefined {
@@ -136,13 +134,12 @@ export function parseHerdrSnapshotPayload(raw: unknown): {
       agents.push({
         paneId: asString(a.pane_id) || asString(a.paneId) || '',
         workspaceId,
-        workspaceLabel: workspaceLabels.get(workspaceId) || asString(a.workspace_label) || asString(a.workspaceLabel),
+        workspaceLabel:
+          workspaceLabels.get(workspaceId) || asString(a.workspace_label) || asString(a.workspaceLabel),
         tabId: asString(a.tab_id) || asString(a.tabId) || '',
         terminalId: asString(a.terminal_id) || asString(a.terminalId),
         terminalTitle:
-          asString(a.terminal_title_stripped) ||
-          asString(a.terminal_title) ||
-          asString(a.terminalTitle),
+          asString(a.terminal_title_stripped) || asString(a.terminal_title) || asString(a.terminalTitle),
         agent: asString(a.agent) || 'unknown',
         agentName: asString(a.agent_name) || asString(a.agentName),
         agentStatus: normalizeStatus(a.agent_status ?? a.agentStatus),
@@ -168,7 +165,8 @@ export function parseHerdrSnapshotPayload(raw: unknown): {
       panes.push({
         paneId: asString(p.pane_id) || asString(p.paneId) || '',
         workspaceId,
-        workspaceLabel: workspaceLabels.get(workspaceId) || asString(p.workspace_label) || asString(p.workspaceLabel),
+        workspaceLabel:
+          workspaceLabels.get(workspaceId) || asString(p.workspace_label) || asString(p.workspaceLabel),
         tabId: asString(p.tab_id) || asString(p.tabId) || '',
         terminalId: asString(p.terminal_id) || asString(p.terminalId),
         cwd: asString(p.foreground_cwd) || asString(p.cwd) || '',
@@ -176,9 +174,7 @@ export function parseHerdrSnapshotPayload(raw: unknown): {
         agent: asString(p.agent),
         agentStatus: normalizeStatus(p.agent_status ?? p.agentStatus),
         terminalTitle:
-          asString(p.terminal_title_stripped) ||
-          asString(p.terminal_title) ||
-          asString(p.terminalTitle),
+          asString(p.terminal_title_stripped) || asString(p.terminal_title) || asString(p.terminalTitle),
         nativeSessionId:
           (sessionRec ? asString(sessionRec.value) : undefined) ||
           asString(p.native_session_id) ||
@@ -249,7 +245,13 @@ async function fetchHerdrStatusUncached(): Promise<HerdrStatus> {
   if (sessionsRes.ok && sessionsRes.stdout) {
     try {
       const sj = JSON.parse(sessionsRes.stdout) as {
-        sessions?: Array<{ name?: string; status?: string; running?: boolean; socket_path?: string; socket?: string }>;
+        sessions?: Array<{
+          name?: string;
+          status?: string;
+          running?: boolean;
+          socket_path?: string;
+          socket?: string;
+        }>;
       };
       for (const s of sj.sessions ?? []) {
         if (!s.name) continue;
@@ -257,7 +259,7 @@ async function fetchHerdrStatusUncached(): Promise<HerdrStatus> {
         if (isRunning) running = true;
         sessions.push({
           name: s.name,
-          status: isRunning ? 'running' : (s.status || 'stopped'),
+          status: isRunning ? 'running' : s.status || 'stopped',
           socket: s.socket_path || s.socket,
         });
       }
@@ -525,9 +527,7 @@ function sanitizeHerdrAgentName(raw: string | undefined, kind: string): string {
   return `pd_${kind}_${suffix}`.slice(0, 32);
 }
 
-export async function spawnHerdrAgent(
-  req: SpawnHerdrAgentRequest,
-): Promise<SpawnHerdrAgentResponse> {
+export async function spawnHerdrAgent(req: SpawnHerdrAgentRequest): Promise<SpawnHerdrAgentResponse> {
   if (!VALID_HERDR_KINDS.has(req.kind)) {
     return { ok: false, error: `Unsupported Herdr agent kind: ${req.kind}` };
   }
@@ -627,9 +627,7 @@ export async function spawnHerdrShell(
   }
 }
 
-export async function closeHerdrPane(
-  paneId: string,
-): Promise<{ ok: boolean; error?: string }> {
+export async function closeHerdrPane(paneId: string): Promise<{ ok: boolean; error?: string }> {
   const safePane = validateTarget(paneId);
   if (!safePane) {
     return { ok: false, error: 'Invalid pane ID' };
@@ -707,9 +705,12 @@ export function startHerdrWatcher(
   };
 
   void poll();
-  const timer = setInterval(() => {
-    void poll();
-  }, Math.max(25, intervalMs));
+  const timer = setInterval(
+    () => {
+      void poll();
+    },
+    Math.max(25, intervalMs),
+  );
   timer.unref?.();
 
   return () => {

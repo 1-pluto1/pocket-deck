@@ -118,10 +118,7 @@ async function checkCommand(bin: string, args: string[]): Promise<{ ok: boolean;
   }
 }
 
-async function printPairingBanner(
-  config: ReturnType<typeof loadConfig>,
-  port: number,
-): Promise<void> {
+async function printPairingBanner(config: ReturnType<typeof loadConfig>, port: number): Promise<void> {
   const pairing = await buildPairingInfo(config, port);
   const terminalQr = await QRCode.toString(pairing.pairingUri, {
     type: 'terminal',
@@ -130,7 +127,9 @@ async function printPairingBanner(
 
   console.log('');
   console.log('=== PocketDeck Daemon ===');
-  console.log(`Alias / Host:      ${pairing.alias ? `${pairing.alias} (${pairing.hostname})` : pairing.hostname}`);
+  console.log(
+    `Alias / Host:      ${pairing.alias ? `${pairing.alias} (${pairing.hostname})` : pairing.hostname}`,
+  );
   console.log(`Local URL:         ${pairing.localUrl}`);
   console.log(`Tailscale IP URL:  ${pairing.tailscaleIpUrl ?? '(unavailable)'}`);
   console.log(`Tailscale DNS URL: ${pairing.tailscaleDnsUrl ?? '(unavailable)'}`);
@@ -165,10 +164,16 @@ async function runDoctor(flags: CliFlags): Promise<void> {
   console.log(`Data Dir:     ${config.dataDir}`);
   console.log(`Default CWD:  ${config.defaultCwd}`);
   console.log(`Allowed Root: ${config.allowedRoot}`);
-  console.log(`Web UI Dist:  ${webDist ? `OK (${webDist})` : 'MISSING (run pnpm --filter @pocket-deck/web build)'}`);
-  console.log(`python3 PTY:  ${pyCheck.ok ? `OK (${pyCheck.version})` : 'MISSING (required for PTY bridge)'}`);
+  console.log(
+    `Web UI Dist:  ${webDist ? `OK (${webDist})` : 'MISSING (run pnpm --filter @pocket-deck/web build)'}`,
+  );
+  console.log(
+    `python3 PTY:  ${pyCheck.ok ? `OK (${pyCheck.version})` : 'MISSING (required for PTY bridge)'}`,
+  );
   console.log(`git:          ${gitCheck.ok ? `OK (${gitCheck.version})` : 'MISSING'}`);
-  console.log(`tmux:         ${tmuxCheck.ok ? `OK (${tmuxCheck.version}, ${info.system.tmuxSessions.length} sessions)` : 'MISSING (terminal falls back to shell)'}`);
+  console.log(
+    `tmux:         ${tmuxCheck.ok ? `OK (${tmuxCheck.version}, ${info.system.tmuxSessions.length} sessions)` : 'MISSING (terminal falls back to shell)'}`,
+  );
   console.log('');
   console.log('Agent Engines:');
   for (const eng of info.engines) {
@@ -183,7 +188,9 @@ async function runDoctor(flags: CliFlags): Promise<void> {
   console.log(
     `Tailscale:    ${info.tailscale.available ? (info.tailscale.online ? `ONLINE (${info.tailscale.selfIp || 'no-ip'} / ${info.tailscale.dnsName || 'no-dns'}, ${info.tailscale.peers.length} peers)` : 'OFFLINE') : 'NOT INSTALLED'}`,
   );
-  console.log(`SSH Hosts:    ${info.sshHosts.length > 0 ? info.sshHosts.map((h) => h.alias).join(', ') : '(none found in ~/.ssh/config)'}`);
+  console.log(
+    `SSH Hosts:    ${info.sshHosts.length > 0 ? info.sshHosts.map((h) => h.alias).join(', ') : '(none found in ~/.ssh/config)'}`,
+  );
 
   const channels: string[] = [];
   if (config.notify.ntfyUrl && config.notify.ntfyTopic) channels.push('ntfy');

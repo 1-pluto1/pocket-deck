@@ -1,12 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import os from 'node:os';
 import zlib from 'node:zlib';
-import type {
-  ChatWsServerMsg,
-  PairingInfo,
-  ServerInfo,
-  TerminalServerMsg,
-} from '@pocket-deck/shared';
+import type { ChatWsServerMsg, PairingInfo, ServerInfo, TerminalServerMsg } from '@pocket-deck/shared';
 import QRCode from 'qrcode';
 import { WebSocket } from 'ws';
 import type { DaemonConfig } from '../config.js';
@@ -52,12 +47,8 @@ export async function buildPairingInfo(
   const info = existingInfo ?? (await getServerInfo(config.defaultCwd, config.allowedRoot, config.nodeName));
   const lanIp = getLanIpv4();
   const localUrl = `http://${lanIp || '127.0.0.1'}:${port}`;
-  const tailscaleIpUrl = info.tailscale.selfIp
-    ? `http://${info.tailscale.selfIp}:${port}`
-    : undefined;
-  const tailscaleDnsUrl = info.tailscale.dnsName
-    ? `http://${info.tailscale.dnsName}:${port}`
-    : undefined;
+  const tailscaleIpUrl = info.tailscale.selfIp ? `http://${info.tailscale.selfIp}:${port}` : undefined;
+  const tailscaleDnsUrl = info.tailscale.dnsName ? `http://${info.tailscale.dnsName}:${port}` : undefined;
 
   const preferredUrl = tailscaleIpUrl || tailscaleDnsUrl || localUrl;
   const effectiveName = config.nodeName?.trim() || info.alias || info.hostname;

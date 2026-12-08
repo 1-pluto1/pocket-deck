@@ -53,10 +53,7 @@ function escapeHtmlInline(text: string): string {
 }
 
 function wrapCodeFence(content: string): string {
-  const longestRun = Math.max(
-    2,
-    ...Array.from(content.matchAll(/`+/g), (m) => m[0].length),
-  );
+  const longestRun = Math.max(2, ...Array.from(content.matchAll(/`+/g), (m) => m[0].length));
   const fence = '`'.repeat(longestRun + 1);
   return `${fence}\n${content}\n${fence}`;
 }
@@ -64,10 +61,7 @@ function wrapCodeFence(content: string): string {
 /**
  * Serialize a PocketDeck conversation timeline into clean GitHub-Flavored Markdown.
  */
-export function formatTimelineAsMarkdown(
-  items: TimelineItem[],
-  meta: TranscriptExportMeta,
-): string {
+export function formatTimelineAsMarkdown(items: TimelineItem[], meta: TranscriptExportMeta): string {
   const exportedAt = meta.exportedAt ?? new Date().toISOString();
   const lines: string[] = [`# ${meta.title.trim() || 'PocketDeck Transcript'}`, ''];
 
@@ -144,12 +138,12 @@ export function formatTimelineAsMarkdown(
 
     const footerParts: string[] = [];
     if (item.durationMs !== undefined) {
-      footerParts.push(item.durationMs < 1000 ? `${item.durationMs}ms` : `${(item.durationMs / 1000).toFixed(1)}s`);
+      footerParts.push(
+        item.durationMs < 1000 ? `${item.durationMs}ms` : `${(item.durationMs / 1000).toFixed(1)}s`,
+      );
     }
     if (item.usage?.inputTokens !== undefined || item.usage?.outputTokens !== undefined) {
-      footerParts.push(
-        `tokens: ${item.usage.inputTokens ?? 0} in / ${item.usage.outputTokens ?? 0} out`,
-      );
+      footerParts.push(`tokens: ${item.usage.inputTokens ?? 0} in / ${item.usage.outputTokens ?? 0} out`);
     }
     if (item.usage?.costUsd !== undefined) {
       footerParts.push(`$${item.usage.costUsd.toFixed(4)}`);

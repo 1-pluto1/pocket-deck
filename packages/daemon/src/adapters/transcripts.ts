@@ -3,11 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AgentEngine, ChatEvent, ChatEventPayload, NativeSessionEntry } from '@pocket-deck/shared';
 import { isPathWithinRoot } from '../config.js';
-import {
-  cleanTruncationMarkers,
-  hasAgyTruncationMarker,
-  trimIncompleteUtf8Tail,
-} from '../text-clean.js';
+import { cleanTruncationMarkers, hasAgyTruncationMarker, trimIncompleteUtf8Tail } from '../text-clean.js';
 
 export interface NativeTranscriptRoots {
   geminiDir?: string;
@@ -23,9 +19,7 @@ function isSafeNativeSessionId(id: string): boolean {
 }
 
 function asRecord(val: unknown): Record<string, unknown> | null {
-  return val && typeof val === 'object' && !Array.isArray(val)
-    ? (val as Record<string, unknown>)
-    : null;
+  return val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : null;
 }
 
 function asString(val: unknown): string | undefined {
@@ -188,7 +182,11 @@ interface CandidateTranscript {
   mtimeMs: number;
 }
 
-function inspectAgyMetadata(filePath: string, fallbackSessionId: string, mtimeMs: number): (NativeSessionEntry & { mtimeMs: number }) | null {
+function inspectAgyMetadata(
+  filePath: string,
+  fallbackSessionId: string,
+  mtimeMs: number,
+): (NativeSessionEntry & { mtimeMs: number }) | null {
   let content: string;
   try {
     content = readBoundedPrefix(filePath);
@@ -211,7 +209,11 @@ function inspectAgyMetadata(filePath: string, fallbackSessionId: string, mtimeMs
     }
     if (!d) continue;
 
-    const sid = asString(d.conversation_id) || asString(d.conversationId) || asString(d.session_id) || asString(d.sessionId);
+    const sid =
+      asString(d.conversation_id) ||
+      asString(d.conversationId) ||
+      asString(d.session_id) ||
+      asString(d.sessionId);
     if (sid) nativeSessionId = sid;
 
     if (!cwd && asString(d.cwd)) {
@@ -222,7 +224,10 @@ function inspectAgyMetadata(filePath: string, fallbackSessionId: string, mtimeMs
     if (type === 'USER_INPUT' || type === 'user') {
       messageCount += 1;
       if (!title) {
-        const raw = type === 'USER_INPUT' ? unwrapAgyUserInput(asString(d.content) ?? '') : extractTextFromBlocks(asRecord(d.message)?.content ?? d.content);
+        const raw =
+          type === 'USER_INPUT'
+            ? unwrapAgyUserInput(asString(d.content) ?? '')
+            : extractTextFromBlocks(asRecord(d.message)?.content ?? d.content);
         title = cleanSnippet(raw);
       }
     } else if (type === 'PLANNER_RESPONSE' || type === 'assistant') {
@@ -246,7 +251,11 @@ function inspectAgyMetadata(filePath: string, fallbackSessionId: string, mtimeMs
   };
 }
 
-function inspectClaudeMetadata(filePath: string, fallbackSessionId: string, mtimeMs: number): (NativeSessionEntry & { mtimeMs: number }) | null {
+function inspectClaudeMetadata(
+  filePath: string,
+  fallbackSessionId: string,
+  mtimeMs: number,
+): (NativeSessionEntry & { mtimeMs: number }) | null {
   let content: string;
   try {
     content = readBoundedPrefix(filePath);
@@ -318,7 +327,11 @@ function extractCodexUuidFromName(filePath: string): string {
   return uuidMatch?.[1] ?? base;
 }
 
-function inspectCodexMetadata(filePath: string, fallbackSessionId: string, mtimeMs: number): (NativeSessionEntry & { mtimeMs: number }) | null {
+function inspectCodexMetadata(
+  filePath: string,
+  fallbackSessionId: string,
+  mtimeMs: number,
+): (NativeSessionEntry & { mtimeMs: number }) | null {
   let content: string;
   try {
     content = readBoundedPrefix(filePath);
@@ -385,7 +398,8 @@ function inspectCodexMetadata(filePath: string, fallbackSessionId: string, mtime
     }
   }
 
-  const messageCount = (responseMessageCount > 0 ? responseMessageCount : eventMessageCount) + execMessageCount;
+  const messageCount =
+    (responseMessageCount > 0 ? responseMessageCount : eventMessageCount) + execMessageCount;
 
   if (messageCount === 0 && !title) {
     return null;
@@ -644,7 +658,11 @@ function hydrateAgyRecordsFromFull(
       const line = fullLines[idx];
       if (!line || !line.trim()) continue;
       // Fast pre-filter: only parse lines that are either USER_INPUT or PLANNER_RESPONSE
-      if (!wantedLineIndices.has(idx) && !line.includes('"PLANNER_RESPONSE"') && !line.includes('"USER_INPUT"')) {
+      if (
+        !wantedLineIndices.has(idx) &&
+        !line.includes('"PLANNER_RESPONSE"') &&
+        !line.includes('"USER_INPUT"')
+      ) {
         continue;
       }
       let parsed: Record<string, unknown> | null = null;
@@ -766,7 +784,10 @@ export async function readNativeTranscriptEvents(
 
     const hydrated = fullPath
       ? hydrateAgyRecordsFromFull(fullPath, wantedStepIndices, wantedLineIndices)
-      : { byStep: new Map<number, Record<string, unknown>>(), byLine: new Map<number, Record<string, unknown>>() };
+      : {
+          byStep: new Map<number, Record<string, unknown>>(),
+          byLine: new Map<number, Record<string, unknown>>(),
+        };
 
     const pendingTools: { toolId: string; toolName: string }[] = [];
     for (const { lineIdx, record } of parsedEntries) {
@@ -987,7 +1008,10 @@ export async function readNativeTranscriptEvents(
           }
         } else if (pType === 'reasoning') {
           const summary = Array.isArray(payload.summary)
-            ? payload.summary.map((s) => stringifyAny(s)).filter(Boolean).join('\n')
+            ? payload.summary
+                .map((s) => stringifyAny(s))
+                .filter(Boolean)
+                .join('\n')
             : (asString(payload.text) ?? '');
           if (summary) {
             push(ts, { type: 'thinking_delta', turnId: currentTurnId(), text: summary });
@@ -1045,7 +1069,13 @@ export async function readNativeTranscriptEvents(
           const text = asString(item.text) ?? '';
           if (text) push(ts, { type: 'thinking_delta', turnId: currentTurnId(), text });
         } else if (iType === 'command_execution') {
-          push(ts, { type: 'tool_start', turnId: currentTurnId(), toolId: itemId, toolName: 'shell', input: asString(item.command) || '' });
+          push(ts, {
+            type: 'tool_start',
+            turnId: currentTurnId(),
+            toolId: itemId,
+            toolName: 'shell',
+            input: asString(item.command) || '',
+          });
           push(ts, {
             type: 'tool_result',
             turnId: currentTurnId(),
@@ -1134,7 +1164,12 @@ export function peekNativeTranscriptSummary(
     return {};
   }
 
-  if (cached && cached.filePath === filePath && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+  if (
+    cached &&
+    cached.filePath === filePath &&
+    cached.size === stat.size &&
+    cached.mtimeMs === stat.mtimeMs
+  ) {
     return cached.result;
   }
 
@@ -1256,7 +1291,8 @@ export function peekNativeTranscriptSummary(
     }
   }
 
-  const rawPreview = lastAssistantText || (lastThinkingText ? `思考：${lastThinkingText}` : '') || lastUserText;
+  const rawPreview =
+    lastAssistantText || (lastThinkingText ? `思考：${lastThinkingText}` : '') || lastUserText;
   const cleanedPreview = cleanTruncationMarkers(rawPreview, 'strip')
     .replace(/```[\s\S]*?```/g, '[代码]')
     .replace(/[#>*_`]/g, ' ');

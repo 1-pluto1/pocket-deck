@@ -3,12 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type {
-  AttachmentRef,
-  FileEntry,
-  GitFileStatus,
-  GitStatusResponse,
-} from '@pocket-deck/shared';
+import type { AttachmentRef, FileEntry, GitFileStatus, GitStatusResponse } from '@pocket-deck/shared';
 import { isPathWithinRoot } from './config.js';
 import { trimIncompleteUtf8Tail } from './text-clean.js';
 
@@ -245,10 +240,7 @@ function parseNumstatMap(output: string): Map<string, { additions: number; delet
   return map;
 }
 
-export async function getGitStatus(
-  cwd: string,
-  allowedRoot: string,
-): Promise<GitStatusResponse> {
+export async function getGitStatus(cwd: string, allowedRoot: string): Promise<GitStatusResponse> {
   const resolvedCwd = resolveWorkspaceCwd(cwd, allowedRoot);
   const insideRes = await execGit(resolvedCwd, ['rev-parse', '--is-inside-work-tree']);
   if (!insideRes.ok || insideRes.stdout.trim() !== 'true') {
@@ -266,9 +258,8 @@ export async function getGitStatus(
     execGit(resolvedCwd, ['diff', '--cached', '--numstat', '--no-renames', '-z']),
   ]);
 
-  const repoRoot = toplevelRes.ok && toplevelRes.stdout.trim()
-    ? path.resolve(toplevelRes.stdout.trim())
-    : resolvedCwd;
+  const repoRoot =
+    toplevelRes.ok && toplevelRes.stdout.trim() ? path.resolve(toplevelRes.stdout.trim()) : resolvedCwd;
 
   const numstats = new Map<string, { additions: number; deletions: number }>();
   for (const res of [unstagedStatRes, stagedStatRes]) {
@@ -311,9 +302,7 @@ export async function getGitStatus(
     }
 
     const displayPath =
-      repoRoot === resolvedCwd
-        ? rawPath
-        : path.relative(resolvedCwd, absFile).replace(/\\/g, '/');
+      repoRoot === resolvedCwd ? rawPath : path.relative(resolvedCwd, absFile).replace(/\\/g, '/');
 
     const xy = `${x}${y}`;
     const staged = x !== ' ' && x !== '?';
@@ -438,12 +427,7 @@ export async function getGitDiff(
       if (block) sections.push(block);
     }
   } else {
-    const untrackedRes = await execGit(resolvedCwd, [
-      'ls-files',
-      '--others',
-      '--exclude-standard',
-      '-z',
-    ]);
+    const untrackedRes = await execGit(resolvedCwd, ['ls-files', '--others', '--exclude-standard', '-z']);
     if (untrackedRes.ok && untrackedRes.stdout) {
       let remaining = MAX_TOTAL_UNTRACKED_DIFF_BYTES;
       const files = untrackedRes.stdout.split('\0').filter(Boolean).slice(0, 30);
@@ -473,12 +457,7 @@ export async function listDirectory(
   allowedRoot: string,
   rel = '',
 ): Promise<{ cwd: string; rel: string; entries: FileEntry[] }> {
-  const { resolvedCwd, target, normalizedRel } = resolveWorkspaceTarget(
-    cwd,
-    allowedRoot,
-    rel || '.',
-    true,
-  );
+  const { resolvedCwd, target, normalizedRel } = resolveWorkspaceTarget(cwd, allowedRoot, rel || '.', true);
 
   let dirStat: fs.Stats;
   try {
@@ -641,9 +620,7 @@ export async function resolveRawFile(
 
 function sanitizeUploadFilename(rawName: string): string {
   const base = path.basename(rawName.replace(/\0/g, '').trim() || 'upload.bin');
-  const sanitized = base
-    .replace(/[^a-zA-Z0-9._-]/g, '_')
-    .replace(/^\.+/, '');
+  const sanitized = base.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '');
   if (!sanitized || sanitized === '.' || sanitized === '..') {
     return 'upload.bin';
   }

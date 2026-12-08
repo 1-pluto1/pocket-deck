@@ -85,7 +85,10 @@ function findUnescapedToken(str: string, token: string, fromIndex = 0): number {
 
 function stripLatexTextGroups(expr: string): string {
   return expr
-    .replace(/\\(?:text|mathrm|mathbf|mathit|mathsf|mathtt|operatorname|mbox|hbox|substack)\s*\{[^{}]*\}/g, ' ')
+    .replace(
+      /\\(?:text|mathrm|mathbf|mathit|mathsf|mathtt|operatorname|mbox|hbox|substack)\s*\{[^{}]*\}/g,
+      ' ',
+    )
     .replace(/[_^]\{[^{}]*\}/g, ' ');
 }
 
@@ -452,9 +455,7 @@ function formatChipListLine(raw: string): string | null {
 
   if (!isValid) return null;
 
-  const prefixHtml = prefixRaw
-    ? `<span class="pd-chip-prefix">${formatInline(prefixRaw)}</span>`
-    : '';
+  const prefixHtml = prefixRaw ? `<span class="pd-chip-prefix">${formatInline(prefixRaw)}</span>` : '';
   return `<span class="pd-chip-line">${prefixHtml}<span class="pd-chip-row">${chipHtmls.join('')}</span></span>`;
 }
 
@@ -719,7 +720,10 @@ function renderMarkdownBlocks(
         .map(
           (row) =>
             `<tr>${headers
-              .map((_h, idx) => `<td${alignAttr(idx)}><div class="pd-cell">${formatInline(row[idx] ?? '')}</div></td>`)
+              .map(
+                (_h, idx) =>
+                  `<td${alignAttr(idx)}><div class="pd-cell">${formatInline(row[idx] ?? '')}</div></td>`,
+              )
               .join('')}</tr>`,
         )
         .join('')}</tbody>`;
@@ -828,9 +832,8 @@ function renderMarkdownBlocks(
         items.push(item);
       }
 
-      const startNum = listKind === 'ol' && items[0]?.num !== null && items[0]?.num !== undefined
-        ? items[0].num
-        : 1;
+      const startNum =
+        listKind === 'ol' && items[0]?.num !== null && items[0]?.num !== undefined ? items[0].num : 1;
       let expectedNum = startNum;
 
       const renderedItems = items.map((it) => {
@@ -896,11 +899,14 @@ export function renderMarkdownToHtml(markdown: string): string {
 
   // First extract fenced code blocks so inner text is never interpreted as markdown
   const codeBlocks: string[] = [];
-  let text = normalized.replace(/```([a-zA-Z0-9_.+-]*)[ \t]*\n([\s\S]*?)```/g, (_m, lang: string, body: string) => {
-    const idx = codeBlocks.length;
-    codeBlocks.push(renderCodeBlock(lang, body));
-    return `\n\u0000CODE_BLOCK_${idx}\u0000\n`;
-  });
+  let text = normalized.replace(
+    /```([a-zA-Z0-9_.+-]*)[ \t]*\n([\s\S]*?)```/g,
+    (_m, lang: string, body: string) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push(renderCodeBlock(lang, body));
+      return `\n\u0000CODE_BLOCK_${idx}\u0000\n`;
+    },
+  );
 
   // Handle unclosed trailing fence during live streaming
   const unclosedMatch = text.match(/```([a-zA-Z0-9_.+-]*)[ \t]*\n([\s\S]*)$/);

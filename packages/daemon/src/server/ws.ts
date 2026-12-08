@@ -161,7 +161,10 @@ export function createWebSocketSubsystem(deps: {
       if (msg.type === 'attach') {
         detachPty();
         if (activePtys.size + pendingPtySpawns >= MAX_ACTIVE_PTYS) {
-          wsSend(ws, { type: 'error', message: `Too many active terminal sessions (limit: ${MAX_ACTIVE_PTYS})` });
+          wsSend(ws, {
+            type: 'error',
+            message: `Too many active terminal sessions (limit: ${MAX_ACTIVE_PTYS})`,
+          });
           return;
         }
         const myGen = attachGen;

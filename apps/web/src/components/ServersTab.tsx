@@ -26,11 +26,8 @@ import type {
   ServerProfile,
 } from '@pocket-deck/shared';
 import { useAndroidBack } from '../lib/android-bridge';
-import { PocketDeckApi, probeHealth } from '../lib/api';
-import {
-  ensureLocalNotificationPermission,
-  getLocalNotificationStatus,
-} from '../lib/notifications';
+import { type PocketDeckApi, probeHealth } from '../lib/api';
+import { ensureLocalNotificationPermission, getLocalNotificationStatus } from '../lib/notifications';
 import {
   getServerDisplayName,
   isMachineIpLike,
@@ -191,10 +188,7 @@ export function ServersTab({
   const activeDisplayName = getServerDisplayName(activeServer, serverInfo?.alias);
   const activeNeedsAlias = isMachineIpLike(activeServer.name) && !serverInfo?.alias;
 
-  const gpuHostCandidates = useMemo(
-    () => getGpuHostCandidates(serverInfo?.sshHosts),
-    [serverInfo?.sshHosts],
-  );
+  const gpuHostCandidates = useMemo(() => getGpuHostCandidates(serverInfo?.sshHosts), [serverInfo?.sshHosts]);
 
   const gpuTargetOptions = useMemo(() => {
     const opts: { id: string; label: string; kind: 'local' | 'ssh'; sshAlias?: string }[] = [];
@@ -379,17 +373,18 @@ export function ServersTab({
     setOpenSection((cur) => (cur === key ? 'none' : key));
   };
 
-  const selectedGpuOption = gpuTargetOptions.find((o) => o.id === selectedGpuTarget) ?? gpuTargetOptions[0] ?? null;
+  const selectedGpuOption =
+    gpuTargetOptions.find((o) => o.id === selectedGpuTarget) ?? gpuTargetOptions[0] ?? null;
   const selectedRemoteGpu =
     selectedGpuOption?.kind === 'ssh' && selectedGpuOption.sshAlias
       ? remoteGpuMap[selectedGpuOption.sshAlias]
       : undefined;
   const displayedGpus =
-    selectedGpuOption?.kind === 'local'
-      ? (sys?.gpus ?? [])
-      : (selectedRemoteGpu?.gpus ?? []);
+    selectedGpuOption?.kind === 'local' ? (sys?.gpus ?? []) : (selectedRemoteGpu?.gpus ?? []);
   const isSelectedGpuLoading =
-    selectedGpuOption?.kind === 'ssh' && Boolean(selectedGpuOption.sshAlias) && remoteGpuLoading === selectedGpuOption.sshAlias;
+    selectedGpuOption?.kind === 'ssh' &&
+    Boolean(selectedGpuOption.sshAlias) &&
+    remoteGpuLoading === selectedGpuOption.sshAlias;
 
   const formatNodeMeta = (srv: ServerProfile, health?: { ok: boolean; latencyMs?: number }): string => {
     const parts: string[] = [];
@@ -436,7 +431,11 @@ export function ServersTab({
                 disabled={pairingLoading}
                 className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--entry)] px-2.5 text-xs text-[var(--content)]"
               >
-                {pairingLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                {pairingLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <QrCode className="h-3.5 w-3.5 text-[var(--accent)]" />
+                )}
                 <span>配对码</span>
               </button>
               <button
@@ -627,7 +626,10 @@ export function ServersTab({
                   {sys.loadAvg[0].toFixed(2)}
                 </div>
                 <div className="font-mono text-[10px] text-[var(--secondary)]">
-                  {sys.loadAvg.slice(1).map((v) => v.toFixed(1)).join(' / ')}
+                  {sys.loadAvg
+                    .slice(1)
+                    .map((v) => v.toFixed(1))
+                    .join(' / ')}
                 </div>
               </div>
               <div>
@@ -729,9 +731,7 @@ export function ServersTab({
                   {displayedGpus.map((gpu) => {
                     const vramPct =
                       gpu.memTotalMiB > 0 ? Math.round((gpu.memUsedMiB / gpu.memTotalMiB) * 100) : 0;
-                    const shortModel = gpu.name
-                      .replace(/^NVIDIA\s+/i, '')
-                      .replace(/^GeForce\s+/i, '');
+                    const shortModel = gpu.name.replace(/^NVIDIA\s+/i, '').replace(/^GeForce\s+/i, '');
                     return (
                       <div key={gpu.index} className="pd-surface rounded-xl p-2.5">
                         <div className="flex items-center justify-between font-mono text-[11px]">

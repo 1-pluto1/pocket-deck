@@ -200,8 +200,7 @@ export function buildDailyDates(range: UsageRange, todayYmd: string, minDate: st
   }
   if (minDate && DATE_RE.test(minDate) && minDate <= todayYmd) {
     const span = diffDays(minDate, todayYmd) + 1;
-    const start =
-      span > 90 ? addDays(todayYmd, -89) : span < 14 ? addDays(todayYmd, -13) : minDate;
+    const start = span > 90 ? addDays(todayYmd, -89) : span < 14 ? addDays(todayYmd, -13) : minDate;
     return dateSpan(start, todayYmd);
   }
   return dateSpan(addDays(todayYmd, -29), todayYmd);
@@ -232,15 +231,11 @@ export function filterUsageRows(
   filters: { harness?: string | null; model?: string | null; range?: UsageRange; todayYmd?: string },
 ): UsageRow[] {
   const ranged =
-    filters.range && filters.todayYmd
-      ? filterRowsByRange(rows, filters.range, filters.todayYmd)
-      : rows;
+    filters.range && filters.todayYmd ? filterRowsByRange(rows, filters.range, filters.todayYmd) : rows;
   const harness = filters.harness?.trim() || null;
   const model = filters.model?.trim() || null;
   if (!harness && !model) return ranged;
-  return ranged.filter(
-    (r) => (!harness || r.harness === harness) && (!model || r.model === model),
-  );
+  return ranged.filter((r) => (!harness || r.harness === harness) && (!model || r.model === model));
 }
 
 /**
@@ -620,9 +615,7 @@ export function buildModelLeaderboard(
   if (includeSpeedOnly || usageBuckets.length === 0) {
     for (const s of speedModels) {
       if (harnessFilter) {
-        const hasMatch = s.harnesses.some(
-          (h) => h.harness.toLowerCase() === harnessFilter.toLowerCase(),
-        );
+        const hasMatch = s.harnesses.some((h) => h.harness.toLowerCase() === harnessFilter.toLowerCase());
         if (!hasMatch) continue;
       }
       allModelNames.add(s.model);
@@ -638,14 +631,14 @@ export function buildModelLeaderboard(
         ? speed.harnesses.find((h) => h.harness.toLowerCase() === harnessFilter.toLowerCase())
         : undefined;
 
-    const inputTokens = usage?.inputTokens ?? (harnessFilter ? 0 : speed?.inputTokens ?? 0);
-    const cacheReadTokens = usage?.cacheReadTokens ?? (harnessFilter ? 0 : speed?.cacheReadTokens ?? 0);
-    const cacheWriteTokens = usage?.cacheWriteTokens ?? (harnessFilter ? 0 : speed?.cacheWriteTokens ?? 0);
+    const inputTokens = usage?.inputTokens ?? (harnessFilter ? 0 : (speed?.inputTokens ?? 0));
+    const cacheReadTokens = usage?.cacheReadTokens ?? (harnessFilter ? 0 : (speed?.cacheReadTokens ?? 0));
+    const cacheWriteTokens = usage?.cacheWriteTokens ?? (harnessFilter ? 0 : (speed?.cacheWriteTokens ?? 0));
     const outputTokens =
-      usage?.outputTokens ?? (matchedHarness?.outputTokens ?? (harnessFilter ? 0 : speed?.outputTokens ?? 0));
+      usage?.outputTokens ?? matchedHarness?.outputTokens ?? (harnessFilter ? 0 : (speed?.outputTokens ?? 0));
     const totalTokens =
-      usage?.totalTokens ?? (matchedHarness?.totalTokens ?? (harnessFilter ? 0 : speed?.totalTokens ?? 0));
-    const costUsd = usage?.costUsd ?? (matchedHarness?.costUsd ?? (harnessFilter ? 0 : speed?.costUsd ?? 0));
+      usage?.totalTokens ?? matchedHarness?.totalTokens ?? (harnessFilter ? 0 : (speed?.totalTokens ?? 0));
+    const costUsd = usage?.costUsd ?? matchedHarness?.costUsd ?? (harnessFilter ? 0 : (speed?.costUsd ?? 0));
     const turns = usage?.turns ?? 0;
     const sessions = usage?.sessions ?? 0;
 
@@ -653,13 +646,9 @@ export function buildModelLeaderboard(
     const cacheHitRate =
       cacheDenom > 0
         ? cacheReadTokens / cacheDenom
-        : matchedHarness?.cacheHitRate ?? (harnessFilter ? 0 : speed?.cacheHitRate ?? 0);
+        : (matchedHarness?.cacheHitRate ?? (harnessFilter ? 0 : (speed?.cacheHitRate ?? 0)));
     const outputShare =
-      totalTokens > 0
-        ? outputTokens / totalTokens
-        : !harnessFilter && speed
-          ? speed.outputShare
-          : 0;
+      totalTokens > 0 ? outputTokens / totalTokens : !harnessFilter && speed ? speed.outputShare : 0;
     const usdPer1MOut =
       outputTokens > 0 && costUsd > 0
         ? (costUsd / outputTokens) * 1_000_000
@@ -804,16 +793,14 @@ export function computeFilteredSpeedHeadline(
   if (totalSamples === 0) {
     return { samples: 0, recent1hSamples: 0, tier: 'none' };
   }
-  const weightedP50 =
-    speedRows.reduce((acc, r) => acc + (r.p50Tps ?? 0) * r.samples, 0) / totalSamples;
+  const weightedP50 = speedRows.reduce((acc, r) => acc + (r.p50Tps ?? 0) * r.samples, 0) / totalSamples;
   const weightedP90 =
     speedRows.reduce((acc, r) => acc + (r.p90Tps ?? r.p50Tps ?? 0) * r.samples, 0) / totalSamples;
   const ttftRows = speedRows.filter((r) => r.avgTtftMs !== undefined);
   const ttftDenom = ttftRows.reduce((acc, r) => acc + (r.decodeSamples ?? r.samples), 0);
   const avgTtftMs =
     ttftDenom > 0
-      ? ttftRows.reduce((acc, r) => acc + (r.avgTtftMs ?? 0) * (r.decodeSamples ?? r.samples), 0) /
-        ttftDenom
+      ? ttftRows.reduce((acc, r) => acc + (r.avgTtftMs ?? 0) * (r.decodeSamples ?? r.samples), 0) / ttftDenom
       : undefined;
 
   return {
@@ -935,20 +922,14 @@ export function formatSyncTime(iso?: string): string {
   return `${months[cn.getUTCMonth()] ?? 'Jan'} ${cn.getUTCDate()}, ${hh}:${mm}`;
 }
 
-export function formatDailyUsageReadout(
-  point: DailyUsagePoint | undefined,
-  dateStr: string,
-): string {
+export function formatDailyUsageReadout(point: DailyUsagePoint | undefined, dateStr: string): string {
   const tok = point?.totalTokens ?? 0;
   const cost = point?.costUsd ?? 0;
   const turns = point?.turns ?? 0;
   return `${dateStr} · ${fmtTok(tok)} tokens · ${fmtUsd(cost)} · ${fmtInt(turns)} 轮`;
 }
 
-export function formatDailyTpsReadout(
-  point: DailyTpsPoint | undefined,
-  dateStr: string,
-): string {
+export function formatDailyTpsReadout(point: DailyTpsPoint | undefined, dateStr: string): string {
   if (!point || point.samples <= 0) {
     return `${dateStr} · 无测速样本`;
   }
@@ -1008,8 +989,7 @@ export function computePeriodDelta(
   }
 
   const spanDays = range === 'today' ? 1 : range === '7d' ? 7 : 30;
-  const versusLabel =
-    range === 'today' ? '较昨日' : range === '7d' ? '较前 7 天' : '较前 30 天';
+  const versusLabel = range === 'today' ? '较昨日' : range === '7d' ? '较前 7 天' : '较前 30 天';
   const curStart = addDays(todayYmd, -(spanDays - 1));
   const prevStart = addDays(todayYmd, -(2 * spanDays - 1));
   const prevEnd = addDays(todayYmd, -spanDays);
@@ -1019,9 +999,7 @@ export function computePeriodDelta(
   for (const r of rows) {
     if (!DATE_RE.test(r.date)) continue;
     const val =
-      metric === 'cost'
-        ? r.costUsd
-        : r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.outputTokens;
+      metric === 'cost' ? r.costUsd : r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.outputTokens;
     if (r.date >= curStart && r.date <= todayYmd) {
       current += val;
     } else if (r.date >= prevStart && r.date <= prevEnd) {
@@ -1319,8 +1297,7 @@ export function buildStackedDailySeries(options: {
       peakDate = date;
     }
     const label = formatShortMd(date, todayYmd);
-    const tick =
-      !many || date === todayYmd || (dayDates.length - 1 - idx) % 7 === 0 ? label : '';
+    const tick = !many || date === todayYmd || (dayDates.length - 1 - idx) % 7 === 0 ? label : '';
     const segments: StackedDaySegment[] = [];
     for (const s of series) {
       const v = acc.parts.get(s.key) ?? 0;
@@ -1475,7 +1452,9 @@ export function buildYearActivityGrid(
     runningTokens += w.totalTokens;
     runningCostUsd += w.costUsd;
     const heightRows =
-      w.value <= 0 || maxWeekValue <= 0 ? 0 : Math.min(7, Math.max(1, Math.ceil((w.value * 7) / maxWeekValue)));
+      w.value <= 0 || maxWeekValue <= 0
+        ? 0
+        : Math.min(7, Math.max(1, Math.ceil((w.value * 7) / maxWeekValue)));
     const cumulativeRows =
       runningValue <= 0 || totalValue <= 0
         ? 0

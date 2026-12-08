@@ -17,7 +17,7 @@ describe('agent-choice parser and key builder', () => {
       '│   pnpm test                                  │',
       '│ Do you want to proceed?                      │',
       '│ ❯ 1. Yes                                     │',
-      '│   2. Yes, and don\'t ask again for pnpm test  │',
+      "│   2. Yes, and don't ask again for pnpm test  │",
       '│   3. No                                      │',
       '╰──────────────────────────────────────────────╯',
       'Esc to cancel · Tab to amend',

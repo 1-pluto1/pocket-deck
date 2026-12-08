@@ -23,10 +23,7 @@ if (!fs.existsSync(appSrcMain)) {
 const manifestPath = path.join(appSrcMain, 'AndroidManifest.xml');
 let manifest = fs.readFileSync(manifestPath, 'utf8');
 if (!manifest.includes('android:usesCleartextTraffic')) {
-  manifest = manifest.replace(
-    '<application',
-    '<application\n        android:usesCleartextTraffic="true"',
-  );
+  manifest = manifest.replace('<application', '<application\n        android:usesCleartextTraffic="true"');
 }
 if (!manifest.includes('android:windowSoftInputMode')) {
   manifest = manifest.replace(
@@ -277,10 +274,6 @@ if (fs.existsSync(stylesPath)) {
 
   const nightStylesDir = path.join(appSrcMain, 'res/values-night');
   fs.mkdirSync(nightStylesDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(nightStylesDir, 'styles.xml'),
-    styles.replace(/#FAF6F3/g, '#17171C'),
-    'utf8',
-  );
+  fs.writeFileSync(path.join(nightStylesDir, 'styles.xml'), styles.replace(/#FAF6F3/g, '#17171C'), 'utf8');
   console.log('[patch-android] Updated light & dark styles.xml launch backgrounds');
 }

@@ -75,12 +75,8 @@ export function DirectorySelectorField({
           <FolderGit2 className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="font-head truncate text-[15px] font-bold text-[var(--primary)]">
-            {folderName}
-          </div>
-          <div className="truncate font-mono text-[11px] text-[var(--secondary)]">
-            {shortPath}
-          </div>
+          <div className="font-head truncate text-[15px] font-bold text-[var(--primary)]">{folderName}</div>
+          <div className="truncate font-mono text-[11px] text-[var(--secondary)]">{shortPath}</div>
         </div>
         <ChevronRight className="h-4 w-4 shrink-0 text-[var(--secondary)] opacity-60" />
       </button>
@@ -401,8 +397,7 @@ export function DirectoryPickerSheet({
                 {filteredSuggestions.map((item) => {
                   const isSelected = selectedNorm === item.path;
                   const canDrill = Boolean(
-                    cleanRoot &&
-                      (item.path === cleanRoot || item.path.startsWith(`${cleanRoot}/`)),
+                    cleanRoot && (item.path === cleanRoot || item.path.startsWith(`${cleanRoot}/`)),
                   );
                   return (
                     <div key={item.path} className="flex items-center gap-1.5 py-2.5">
@@ -451,9 +446,7 @@ export function DirectoryPickerSheet({
                             {item.parentPath === item.shortPath ? item.shortPath : item.parentPath}
                           </div>
                         </div>
-                        {isSelected && (
-                          <Check className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-                        )}
+                        {isSelected && <Check className="h-4 w-4 shrink-0 text-[var(--accent)]" />}
                       </button>
 
                       {canDrill && (
@@ -540,9 +533,7 @@ export function DirectoryPickerSheet({
                 </div>
               ) : filteredSubdirs.length === 0 ? (
                 <div className="py-10 text-center text-xs text-[var(--secondary)]">
-                  {query.trim()
-                    ? '当前目录下没有匹配的文件夹'
-                    : '该目录下没有子文件夹，可直接选定当前目录'}
+                  {query.trim() ? '当前目录下没有匹配的文件夹' : '该目录下没有子文件夹，可直接选定当前目录'}
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--border)]">
@@ -563,9 +554,7 @@ export function DirectoryPickerSheet({
                           <span className="truncate font-mono text-[13px] font-medium text-[var(--primary)]">
                             {entry.name}
                           </span>
-                          {isSelected && (
-                            <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                          )}
+                          {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
                         </button>
                         <button
                           type="button"

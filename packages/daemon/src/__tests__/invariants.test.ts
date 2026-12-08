@@ -69,9 +69,7 @@ describe('OSS release architectural & privacy invariants', () => {
   });
 
   it('contains zero hardcoded secrets, private keys, personal home paths, or real public IPv4 addresses', () => {
-    const scanDirs = ['packages', 'apps', 'scripts', 'docs', '.github'].map((d) =>
-      path.join(REPO_ROOT, d),
-    );
+    const scanDirs = ['packages', 'apps', 'scripts', 'docs', '.github'].map((d) => path.join(REPO_ROOT, d));
     const rootDocs = fs
       .readdirSync(REPO_ROOT, { withFileTypes: true })
       .filter((e) => e.isFile() && /\.(md|json)$/.test(e.name))
@@ -87,7 +85,8 @@ describe('OSS release architectural & privacy invariants', () => {
       /qyapi\.weixin\.qq\.com\/cgi-bin\/webhook\/send\?key=[a-f0-9-]{20,}/i,
     ];
     // Allowed documentation/private/loopback/CGNAT/RFC5737 IPv4 ranges
-    const safeIpv4Re = /^(?:0\.0\.0\.0|127\.|10\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/;
+    const safeIpv4Re =
+      /^(?:0\.0\.0\.0|127\.|10\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)/;
 
     for (const file of files) {
       if (path.resolve(file) === path.resolve(selfPath)) continue;
@@ -109,10 +108,7 @@ describe('OSS release architectural & privacy invariants', () => {
   });
 
   it('keeps all React hooks in ChatTab before conditional early returns', () => {
-    const src = fs.readFileSync(
-      path.join(REPO_ROOT, 'apps/web/src/components/ChatTab.tsx'),
-      'utf8',
-    );
+    const src = fs.readFileSync(path.join(REPO_ROOT, 'apps/web/src/components/ChatTab.tsx'), 'utf8');
     const viewAIdx = src.indexOf('if (activeSessionId) {');
     expect(viewAIdx).toBeGreaterThan(0);
     const afterEarlyReturns = src.slice(viewAIdx);

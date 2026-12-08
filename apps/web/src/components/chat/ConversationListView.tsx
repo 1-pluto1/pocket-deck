@@ -446,9 +446,7 @@ export function ConversationListView({
                         >
                           {meta.label}
                         </span>
-                        <span className="font-mono text-[11px] text-[var(--secondary)]">
-                          {items.length}
-                        </span>
+                        <span className="font-mono text-[11px] text-[var(--secondary)]">{items.length}</span>
                       </div>
                       {isCollapsed ? (
                         <ChevronRight className="h-3.5 w-3.5 text-[var(--secondary)]" />
@@ -462,22 +460,15 @@ export function ConversationListView({
                         className={`h-2 w-2 rounded-full ${meta.pulse ? 'animate-pulse' : ''}`}
                         style={{ backgroundColor: meta.colorVar }}
                       />
-                      <span
-                        className="text-xs font-semibold tracking-wide"
-                        style={{ color: meta.colorVar }}
-                      >
+                      <span className="text-xs font-semibold tracking-wide" style={{ color: meta.colorVar }}>
                         {meta.label}
                       </span>
-                      <span className="font-mono text-[11px] text-[var(--secondary)]">
-                        {items.length}
-                      </span>
+                      <span className="font-mono text-[11px] text-[var(--secondary)]">{items.length}</span>
                     </div>
                   )}
 
                   {!isCollapsed && (
-                    <div className="border-t border-[var(--border)]">
-                      {items.map(renderLiveAgentRow)}
-                    </div>
+                    <div className="border-t border-[var(--border)]">{items.map(renderLiveAgentRow)}</div>
                   )}
                 </div>
               );
