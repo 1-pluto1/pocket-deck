@@ -20,7 +20,7 @@ import { ModelDetailPanel } from './ModelDetailPanel';
 import type { HarnessSpeedSummary, MachineUsageSummary } from './types';
 
 const SORT_OPTIONS: Array<[LeaderboardSort, string]> = [
-  ['tps', '速度 TPS'],
+  ['tps', '速度'],
   ['cost', '花费'],
   ['tokens', '用量'],
 ];
@@ -97,8 +97,8 @@ export function UsageBreakdownSection({
   return (
     <section className="pd-usage-section">
       <div className="pd-usage-section-head">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2>花费与效率明细</h2>
+        <div className="flex items-center gap-2.5">
+          <h2>明细</h2>
           <div className="pd-usage-tabs pd-usage-tabs-sm" role="group" aria-label="明细维度">
             <button
               type="button"
@@ -107,9 +107,9 @@ export function UsageBreakdownSection({
                 setBreakdownTab('models');
                 setShowAllRows(false);
               }}
-              className={`pd-usage-tab ${breakdownTab === 'models' ? 'is-active' : ''}`}
+              className={`pd-usage-tab whitespace-nowrap ${breakdownTab === 'models' ? 'is-active' : ''}`}
             >
-              模型测速
+              模型
             </button>
             <button
               type="button"
@@ -118,11 +118,11 @@ export function UsageBreakdownSection({
                 setBreakdownTab('harnesses');
                 setShowAllRows(false);
               }}
-              className={`pd-usage-tab ${breakdownTab === 'harnesses' ? 'is-active' : ''}`}
+              className={`pd-usage-tab whitespace-nowrap ${breakdownTab === 'harnesses' ? 'is-active' : ''}`}
             >
               工具
             </button>
-            {machineTotals.length > 0 && (
+            {machineTotals.length > 1 && (
               <button
                 type="button"
                 aria-pressed={breakdownTab === 'machines'}
@@ -130,7 +130,7 @@ export function UsageBreakdownSection({
                   setBreakdownTab('machines');
                   setShowAllRows(false);
                 }}
-                className={`pd-usage-tab ${breakdownTab === 'machines' ? 'is-active' : ''}`}
+                className={`pd-usage-tab whitespace-nowrap ${breakdownTab === 'machines' ? 'is-active' : ''}`}
               >
                 机器
               </button>
@@ -138,7 +138,7 @@ export function UsageBreakdownSection({
           </div>
         </div>
 
-        {breakdownTab === 'models' ? (
+        {breakdownTab === 'models' && (
           <div className="pd-usage-tabs pd-usage-tabs-sm" role="group" aria-label="模型排序">
             {SORT_OPTIONS.map(([val, label]) => (
               <button
@@ -146,14 +146,12 @@ export function UsageBreakdownSection({
                 type="button"
                 aria-pressed={sortBy === val}
                 onClick={() => onChangeSortBy(val)}
-                className={`pd-usage-tab ${sortBy === val ? 'is-active' : ''}`}
+                className={`pd-usage-tab whitespace-nowrap ${sortBy === val ? 'is-active' : ''}`}
               >
                 {label}
               </button>
             ))}
           </div>
-        ) : (
-          <span className="pd-usage-section-meta">点击条目可只看该维</span>
         )}
       </div>
 

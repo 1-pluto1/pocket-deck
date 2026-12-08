@@ -8,24 +8,19 @@ import {
   fmtTps,
   formatRelativeTimeShort,
 } from '../../lib/usage-analytics';
-import type { LiveFleetStatus } from './types';
 
 const RECENT_PREVIEW_LIMIT = 6;
 
 export interface UsageLivePaceSectionProps {
-  liveFleet: LiveFleetStatus;
   recent1hSamples?: number;
   recent1hP50Tps?: number;
   filteredRecentSamples: RecentSpeedSample[];
-  onOpenChat: () => void;
 }
 
 export function UsageLivePaceSection({
-  liveFleet,
   recent1hSamples,
   recent1hP50Tps,
   filteredRecentSamples,
-  onOpenChat,
 }: UsageLivePaceSectionProps) {
   const [showAllRecent, setShowAllRecent] = useState(false);
 
@@ -36,27 +31,18 @@ export function UsageLivePaceSection({
   return (
     <section className="pd-usage-section pd-usage-rates">
       <div className="pd-usage-section-head">
-        <div>
-          <h2>实时速率与近期采样</h2>
-          <p className="mt-0.5 text-[12px] text-[var(--secondary)] tabular-nums">
-            {liveFleet.activeAgents} 个 Agent 在线
-            {liveFleet.workingAgents > 0 ? `（${liveFleet.workingAgents} 运行中）` : ''}
-            {liveFleet.runningSessions > 0 ? ` · ${liveFleet.runningSessions} 托管会话` : ''}
-            {recent1hSamples ? ` · 近 1h 采样 ${fmtInt(recent1hSamples)} 次` : ''}
-          </p>
+        <div className="flex items-baseline gap-2">
+          <h2>近期测速</h2>
+          {recent1hSamples ? (
+            <span className="pd-usage-section-meta">近 1h · {fmtInt(recent1hSamples)} 次</span>
+          ) : null}
         </div>
 
-        <div className="flex items-center gap-2.5">
-          {recent1hP50Tps ? (
-            <span className="font-mono text-[14px] font-semibold tabular-nums text-[var(--primary)]">
-              {fmtTps(recent1hP50Tps)}
-              <span className="ml-1 text-[11px] font-normal text-[var(--secondary)]">近 1h</span>
-            </span>
-          ) : null}
-          <button type="button" onClick={onOpenChat} className="pd-usage-link-btn">
-            前往对话 →
-          </button>
-        </div>
+        {recent1hP50Tps ? (
+          <span className="font-mono text-[13.5px] font-semibold tabular-nums text-[var(--primary)]">
+            {fmtTps(recent1hP50Tps)}
+          </span>
+        ) : null}
       </div>
 
       {visibleRecent.length === 0 ? (

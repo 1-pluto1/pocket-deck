@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import type { DailyTpsPoint, ModelPriceRate, UsageMachineFeed, UsageRow } from '@pocket-deck/shared';
 import {
   fmtInt,
@@ -10,7 +10,6 @@ import {
   fmtTpsNum,
   fmtUsd,
   formatDailyTpsReadout,
-  formatDailyUsageReadout,
   formatShortMd,
   machineDisplayLabel,
   speedTierLabel,
@@ -26,7 +25,7 @@ import {
 } from '../../lib/usage-analytics';
 import { StackedDailyChart, TpsTrendChart, YearActivityChart } from './UsageCharts';
 import { UsagePricingSheet } from './UsagePricingSheet';
-import type { LiveFleetStatus, MachineUsageSummary } from './types';
+import type { MachineUsageSummary } from './types';
 
 function periodTitleLabel(range: UsageRange, pinnedDate: string | null, todayYmd: string): string {
   if (pinnedDate) {
@@ -52,7 +51,6 @@ export interface UsageOverviewSectionProps {
   displayStats: LedgerSummary;
   periodDelta: PeriodDelta;
   speedHeadline: FilteredSpeedHeadline;
-  liveFleet: LiveFleetStatus;
   pricingList: ModelPriceRate[];
   activeModelSet: Set<string>;
   pricingOpen: boolean;
@@ -80,7 +78,6 @@ export interface UsageOverviewSectionProps {
   onSelectDate: (date: string | null, toggle?: boolean) => void;
   machineTotals: MachineUsageSummary[];
   harnessBuckets: UsageBucket[];
-  onOpenChat: () => void;
 }
 
 export function UsageOverviewSection({
@@ -91,7 +88,6 @@ export function UsageOverviewSection({
   displayStats,
   periodDelta,
   speedHeadline,
-  liveFleet,
   pricingList,
   activeModelSet,
   pricingOpen,
@@ -119,7 +115,6 @@ export function UsageOverviewSection({
   onSelectDate,
   machineTotals,
   harnessBuckets,
-  onOpenChat,
 }: UsageOverviewSectionProps) {
   const [overviewChartTab, setOverviewChartTab] = useState<'trend' | 'tps'>('trend');
   const [yearMode, setYearMode] = useState<YearActivityMode>('daily');
@@ -139,30 +134,18 @@ export function UsageOverviewSection({
     if (activeChartDate) {
       const dayPt = stackedDailyChart.days.find((d) => d.date === activeChartDate);
       if (dayPt) {
-        const fakePoint = {
-          date: dayPt.date,
-          inputTokens: 0,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
-          outputTokens: 0,
-          totalTokens: dayPt.totalTokens,
-          uncachedTokens: 0,
-          costUsd: dayPt.costUsd,
-          turns: dayPt.turns,
-          sessions: 0,
-        };
-        return formatDailyUsageReadout(fakePoint, dayPt.date);
+        return `${formatShortMd(dayPt.date, todayYmd)} · ${fmtUsd(dayPt.costUsd, true)} · ${fmtTok(dayPt.totalTokens)}`;
       }
-      return `${activeChartDate} · 无记录`;
+      return `${formatShortMd(activeChartDate, todayYmd)} · 无记录`;
     }
     if (stackedDailyChart.peakDate) {
       const pk = stackedDailyChart.days.find((d) => d.date === stackedDailyChart.peakDate);
       if (pk && pk.totalValue > 0) {
-        return `峰值 ${pk.date} · ${fmtUsd(pk.costUsd)} · ${fmtTok(pk.totalTokens)} tokens（点击或滑动柱条聚焦单日）`;
+        return `峰值 ${formatShortMd(pk.date, todayYmd)} · ${metric === 'cost' ? fmtUsd(pk.costUsd, true) : fmtTok(pk.totalTokens)}`;
       }
     }
-    return '点击或左右滑动柱条查看单日明细';
-  }, [overviewChartTab, activeChartDate, tpsSeries, stackedDailyChart]);
+    return '按日趋势';
+  }, [overviewChartTab, activeChartDate, tpsSeries, stackedDailyChart, todayYmd, metric]);
 
   const promptTotal = displayStats.inputTokens + displayStats.cacheReadTokens + displayStats.cacheWriteTokens;
   const spanDays =
@@ -176,55 +159,25 @@ export function UsageOverviewSection({
   const avgCallsPerDay = displayStats.turns / spanDays;
   const avgOutPerTurn = displayStats.turns > 0 ? displayStats.outputTokens / displayStats.turns : 0;
 
-  const { activeAgents, workingAgents, blockedAgents, runningSessions } = liveFleet;
-  const liveStatusText =
-    blockedAgents > 0
-      ? `${blockedAgents} 待审批`
-      : workingAgents > 0
-        ? `${workingAgents} 运行中`
-        : activeAgents > 0
-          ? `${activeAgents} 在线`
-          : runningSessions > 0
-            ? `${runningSessions} 会话`
-            : '空闲';
-
-  const liveDotColor =
-    blockedAgents > 0
-      ? 'var(--warn)'
-      : workingAgents > 0
-        ? 'var(--ok)'
-        : activeAgents > 0
-          ? 'var(--accent)'
-          : 'var(--tertiary)';
-
   return (
     <section className="pd-usage-section pd-usage-overview">
-      {/* Overview header line: Period label + "查看价目表 →" */}
+      {/* Overview header line: Period label + Pricing button */}
       <div className="pd-usage-overview-head">
         <span className="pd-usage-overview-title">
           {metric === 'cost' ? '估算花费' : '总用量'} · {periodTitleLabel(range, pinnedDate, todayYmd)}
         </span>
 
-        <div className="flex items-center gap-3">
-          <button type="button" onClick={onOpenChat} className="pd-usage-live-pill" title="点击前往对话">
-            <span
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${workingAgents > 0 ? 'animate-pulse' : ''}`}
-              style={{ backgroundColor: liveDotColor }}
-            />
-            <span>{liveStatusText}</span>
+        {pricingList.length > 0 && (
+          <button
+            type="button"
+            onClick={onTogglePricing}
+            aria-expanded={pricingOpen}
+            className={`pd-usage-link-btn ${pricingOpen ? 'is-active' : ''}`}
+          >
+            <span>{pricingOpen ? '收起价目' : '价目表'}</span>
+            {!pricingOpen && <ChevronRight className="h-3.5 w-3.5 opacity-75" />}
           </button>
-
-          {pricingList.length > 0 && (
-            <button
-              type="button"
-              onClick={onTogglePricing}
-              aria-expanded={pricingOpen}
-              className={`pd-usage-link-btn ${pricingOpen ? 'is-active' : ''}`}
-            >
-              {pricingOpen ? '收起价目表' : '查看价目表 →'}
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       {/* Inline Model Pricing Table Sheet */}
@@ -378,14 +331,16 @@ export function UsageOverviewSection({
       <div className="pd-usage-overview-chart">
         <div className="pd-usage-chart-bar-head">
           {range !== 'all' || overviewChartTab === 'tps' ? (
-            <p className="pd-usage-readout mb-0" aria-live="polite">
+            <p className="pd-usage-readout mb-0 min-w-0 flex-1 truncate" aria-live="polite">
               {overviewReadout}
             </p>
           ) : (
-            <span className="text-[13px] font-medium text-[var(--primary)]">年度活跃与累计</span>
+            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--secondary)]">
+              年度活跃
+            </span>
           )}
 
-          <div className="pd-usage-tabs pd-usage-tabs-sm" role="group" aria-label="图表模式">
+          <div className="pd-usage-tabs pd-usage-tabs-sm shrink-0" role="group" aria-label="图表模式">
             <button
               type="button"
               aria-pressed={overviewChartTab === 'trend'}
@@ -393,9 +348,9 @@ export function UsageOverviewSection({
                 setOverviewChartTab('trend');
                 onHoverDate(null);
               }}
-              className={`pd-usage-tab ${overviewChartTab === 'trend' ? 'is-active' : ''}`}
+              className={`pd-usage-tab whitespace-nowrap ${overviewChartTab === 'trend' ? 'is-active' : ''}`}
             >
-              {range === 'all' ? '年度热力' : '按日堆叠'}
+              {range === 'all' ? '热力' : '按日'}
             </button>
             <button
               type="button"
@@ -404,9 +359,9 @@ export function UsageOverviewSection({
                 setOverviewChartTab('tps');
                 onHoverDate(null);
               }}
-              className={`pd-usage-tab ${overviewChartTab === 'tps' ? 'is-active' : ''}`}
+              className={`pd-usage-tab whitespace-nowrap ${overviewChartTab === 'tps' ? 'is-active' : ''}`}
             >
-              TPS 趋势
+              TPS
             </button>
           </div>
         </div>

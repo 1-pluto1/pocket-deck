@@ -3,7 +3,13 @@ import { Loader2, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import type { HerdrStatus, UsageDashboardResponse } from '@pocket-deck/shared';
 import type { PocketDeckApi } from '../lib/api';
 import { useAndroidBack } from '../lib/android-bridge';
-import type { DailySplitBy, LeaderboardSort, UsageMetric, UsageRange } from '../lib/usage-analytics';
+import {
+  formatSyncTime,
+  type DailySplitBy,
+  type LeaderboardSort,
+  type UsageMetric,
+  type UsageRange,
+} from '../lib/usage-analytics';
 import { UsageBreakdownSection } from './usage/UsageBreakdownSection';
 import { UsageControlsBar } from './usage/UsageControlsBar';
 import { UsageFeedSettingsDrawer } from './usage/UsageFeedSettingsDrawer';
@@ -26,6 +32,7 @@ function readInitialCompactMode(): boolean {
 }
 
 export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: UsageTabProps) {
+  void onOpenChat;
   const [data, setData] = useState<UsageDashboardResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -164,7 +171,6 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
     tpsSeries,
     activeModelSet,
     filteredRecentSamples,
-    liveFleet,
   } = useUsageViewModel({
     data,
     herdrStatus,
@@ -240,12 +246,12 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
             用量与速度
           </h1>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => void loadUsage(true)}
               disabled={refreshing || loading}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)] disabled:opacity-45"
+              className="pd-usage-icon-btn"
               title="刷新用量与本机测速"
               aria-label="刷新用量数据"
             >
@@ -280,7 +286,7 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
           </div>
         )}
 
-        {/* Controls Bar: Range · Machine · Metric · Sync */}
+        {/* Controls Bar: Range · Machine (multi-host only) · Metric */}
         <UsageControlsBar
           range={range}
           onSelectRange={handleSelectRange}
@@ -292,7 +298,6 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
           machineMenuOpen={machineMenuOpen}
           onSetMachineMenuOpen={setMachineMenuOpen}
           onSelectMachine={toggleMachineFilter}
-          syncTimestamp={syncTimestamp}
         />
 
         {/* Loading / Initial Error State */}
@@ -318,7 +323,6 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
               displayStats={displayStats}
               periodDelta={periodDelta}
               speedHeadline={speedHeadline}
-              liveFleet={liveFleet}
               pricingList={pricingList}
               activeModelSet={activeModelSet}
               pricingOpen={pricingOpen}
@@ -346,7 +350,6 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
               onSelectDate={handleSelectDate}
               machineTotals={machineTotals}
               harnessBuckets={harnessBreakdownStats.byHarness}
-              onOpenChat={onOpenChat}
             />
 
             <UsageTokenComposition stats={displayStats} />
@@ -370,19 +373,14 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
             />
 
             <UsageLivePaceSection
-              liveFleet={liveFleet}
               recent1hSamples={data?.speed.recent1hSamples}
               recent1hP50Tps={data?.speed.recent1hP50Tps}
               filteredRecentSamples={filteredRecentSamples}
-              onOpenChat={onOpenChat}
             />
 
-            {/* Methodology Footnote */}
+            {/* Compact Footnote */}
             <p className="pd-usage-footnote">
-              日边界按 Asia/Shanghai (UTC+8) 统计；折算金额按参考价目表统一估算。有效步速（Effective Step
-              TPS）只读采自本机 CLI 日志，剔除耗时 &lt; 2s、&gt; 600s 或输出 &lt; 150 tokens 的短步噪声后统计
-              P10 / P50 / P90；PocketDeck 托管流式会话另行记录首字延迟（TTFT）与解码速率（Decode
-              TPS）。速度分层：≥ 150 tok/s 极速、60–149 tok/s 流畅、&lt; 60 tok/s 偏慢。
+              UTC+8 按日统计 · 参考价目估算{syncTimestamp ? ` · 同步 ${formatSyncTime(syncTimestamp)}` : ''}
             </p>
           </>
         )}

@@ -17,9 +17,7 @@ export function UsageTokenComposition({ stats }: UsageTokenCompositionProps) {
     <section className="pd-usage-section pd-usage-comp-section">
       <div className="pd-usage-section-head mb-2.5">
         <h2>Token 构成</h2>
-        <span className="pd-usage-section-meta">
-          {fmtTok(compTotal)} total · {fmtTok(stats.uncachedTokens)} uncached
-        </span>
+        <span className="pd-usage-section-meta">未缓存 {fmtTok(stats.uncachedTokens)}</span>
       </div>
       <div className="pd-usage-comp-bar" role="img" aria-label="Token 类型构成">
         {compSegments.map((seg) =>

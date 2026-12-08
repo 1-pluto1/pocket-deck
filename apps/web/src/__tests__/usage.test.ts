@@ -709,7 +709,7 @@ describe('UsageTab visibility lifecycle & rendering', () => {
     expect(container.textContent).toContain('数据源');
     expect(container.textContent).toContain('gemini-4-neon');
     expect(container.textContent).toContain('168 tok/s');
-    expect(container.textContent).toContain('1 运行中');
+    expect(container.textContent).not.toContain('全部机器');
 
     await act(async () => {
       root.unmount();
@@ -892,7 +892,7 @@ describe('UsageTab visibility lifecycle & rendering', () => {
 
     // Pricing button opens inline pricing table
     const priceBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('查看价目表'),
+      b.textContent?.includes('价目表'),
     );
     expect(priceBtn).toBeDefined();
     await act(async () => {
@@ -902,7 +902,7 @@ describe('UsageTab visibility lifecycle & rendering', () => {
     expect(container.textContent).toContain('$10');
 
     // Live pace recent sample appears at bottom
-    expect(container.textContent).toContain('实时速率与近期采样');
+    expect(container.textContent).toContain('近期测速');
     expect(container.textContent).toContain('233 tok/s');
     expect(container.textContent).toContain('流式');
 
