@@ -21,6 +21,7 @@ import { useBrowserFullscreen } from './lib/fullscreen';
 import { DEMO_SERVER_PROFILE, isDemoMode } from './lib/demo-mode';
 import { PocketDeckApi, detectSameOriginBaseUrl, parsePairingUri, probeHealth } from './lib/api';
 import { notifyAgentEvent } from './lib/notifications';
+import { forceReloadWebApp } from './lib/pwa-update';
 import { diagnoseConnectionError, type ConnectionDiagnosis } from './lib/connection-help';
 import { applyTheme, loadThemePref, resolveTheme, type ResolvedTheme, type ThemePref } from './lib/theme';
 import {
@@ -616,7 +617,7 @@ export function App() {
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={() => void forceReloadWebApp()}
               className="rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--entry)] active:opacity-80"
             >
               立即更新

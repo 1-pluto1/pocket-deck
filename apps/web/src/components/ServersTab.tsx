@@ -27,6 +27,7 @@ import type {
 } from '@pocket-deck/shared';
 import { useAndroidBack } from '../lib/android-bridge';
 import { type PocketDeckApi, probeHealth } from '../lib/api';
+import { forceReloadWebApp } from '../lib/pwa-update';
 import { ensureLocalNotificationPermission, getLocalNotificationStatus } from '../lib/notifications';
 import {
   getServerDisplayName,
@@ -159,6 +160,7 @@ export function ServersTab({
   const [showNewPwd, setShowNewPwd] = useState(false);
   const [pwdSaving, setPwdSaving] = useState(false);
   const [pwdBanner, setPwdBanner] = useState<{ ok: boolean; text: string } | null>(null);
+  const [updatingApp, setUpdatingApp] = useState(false);
 
   const queryRemoteGpu = useCallback(
     async (alias: string, fresh = false) => {
@@ -926,6 +928,28 @@ export function ServersTab({
                 </button>
               </form>
             )}
+          </div>
+
+          {/* One-tap PWA / Web Client Update */}
+          <div className="flex min-h-[46px] items-center justify-between gap-2">
+            <div className="flex items-baseline gap-2">
+              <span className="text-sm font-medium text-[var(--primary)]">网页客户端</span>
+              {serverInfo?.version && (
+                <span className="font-mono text-[11px] text-[var(--secondary)]">v{serverInfo.version}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={updatingApp}
+              onClick={() => {
+                setUpdatingApp(true);
+                void forceReloadWebApp();
+              }}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--entry)] px-3 text-xs font-medium text-[var(--accent)] active:bg-[var(--accent-soft)] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${updatingApp ? 'animate-spin' : ''}`} />
+              <span>{updatingApp ? '更新中…' : '一键更新'}</span>
+            </button>
           </div>
         </section>
       </div>
