@@ -18,7 +18,7 @@
     "@capacitor/local-notifications": "^7.0.1",
     "@capacitor/network": "^7.0.1",
     "@pocket-deck/shared": "workspace:*",
-    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^5.5.0",
     "jsqr": "^1.4.0",
     "katex": "^0.19.1",
