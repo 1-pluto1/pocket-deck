@@ -52,6 +52,11 @@ import {
   type AgentGroupByMode,
 } from '../lib/drafts';
 import {
+  isClearContextCommand,
+  resolveHerdrTranscriptLoadPlan,
+  type ClearedHerdrGuard,
+} from '../lib/herdr-clear';
+import {
   buildWorkspaceSuggestions,
   loadRecentWorkspaces,
   pruneStaleRecentWorkspaces,
@@ -87,7 +92,7 @@ interface ChatTabProps {
   onOpenFileRef?: (filePath: string, preferredCwd?: string) => void;
   onOpenServers?: () => void;
   onToast?: (text: string, tone?: 'ok' | 'warn' | 'info') => void;
-  onRefreshHerdr: () => Promise<void>;
+  onRefreshHerdr: (fresh?: boolean) => Promise<HerdrStatus | null>;
   onOpenTerminal: (target: TerminalAttachTarget) => void;
   onDetailModeChange?: (inDetail: boolean) => void;
   onActivePaneChange?: (paneId: string | null) => void;
@@ -181,6 +186,7 @@ export function ChatTab({
   const herdrLoadedKeyRef = useRef('');
   const herdrLoadReqSeqRef = useRef(0);
   const herdrNonQuietSeqRef = useRef(0);
+  const clearedHerdrGuardRef = useRef<Map<string, ClearedHerdrGuard>>(new Map());
   const delayedRefreshTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   const clearDelayedRefreshTimers = useCallback(() => {
@@ -413,6 +419,7 @@ export function ChatTab({
     setActiveCwdDirtyCount(null);
     herdrLastSeqRef.current = 0;
     herdrLoadedKeyRef.current = '';
+    clearedHerdrGuardRef.current.clear();
     void loadSessions();
   }, [loadSessions, clearDelayedRefreshTimers, clearInteractiveMenuWindow, clearAttachmentsWithUrls]);
 
@@ -735,15 +742,25 @@ export function ChatTab({
       const reqSeq = ++herdrLoadReqSeqRef.current;
       const nonQuietSeq = quiet ? 0 : ++herdrNonQuietSeqRef.current;
       if (!quiet) setHerdrLoading(true);
-      const loadKey = `${agent.paneId}:${agent.nativeSessionId ?? ''}`;
-      const isSameTarget = !forceFull && herdrLoadedKeyRef.current === loadKey;
-      const sinceSeq = isSameTarget ? herdrLastSeqRef.current : 0;
+      const guard = clearedHerdrGuardRef.current.get(agent.paneId);
+      const plan = resolveHerdrTranscriptLoadPlan({
+        paneId: agent.paneId,
+        nativeSessionId: agent.nativeSessionId,
+        loadedKey: herdrLoadedKeyRef.current,
+        currentLastSeq: herdrLastSeqRef.current,
+        forceFull,
+        guard,
+      });
+      if (plan.kind === 'normal' && plan.clearGuard) {
+        clearedHerdrGuardRef.current.delete(agent.paneId);
+      }
+      const prevLoadedKey = herdrLoadedKeyRef.current;
       try {
         const [res, screenRes] = await Promise.all([
           api.getHerdrTranscript(agent.paneId, {
             engine: agent.agent,
             nativeSessionId: agent.nativeSessionId,
-            afterSeq: sinceSeq,
+            afterSeq: plan.sinceSeq,
           }),
           fetchScreen
             ? api.getHerdrScreen(agent.paneId, 44, 'visible').catch(() => null)
@@ -753,12 +770,26 @@ export function ChatTab({
           return;
         }
         const incoming = res.events ?? [];
-        herdrLoadedKeyRef.current = loadKey;
-        if (sinceSeq === 0) {
+        herdrLoadedKeyRef.current = plan.loadKey;
+        if (plan.kind === 'guarded_old_session') {
+          if (incoming.length > 0) {
+            const maxSeq = incoming[incoming.length - 1]?.seq ?? plan.sinceSeq;
+            if (maxSeq > herdrLastSeqRef.current) {
+              herdrLastSeqRef.current = maxSeq;
+            }
+            setHerdrEvents((prev) => {
+              const seen = new Set(prev.map((e) => e.seq));
+              const fresh = incoming.filter((e) => !seen.has(e.seq));
+              return fresh.length > 0 ? [...prev, ...fresh] : prev;
+            });
+          } else if (prevLoadedKey !== plan.loadKey) {
+            setHerdrEvents([]);
+          }
+        } else if (plan.sinceSeq === 0) {
           herdrLastSeqRef.current = incoming[incoming.length - 1]?.seq ?? 0;
           setHerdrEvents(incoming);
         } else if (incoming.length > 0) {
-          const maxSeq = incoming[incoming.length - 1]?.seq ?? sinceSeq;
+          const maxSeq = incoming[incoming.length - 1]?.seq ?? plan.sinceSeq;
           if (maxSeq > herdrLastSeqRef.current) {
             herdrLastSeqRef.current = maxSeq;
           }
@@ -1087,6 +1118,38 @@ export function ChatTab({
       return;
     }
 
+    // Bare `/clear` or `/new` spins up a fresh managed session immediately with the same config
+    if (attachments.length === 0 && isClearContextCommand(text)) {
+      if (activeSession.status === 'running') {
+        onToast?.('当前会话运行中，请先中断后再清空', 'warn');
+        return;
+      }
+      setSending(true);
+      setComposerError(null);
+      try {
+        const created = await api.createSession({
+          engine: activeSession.engine,
+          cwd: activeSession.cwd,
+          mode: activeSession.mode,
+          model: activeSession.model,
+        });
+        setPromptText('');
+        clearAttachmentsWithUrls();
+        setSessions((prev) => [created, ...prev]);
+        setActiveSessionId(created.id);
+        setActiveSession(created);
+        setTimeline(buildChatTimelineState([]));
+        setStick(true);
+        await triggerHaptic('light');
+        onToast?.('已开启新对话', 'ok');
+      } catch (err) {
+        setComposerError(err instanceof Error ? err.message : '新建对话失败');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
     setSending(true);
     setComposerError(null);
     try {
@@ -1171,6 +1234,78 @@ export function ChatTab({
     }
   };
 
+  const refreshFreshHerdrAgent = useCallback(
+    async (paneId: string, fetchScreen: boolean, fresh = true) => {
+      const latestStatus = await onRefreshHerdr(fresh);
+      if (activeHerdrTargetRef.current !== paneId) return;
+      const latestAgent =
+        latestStatus?.agents.find((a) => a.paneId === paneId) ??
+        herdrAgentsRef.current.find((a) => a.paneId === paneId);
+      if (latestAgent) {
+        await loadHerdrTranscript(latestAgent, true, fetchScreen);
+      }
+    },
+    [onRefreshHerdr, loadHerdrTranscript],
+  );
+
+  const handleClearHerdr = async (command = '/clear') => {
+    if (!activeHerdrAgent || sending) return;
+    const paneId = activeHerdrAgent.paneId;
+    const oldSessionId = (activeHerdrAgent.nativeSessionId ?? '').trim();
+    const baselineSeq = herdrLastSeqRef.current;
+
+    setSending(true);
+    setComposerError(null);
+    try {
+      await triggerHaptic('light');
+      const res = await api.sendHerdrPrompt(paneId, { text: command });
+      if (!res.ok) {
+        setComposerError(res.error || `执行 ${command} 失败`);
+        return;
+      }
+
+      // Immediately reset the chat canvas and guard against stale-session resurrection while
+      // the terminal CLI / herdr finishes rotating `nativeSessionId`.
+      herdrLoadReqSeqRef.current += 1;
+      clearDelayedRefreshTimers();
+      clearedHerdrGuardRef.current.set(paneId, {
+        oldSessionId,
+        baselineSeq,
+        clearedAtMs: Date.now(),
+      });
+      setPromptText('');
+      clearAttachmentsWithUrls();
+      clearInteractiveMenuWindow();
+      setDismissedChoiceSig(null);
+      setHerdrScreenText('');
+      setHerdrEvents([]);
+      herdrLastSeqRef.current = 0;
+      herdrLoadedKeyRef.current = '';
+      const convKey = buildConversationDraftKey('herdr', paneId);
+      setLocalNoticesByKey((prev) => {
+        if (!prev[convKey]) return prev;
+        const next = { ...prev };
+        delete next[convKey];
+        return next;
+      });
+      setStick(true);
+      onToast?.('已清空对话，开始新上下文', 'ok');
+
+      // Rapid fresh probes pick up the rotated nativeSessionId as soon as the CLI emits it
+      for (const delayMs of [250, 750, 1500, 2800]) {
+        scheduleDelayedRefresh(() => {
+          if (activeHerdrTargetRef.current !== paneId) return;
+          if (!clearedHerdrGuardRef.current.has(paneId)) return;
+          void refreshFreshHerdrAgent(paneId, false, true);
+        }, delayMs);
+      }
+    } catch (err) {
+      setComposerError(err instanceof Error ? err.message : `执行 ${command} 失败`);
+    } finally {
+      setSending(false);
+    }
+  };
+
   const handleSendHerdr = async (overrideText?: string) => {
     if (!activeHerdrAgent || sending) return;
     const text = (overrideText !== undefined ? overrideText : promptText).trim();
@@ -1190,12 +1325,20 @@ export function ChatTab({
       return;
     }
 
+    // Bare `/clear` or `/new` resets the chat view immediately and syncs the rotated session fast
+    if (attachments.length === 0 && isClearContextCommand(text)) {
+      await handleClearHerdr(text);
+      return;
+    }
+
+    const paneId = activeHerdrAgent.paneId;
+    const hadClearGuard = clearedHerdrGuardRef.current.has(paneId);
     const expectsInteractiveMenu = attachments.length === 0 && isInteractiveSlashPrompt(text);
 
     setSending(true);
     setComposerError(null);
     try {
-      const res = await api.sendHerdrPrompt(activeHerdrAgent.paneId, {
+      const res = await api.sendHerdrPrompt(paneId, {
         text: text || '请查看附件内容',
         attachments: attachments.length > 0 ? attachments : undefined,
       });
@@ -1213,16 +1356,13 @@ export function ChatTab({
           armInteractiveMenuWindow(45000, cmdName);
           onToast?.(`已打开 ${cmdName}，正在读取选项…`, 'info');
           scheduleDelayedRefresh(() => {
-            void loadHerdrTranscript(activeHerdrAgent, true, true);
-            void onRefreshHerdr();
+            void refreshFreshHerdrAgent(paneId, true, true);
           }, 300);
           scheduleDelayedRefresh(() => {
-            void loadHerdrTranscript(activeHerdrAgent, true, true);
-            void onRefreshHerdr();
+            void refreshFreshHerdrAgent(paneId, true, true);
           }, 850);
           scheduleDelayedRefresh(() => {
-            void loadHerdrTranscript(activeHerdrAgent, true, true);
-            void onRefreshHerdr();
+            void refreshFreshHerdrAgent(paneId, true, true);
           }, 1500);
         } else {
           clearInteractiveMenuWindow();
@@ -1236,17 +1376,21 @@ export function ChatTab({
                 ? `${presetMatch.label} (${presetMatch.tier})`
                 : presetMatch.label
               : targetModel;
-            const convKey = buildConversationDraftKey('herdr', activeHerdrAgent.paneId);
+            const convKey = buildConversationDraftKey('herdr', paneId);
             recordSelectedModel(convKey, targetModel, resolvedLabel);
             pushLocalNotice(convKey, 'model', `已切换模型 → ${resolvedLabel}`);
             onToast?.(`已切换模型：${resolvedLabel}`, 'ok');
           } else {
-            onToast?.(`已发送至 ${activeHerdrAgent.workspaceLabel || activeHerdrAgent.paneId}`, 'ok');
+            onToast?.(`已发送至 ${activeHerdrAgent.workspaceLabel || paneId}`, 'ok');
           }
-          scheduleDelayedRefresh(() => {
-            void loadHerdrTranscript(activeHerdrAgent, true, shouldFetchHerdrScreen);
-            void onRefreshHerdr();
-          }, 400);
+          // Always fetch fresh status before reading transcript so newly rotated session IDs appear immediately
+          const probeDelays = hadClearGuard ? [250, 750, 1500, 2800] : [350];
+          for (const delayMs of probeDelays) {
+            scheduleDelayedRefresh(() => {
+              if (activeHerdrTargetRef.current !== paneId) return;
+              void refreshFreshHerdrAgent(paneId, shouldFetchHerdrScreen, true);
+            }, delayMs);
+          }
         }
       }
     } catch (err) {
@@ -1293,6 +1437,10 @@ export function ChatTab({
       }
       if (cmd.directAction === 'run_compact') {
         await handleCompactHerdr();
+        return;
+      }
+      if (cmd.directAction === 'clear_chat') {
+        await handleClearHerdr(cmd.command);
         return;
       }
       if (cmd.takesArgs) {

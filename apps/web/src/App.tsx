@@ -480,46 +480,51 @@ export function App() {
     [api, showToast],
   );
 
-  const refreshHerdr = useCallback(async () => {
-    if (!api) return;
-    try {
-      const next = await api.getHerdrStatus();
-      consecutiveOfflineRef.current = 0;
-      wasOnlineRef.current = true;
-      setOnlineState('online');
-      setOfflineDiag(null);
-      setHerdrStatus(next);
-      dispatchHerdrTransitions(next.agents);
-      void syncExternalNotifyInbox(next.notifyEventSeq);
-    } catch (err) {
-      consecutiveOfflineRef.current += 1;
-      if (consecutiveOfflineRef.current >= 3) {
-        setOnlineState('offline');
-        const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
-        setOfflineDiag(diagnoseConnectionError(err, label));
+  const refreshHerdr = useCallback(
+    async (fresh = false): Promise<HerdrStatus | null> => {
+      if (!api) return null;
+      try {
+        const next = await api.getHerdrStatus(fresh);
+        consecutiveOfflineRef.current = 0;
+        wasOnlineRef.current = true;
+        setOnlineState('online');
+        setOfflineDiag(null);
+        setHerdrStatus(next);
+        dispatchHerdrTransitions(next.agents);
+        void syncExternalNotifyInbox(next.notifyEventSeq);
+        return next;
+      } catch (err) {
+        consecutiveOfflineRef.current += 1;
+        if (consecutiveOfflineRef.current >= 3) {
+          setOnlineState('offline');
+          const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
+          setOfflineDiag(diagnoseConnectionError(err, label));
+        }
+        const now = Date.now();
+        if (
+          wasOnlineRef.current &&
+          consecutiveOfflineRef.current >= 3 &&
+          now - lastOfflineNotifyAtRef.current >= 5 * 60 * 1000
+        ) {
+          lastOfflineNotifyAtRef.current = now;
+          const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
+          const formatted = formatStructuredNotification({
+            source: '节点',
+            targetLabel: label,
+            reason: '连接断开',
+            summary: '无法连接到守护进程，请检查网络或隧道状态',
+          });
+          void notifyAgentEvent({
+            ...formatted,
+            kind: 'error',
+            forceWhenVisible: true,
+          });
+        }
+        return null;
       }
-      const now = Date.now();
-      if (
-        wasOnlineRef.current &&
-        consecutiveOfflineRef.current >= 3 &&
-        now - lastOfflineNotifyAtRef.current >= 5 * 60 * 1000
-      ) {
-        lastOfflineNotifyAtRef.current = now;
-        const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
-        const formatted = formatStructuredNotification({
-          source: '节点',
-          targetLabel: label,
-          reason: '连接断开',
-          summary: '无法连接到守护进程，请检查网络或隧道状态',
-        });
-        void notifyAgentEvent({
-          ...formatted,
-          kind: 'error',
-          forceWhenVisible: true,
-        });
-      }
-    }
-  }, [api, activeServer, dispatchHerdrTransitions, syncExternalNotifyInbox]);
+    },
+    [api, activeServer, dispatchHerdrTransitions, syncExternalNotifyInbox],
+  );
 
   // Initial load & visibility-aware Herdr polling + online/foreground instant wakeup
   useEffect(() => {

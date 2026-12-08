@@ -385,6 +385,24 @@ function handleHerdrPrompt(
     return jsonResponse({ ok: true, output: `Switched model to ${nextModel}` });
   }
 
+  // Handle /clear or /new
+  if (/^\/(?:clear|new)$/i.test(text)) {
+    agentState.events = [];
+    agentState.pendingChoice = null;
+    agentState.screenText = '新对话已就绪，输入指令开始任务…';
+    agentState.info = {
+      ...agentState.info,
+      nativeSessionId: `demo-sess-${Date.now().toString(36)}`,
+      agentStatus: 'idle',
+      activeTool: undefined,
+      lastPreview: '新对话已就绪',
+      lastActivityAt: now,
+      stateChangeSeq: (agentState.info.stateChangeSeq ?? 0) + 1,
+    };
+    syncHerdrSnapshots(s);
+    return jsonResponse({ ok: true, output: 'Conversation cleared' });
+  }
+
   // Handle /compact
   if (/^\/compact\b/i.test(text)) {
     const seq = nextSeq(agentState.events);

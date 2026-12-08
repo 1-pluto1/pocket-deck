@@ -6,6 +6,7 @@ import { TimelineView } from '../components/TimelineView';
 import { ComposerBar } from '../components/chat/ComposerBar';
 import { FilePreviewView } from '../components/workspace/FilePreviewView';
 import { getParentRelDir, parseFileRefTarget, resolveWorkspaceFileTarget } from '../lib/file-ref';
+import { isClearContextCommand, resolveHerdrTranscriptLoadPlan } from '../lib/herdr-clear';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -283,5 +284,69 @@ describe('TimelineView 1-tap copy on user messages', () => {
         configurable: true,
       });
     }
+  });
+});
+
+describe('Herdr /clear & /new instant reset guard', () => {
+  it('recognizes bare /clear and /new commands without matching prompts with extra args', () => {
+    expect(isClearContextCommand('/clear')).toBe(true);
+    expect(isClearContextCommand('  /CLEAR ')).toBe(true);
+    expect(isClearContextCommand('/new')).toBe(true);
+    expect(isClearContextCommand('/clear all')).toBe(false);
+    expect(isClearContextCommand('please /clear')).toBe(false);
+  });
+
+  it('prevents stale pre-clear session resurrection until herdr rotates nativeSessionId', () => {
+    const guard = { oldSessionId: 'sess-old', baselineSeq: 48, clearedAtMs: 1000 };
+
+    // While herdr still reports sess-old, never reset afterSeq to 0 (no old-message resurrection)
+    expect(
+      resolveHerdrTranscriptLoadPlan({
+        paneId: 'w1:p1',
+        nativeSessionId: 'sess-old',
+        loadedKey: '',
+        currentLastSeq: 0,
+        forceFull: false,
+        guard,
+      }),
+    ).toEqual({
+      kind: 'guarded_old_session',
+      loadKey: 'w1:p1:sess-old',
+      sinceSeq: 48,
+    });
+
+    // As soon as herdr rotates to sess-new, release the guard and load from afterSeq = 0
+    expect(
+      resolveHerdrTranscriptLoadPlan({
+        paneId: 'w1:p1',
+        nativeSessionId: 'sess-new',
+        loadedKey: 'w1:p1:sess-old',
+        currentLastSeq: 48,
+        forceFull: false,
+        guard,
+      }),
+    ).toEqual({
+      kind: 'normal',
+      loadKey: 'w1:p1:sess-new',
+      sinceSeq: 0,
+      clearGuard: true,
+    });
+
+    // If herdr clears nativeSessionId to empty before first prompt, also release guard cleanly
+    expect(
+      resolveHerdrTranscriptLoadPlan({
+        paneId: 'w1:p1',
+        nativeSessionId: '',
+        loadedKey: 'w1:p1:sess-old',
+        currentLastSeq: 48,
+        forceFull: false,
+        guard,
+      }),
+    ).toEqual({
+      kind: 'normal',
+      loadKey: 'w1:p1:',
+      sinceSeq: 0,
+      clearGuard: true,
+    });
   });
 });

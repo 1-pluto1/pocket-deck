@@ -403,8 +403,8 @@ export class PocketDeckApi {
     });
   }
 
-  getHerdrStatus(): Promise<HerdrStatus> {
-    return this.request<HerdrStatus>('/api/herdr/status');
+  getHerdrStatus(fresh = false): Promise<HerdrStatus> {
+    return this.request<HerdrStatus>(fresh ? '/api/herdr/status?fresh=1' : '/api/herdr/status');
   }
 
   getHerdrTranscript(

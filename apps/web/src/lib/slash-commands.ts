@@ -16,7 +16,7 @@ export interface SlashCommandDef {
   /** If true, sending to a live Herdr agent is expected to open an interactive TUI picker. */
   opensInteractiveMenu?: boolean;
   /** Direct UI action handled natively by ChatTab without needing a TUI menu. */
-  directAction?: 'open_model_picker' | 'run_compact';
+  directAction?: 'open_model_picker' | 'run_compact' | 'clear_chat';
   /** Local action key for managed sessions (View A). */
   managedAction?: 'open_settings' | 'mode_plan' | 'mode_auto' | 'mode_accept_edits' | 'mode_default';
 }
@@ -158,8 +158,9 @@ const AGY_COMMANDS: SlashCommandDef[] = [
   {
     command: '/clear',
     label: '清空对话',
-    description: '重置当前上下文',
+    description: '重置上下文并立即开启新对话',
     category: 'session',
+    directAction: 'clear_chat',
   },
   {
     command: '/status',
@@ -288,8 +289,9 @@ const CLAUDE_COMMANDS: SlashCommandDef[] = [
   {
     command: '/clear',
     label: '清空对话',
-    description: '开启空白上下文',
+    description: '立即开启空白新对话',
     category: 'session',
+    directAction: 'clear_chat',
   },
   {
     command: '/mcp',
@@ -382,6 +384,7 @@ const CODEX_COMMANDS: SlashCommandDef[] = [
     label: '新对话',
     description: '清空当前上下文开始新任务',
     category: 'session',
+    directAction: 'clear_chat',
   },
   {
     command: '/diff',
@@ -439,6 +442,7 @@ const GENERIC_COMMANDS: SlashCommandDef[] = [
     label: '清空对话',
     description: '清空当前对话',
     category: 'session',
+    directAction: 'clear_chat',
   },
   {
     command: '/status',
