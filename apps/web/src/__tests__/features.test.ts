@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { TimelineItem } from '../lib/chat-reducer';
+import {
+  isTimelineOverflowing,
+  resolveScrollStickState,
+  resolveTouchEndStickState,
+} from '../lib/chat-scroll';
 import { buildExportFilename, filterTimelineItems, formatTimelineAsMarkdown } from '../lib/chat-export';
 import { ApiError } from '../lib/api';
 import {
@@ -649,5 +654,49 @@ describe('markdown tables: horizontal scroll wrapper, alignment, and pipes insid
     expect(prose).not.toContain('pd-chip-row');
     expect(prose).toContain('foo__bar__baz');
     expect(prose).toContain('<strong>bold</strong>');
+  });
+});
+
+describe('chat-scroll: stick-to-bottom pill hysteresis and touch-end re-stick', () => {
+  it('hides scroll-to-bottom pill when non-overflowing, on slow finger drag to bottom, and on sub-pixel momentum stop', () => {
+    // Non-overflowing short chat never shows pill
+    const shortMetrics = { scrollTop: 0, scrollHeight: 420, clientHeight: 400 };
+    expect(isTimelineOverflowing(shortMetrics)).toBe(false);
+    expect(resolveScrollStickState({ metrics: shortMetrics, prevScrollTop: 0, userDragging: false })).toBe(
+      true,
+    );
+
+    // Deliberately scrolling up past 48px unsticks -> shows pill
+    const scrolledUp = { scrollTop: 1200, scrollHeight: 2000, clientHeight: 600 }; // dist = 200
+    expect(resolveScrollStickState({ metrics: scrolledUp, prevScrollTop: 1280, userDragging: false })).toBe(
+      false,
+    );
+
+    // Slow finger drag all the way to bottom + finger lift -> immediately re-sticks (hides pill)
+    const atBottom = { scrollTop: 1396, scrollHeight: 2000, clientHeight: 600 }; // dist = 4
+    expect(resolveScrollStickState({ metrics: atBottom, prevScrollTop: 1395, userDragging: true })).toBe(
+      true,
+    );
+    expect(resolveTouchEndStickState({ metrics: atBottom, currentStickRef: false })).toBe(true);
+
+    // Sub-pixel deceleration frame (< 2px delta) arriving within 28px of bottom -> re-sticks!
+    const nearBottomSubPixel = { scrollTop: 1384.6, scrollHeight: 2000, clientHeight: 600 }; // dist = 15.4
+    expect(
+      resolveScrollStickState({
+        metrics: nearBottomSubPixel,
+        prevScrollTop: 1383.8,
+        userDragging: false,
+      }),
+    ).toBe(true);
+
+    // Pulling upward while starting from bottom (dist = 12, userDragging + scrollingUp) does NOT falsely re-stick
+    const startingPullUp = { scrollTop: 1388, scrollHeight: 2000, clientHeight: 600 };
+    expect(
+      resolveScrollStickState({
+        metrics: startingPullUp,
+        prevScrollTop: 1400,
+        userDragging: true,
+      }),
+    ).toBeNull();
   });
 });

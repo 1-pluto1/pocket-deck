@@ -20,6 +20,11 @@ import {
   type ChatTimelineState,
 } from '../lib/chat-reducer';
 import {
+  isTimelineOverflowing,
+  resolveScrollStickState,
+  resolveTouchEndStickState,
+} from '../lib/chat-scroll';
+import {
   computeViewedTimestamp,
   countHerdrAgentGroups,
   groupHerdrAgents,
@@ -277,7 +282,6 @@ export function ChatTab({
   }, []);
   const prevScrollSigRef = useRef('');
   const lastScrollTopRef = useRef(0);
-  const lastUpwardIntentAtRef = useRef(0);
   const userDraggingScrollRef = useRef(false);
   const touchStartYRef = useRef<number | null>(null);
 
@@ -715,25 +719,31 @@ export function ChatTab({
     lastScrollTopRef.current = el.scrollTop;
   }, [scrollSig]);
 
-  const isTimelineScrollable = (): boolean => {
+  const getTimelineMetrics = () => {
     const el = scrollContainerRef.current;
-    return Boolean(el && el.scrollHeight - el.clientHeight > 24);
+    if (!el) return null;
+    return {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+    };
   };
 
   const handleTimelineTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isTimelineScrollable()) return;
+    const metrics = getTimelineMetrics();
+    if (!metrics || !isTimelineOverflowing(metrics)) return;
     userDraggingScrollRef.current = true;
     touchStartYRef.current = e.touches[0]?.clientY ?? null;
   };
 
   const handleTimelineTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!isTimelineScrollable()) return;
+    const metrics = getTimelineMetrics();
+    if (!metrics || !isTimelineOverflowing(metrics)) return;
     const startY = touchStartYRef.current;
     const curY = e.touches[0]?.clientY;
-    // Finger moving downward means scrolling UP toward earlier history -> release auto-stick via ref
+    // Finger moving downward means scrolling UP toward earlier history -> pause auto-stick via ref
     // (avoid triggering a synchronous React re-render mid-touch drag!)
     if (startY !== null && curY !== undefined && curY - startY > 6) {
-      lastUpwardIntentAtRef.current = Date.now();
       stickToBottomRef.current = false;
     }
   };
@@ -741,51 +751,43 @@ export function ChatTab({
   const handleTimelineTouchEnd = () => {
     userDraggingScrollRef.current = false;
     touchStartYRef.current = null;
-    if (!isTimelineScrollable()) {
-      if (!stickToBottomRef.current || !stickToBottom) {
-        setStick(true);
-      }
-      return;
-    }
-    if (!stickToBottomRef.current && stickToBottom) {
-      setStickToBottom(false);
+    const metrics = getTimelineMetrics();
+    if (!metrics) return;
+    const nextStick = resolveTouchEndStickState({
+      metrics,
+      currentStickRef: stickToBottomRef.current,
+    });
+    if (nextStick !== stickToBottomRef.current || nextStick !== stickToBottom) {
+      setStick(nextStick);
     }
   };
 
   const handleTimelineWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (!isTimelineScrollable()) return;
+    const metrics = getTimelineMetrics();
+    if (!metrics || !isTimelineOverflowing(metrics)) return;
     if (e.deltaY < 0) {
-      lastUpwardIntentAtRef.current = Date.now();
-      if (stickToBottomRef.current) setStick(false);
+      stickToBottomRef.current = false;
     }
   };
 
   const handleTimelineScroll = () => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    if (el.scrollHeight - el.clientHeight <= 24) {
-      if (!stickToBottomRef.current || !stickToBottom) {
-        setStick(true);
-      }
+    const metrics = getTimelineMetrics();
+    if (!metrics) return;
+    const prevTop = lastScrollTopRef.current;
+    lastScrollTopRef.current = metrics.scrollTop;
+    const nextStick = resolveScrollStickState({
+      metrics,
+      prevScrollTop: prevTop,
+      userDragging: userDraggingScrollRef.current,
+    });
+    if (nextStick === null) return;
+    if (userDraggingScrollRef.current) {
+      // Defer React state sync until touchend to avoid jank mid-drag
+      stickToBottomRef.current = nextStick;
       return;
     }
-    const currentTop = el.scrollTop;
-    const scrollingUp = currentTop < lastScrollTopRef.current - 2;
-    const scrollingDown = currentTop > lastScrollTopRef.current + 2;
-    lastScrollTopRef.current = currentTop;
-    const distFromBottom = el.scrollHeight - currentTop - el.clientHeight;
-    if (scrollingUp && distFromBottom > 8) {
-      lastUpwardIntentAtRef.current = Date.now();
-      if (stickToBottomRef.current) setStick(false);
-      return;
-    }
-    if (
-      !userDraggingScrollRef.current &&
-      scrollingDown &&
-      distFromBottom < 12 &&
-      Date.now() - lastUpwardIntentAtRef.current > 700
-    ) {
-      if (!stickToBottomRef.current) setStick(true);
+    if (nextStick !== stickToBottomRef.current || nextStick !== stickToBottom) {
+      setStick(nextStick);
     }
   };
 
