@@ -125,6 +125,10 @@ async function showWebSystemNotification(params: {
 
   const targetUrl = params.agentTarget ? `/?agent=${encodeURIComponent(params.agentTarget)}` : '/';
   const tag = `pocketdeck-${params.kind}-${params.agentTarget || 'general'}`;
+  const iconUrl =
+    typeof window.location?.origin === 'string' && /^https?:\/\//i.test(window.location.origin)
+      ? new URL('/icon-192.png', window.location.origin).href
+      : '/icon-192.png';
 
   // Android Chromium / Edge PWA requires ServiceWorkerRegistration.showNotification()
   // (calling `new Notification()` directly throws Illegal constructor on Android).
@@ -139,8 +143,7 @@ async function showWebSystemNotification(params: {
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(params.title, {
           body: params.body,
-          icon: '/icon-192.png',
-          badge: '/icon-192.png',
+          icon: iconUrl,
           tag,
           renotify: true,
           vibrate: params.kind === 'done' ? [120, 60, 120] : [180, 80, 180, 80, 220],
@@ -160,7 +163,7 @@ async function showWebSystemNotification(params: {
   try {
     new Notification(params.title, {
       body: params.body,
-      icon: '/icon-192.png',
+      icon: iconUrl,
       tag,
     });
     return true;
