@@ -5,7 +5,6 @@ import {
   Download,
   FolderGit2,
   Plus,
-  RefreshCw,
   Search,
   Trash2,
   X,
@@ -50,7 +49,6 @@ export interface ConversationListViewProps {
   onToggleAgentSearch: () => void;
   onChangeAgentQuery: (q: string) => void;
   onCloseAgentSearch: () => void;
-  onRefreshHerdr: () => void;
   onOpenNew: () => void;
   onChangeAgentGroupBy: (mode: AgentGroupByMode) => void;
   onChangeAgentGroupFilter: (filter: ConversationGroupId | 'all') => void;
@@ -91,7 +89,6 @@ export function ConversationListView({
   onToggleAgentSearch,
   onChangeAgentQuery,
   onCloseAgentSearch,
-  onRefreshHerdr,
   onOpenNew,
   onChangeAgentGroupBy,
   onChangeAgentGroupFilter,
@@ -253,14 +250,6 @@ export function ConversationListView({
                 <Search className="h-3.5 w-3.5" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={onRefreshHerdr}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
-              aria-label="刷新"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
             <button
               type="button"
               onClick={onOpenNew}

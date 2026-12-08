@@ -1674,7 +1674,6 @@ export function ChatTab({
           setAgentSearchOpen(false);
           setAgentQuery('');
         }}
-        onRefreshHerdr={() => void onRefreshHerdr()}
         onOpenNew={() => {
           if (herdrStatus?.running) {
             setSpawnError(null);
