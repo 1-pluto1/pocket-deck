@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/logo.png" alt="PocketDeck Logo" width="112" height="112" />
+  <img src="docs/assets/pocketdeck-logo.png" alt="PocketDeck Logo" width="112" height="112" />
   <h1>PocketDeck</h1>
   <p><strong>A simple, self-hosted pocket remote for Claude Code, Codex, and AGY.</strong></p>
   <p><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>

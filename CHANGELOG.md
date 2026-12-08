@@ -5,7 +5,7 @@ All notable changes to PocketDeck are documented here.
 ## [v0.3.0] - 2026-12-08
 
 ### Added
-- **Brand Identity & True PWA Icons**: Added new transparent-background PocketDeck logo (`docs/assets/logo.png`), matching vector favicon (`icon.svg`), `192×192` / `512×512` / `maskable` / `apple-touch-icon` PNG icons, `display_override: ["fullscreen", "standalone"]` in `manifest.webmanifest`, and matching Android adaptive vector launcher icon in `scripts/patch-android-project.mjs`.
+- **Brand Identity & True PWA Icons**: Added new transparent-background PocketDeck logo (`docs/assets/pocketdeck-logo.png`), matching vector favicon (`icon.svg`), `192×192` / `512×512` / `maskable` / `apple-touch-icon` PNG icons, `display_override: ["fullscreen", "standalone"]` in `manifest.webmanifest`, and matching Android adaptive vector launcher icon in `scripts/patch-android-project.mjs`.
 - **Interactive Choice & Approval Modal (`AgentChoiceModal`)**: Automatically parses structured agent questions and live terminal menus into a mobile-native selection modal (single-select, multi-select, custom "Other" reply, interactive arrow controls, and `Esc` cancel).
 - **Slash Commands & 1-Tap Model Switching**: Added `/` slash-command autocomplete (`slash-commands.ts`), a 1-tap Model Picker modal with verified CLI model slugs, persistent clickable header model badge, inline timeline switch notices, and direct background `/compact`.
 - **Mobile Desktop Terminal Keyboard (`TerminalKeyboard`)**: Added a 3-tab PC keyboard (`QWERTY` + sticky `Ctrl`/`Alt`/`Shift`, `F1–F12` & symbols, Agent/Shell/tmux/Vim shortcuts) with clean 1-tap switching to the phone's native IME (hiding the virtual keyboard completely).
