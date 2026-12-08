@@ -91,6 +91,7 @@ export interface DemoState {
   notifyEvents: ExternalNotifyEvent[];
   notifyEventSeq: number;
   usageFeedUrl: string;
+  cliPermissions: Record<string, { allow: string[]; deny: string[]; toolPermission?: string }>;
   workspaces: Map<string, DemoWorkspaceFixture>;
 }
 
@@ -1156,6 +1157,21 @@ export function createInitialDemoState(): DemoState {
     notifyEvents: [],
     notifyEventSeq: 0,
     usageFeedUrl: '',
+    cliPermissions: {
+      'agy:global': {
+        allow: ['command(pnpm test)', 'command(git status)', 'mcp(agy-fast_fast/*)'],
+        deny: ['command(rm -rf)', 'command(sudo)'],
+        toolPermission: 'always-proceed',
+      },
+      'claude:global': {
+        allow: ['Bash(pnpm test*)', 'Bash(git status)', 'Read', 'Edit'],
+        deny: ['Bash(rm -rf*)'],
+      },
+      'claude:project': {
+        allow: ['Bash(vitest run*)'],
+        deny: [],
+      },
+    },
     workspaces: createInitialWorkspaces(),
   };
 }

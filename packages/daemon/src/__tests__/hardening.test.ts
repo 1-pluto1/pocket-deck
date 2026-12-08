@@ -21,6 +21,7 @@ import {
   saveConfig,
 } from '../config.js';
 import { type PocketDeckServerHandle, createPocketDeckServer } from '../server.js';
+import { mutateCliPermissionRule, readCliPermissions } from '../permissions.js';
 import { SessionStore } from '../store.js';
 import { parseNvidiaSmiOutput } from '../system.js';
 import { UsageAnalyticsService } from '../usage.js';
@@ -675,6 +676,193 @@ describe('Daemon disk-write debounce and Codex header cache optimizations', () =
       expect(openSpy).toHaveBeenCalledWith(codexFile, 'r');
     } finally {
       openSpy.mockRestore();
+    }
+  });
+});
+
+describe('Native CLI permissions store and security boundaries', () => {
+  it('adds and removes AGY allow/deny rules atomically while preserving unrelated settings keys', () => {
+    const homeDir = makeTempDir('pd-perm-home-');
+    const allowedRoot = makeTempDir('pd-perm-root-');
+    const agyDir = path.join(homeDir, '.gemini', 'antigravity-cli');
+    fs.mkdirSync(agyDir, { recursive: true });
+    const settingsPath = path.join(agyDir, 'settings.json');
+    fs.writeFileSync(
+      settingsPath,
+      JSON.stringify(
+        {
+          model: 'Gemini 4 Neon (XHigh)',
+          toolPermission: 'always-proceed',
+          notifications: { enabled: true },
+          permissions: {
+            allow: ['command(git status)'],
+            deny: ['command(rm -rf)'],
+            ask: ['command(git push)'],
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+
+    const initial = readCliPermissions({ engine: 'agy', allowedRoot, homeDir });
+    expect(initial.allow).toEqual(['command(git status)']);
+    expect(initial.deny).toEqual(['command(rm -rf)']);
+    expect(initial.toolPermission).toBe('always-proceed');
+
+    const added = mutateCliPermissionRule({
+      action: 'add',
+      engine: 'agy',
+      kind: 'allow',
+      rule: 'command(pytest)',
+      allowedRoot,
+      homeDir,
+    });
+    expect(added.changed).toBe(true);
+    expect(added.allow).toEqual(['command(git status)', 'command(pytest)']);
+
+    // Duplicate add is a clean no-op
+    const dup = mutateCliPermissionRule({
+      action: 'add',
+      engine: 'agy',
+      kind: 'allow',
+      rule: 'command(pytest)',
+      allowedRoot,
+      homeDir,
+    });
+    expect(dup.changed).toBe(false);
+
+    // Unrelated keys and permissions.ask must remain untouched on disk
+    const persisted = JSON.parse(fs.readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
+    expect(persisted.model).toBe('Gemini 4 Neon (XHigh)');
+    expect((persisted.permissions as Record<string, unknown>).ask).toEqual(['command(git push)']);
+
+    const removed = mutateCliPermissionRule({
+      action: 'remove',
+      engine: 'agy',
+      kind: 'deny',
+      rule: 'command(rm -rf)',
+      allowedRoot,
+      homeDir,
+    });
+    expect(removed.changed).toBe(true);
+    expect(removed.deny).toEqual([]);
+  });
+
+  it('enforces allowedRoot confinement for project-scoped Claude rules and rejects malformed rules/JSON', () => {
+    const homeDir = makeTempDir('pd-perm-claude-home-');
+    const allowedRoot = makeTempDir('pd-perm-claude-root-');
+    const outsideDir = makeTempDir('pd-perm-claude-outside-');
+    const projectDir = path.join(allowedRoot, 'demo-repo');
+    fs.mkdirSync(projectDir, { recursive: true });
+
+    const created = mutateCliPermissionRule({
+      action: 'add',
+      engine: 'claude',
+      scope: 'project',
+      cwd: projectDir,
+      kind: 'allow',
+      rule: 'Bash(pnpm test*)',
+      allowedRoot,
+      homeDir,
+    });
+    expect(created.scope).toBe('project');
+    expect(created.filePath).toBe('.claude/settings.local.json');
+    expect(created.allow).toEqual(['Bash(pnpm test*)']);
+    expect(fs.existsSync(path.join(projectDir, '.claude', 'settings.local.json'))).toBe(true);
+
+    // Outside allowedRoot must fail closed with 403
+    expect(() =>
+      readCliPermissions({
+        engine: 'claude',
+        scope: 'project',
+        cwd: outsideDir,
+        allowedRoot,
+        homeDir,
+      }),
+    ).toThrow(/outside allowed root/i);
+
+    // Control characters & unsupported engines must be rejected
+    expect(() =>
+      mutateCliPermissionRule({
+        action: 'add',
+        engine: 'agy',
+        kind: 'allow',
+        rule: 'command(foo)\nrm -rf /',
+        allowedRoot,
+        homeDir,
+      }),
+    ).toThrow(/control characters/i);
+    expect(() => readCliPermissions({ engine: 'codex', allowedRoot, homeDir })).toThrow(
+      /Unsupported permissions engine/i,
+    );
+
+    // Malformed existing settings.json must refuse to overwrite
+    const badPath = path.join(homeDir, '.claude', 'settings.json');
+    fs.mkdirSync(path.dirname(badPath), { recursive: true });
+    fs.writeFileSync(badPath, '{not-valid-json', 'utf8');
+    expect(() =>
+      mutateCliPermissionRule({
+        action: 'add',
+        engine: 'claude',
+        scope: 'global',
+        kind: 'allow',
+        rule: 'Read',
+        allowedRoot,
+        homeDir,
+      }),
+    ).toThrow(/invalid JSON/i);
+    expect(fs.readFileSync(badPath, 'utf8')).toBe('{not-valid-json');
+  });
+
+  it('serves GET/POST/DELETE /api/cli-permissions over HTTP with Bearer auth', async () => {
+    const homeDir = makeTempDir('pd-perm-http-home-');
+    const dataDir = makeTempDir('pd-perm-http-data-');
+    const allowedRoot = makeTempDir('pd-perm-http-root-');
+    const token = 'perm-test-token-123456';
+    const cfg: DaemonConfig = {
+      host: '127.0.0.1',
+      port: 0,
+      authToken: token,
+      defaultCwd: allowedRoot,
+      allowedRoot,
+      dataDir,
+      notify: { ...DEFAULT_NOTIFY },
+      snippets: [...DEFAULT_SNIPPETS],
+      usage: { ...DEFAULT_USAGE },
+    };
+    const handle = createPocketDeckServer(cfg, { usageHomeDir: homeDir });
+    const { port } = await handle.start();
+    const base = `http://127.0.0.1:${port}`;
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    try {
+      const addRes = await fetch(`${base}/api/cli-permissions/rule`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ engine: 'agy', kind: 'allow', rule: 'command(agent-check)' }),
+      });
+      expect(addRes.status).toBe(200);
+      const addedBody = (await addRes.json()) as { allow: string[]; changed: boolean };
+      expect(addedBody.changed).toBe(true);
+      expect(addedBody.allow).toContain('command(agent-check)');
+
+      const getRes = await fetch(`${base}/api/cli-permissions?engine=agy`, { headers });
+      expect(getRes.status).toBe(200);
+      const getBody = (await getRes.json()) as { allow: string[] };
+      expect(getBody.allow).toEqual(['command(agent-check)']);
+
+      const delRes = await fetch(`${base}/api/cli-permissions/rule`, {
+        method: 'DELETE',
+        headers,
+        body: JSON.stringify({ engine: 'agy', kind: 'allow', rule: 'command(agent-check)' }),
+      });
+      expect(delRes.status).toBe(200);
+      const delBody = (await delRes.json()) as { allow: string[]; changed: boolean };
+      expect(delBody.changed).toBe(true);
+      expect(delBody.allow).toEqual([]);
+    } finally {
+      await handle.close();
     }
   });
 });

@@ -3,8 +3,11 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MarkdownView } from '../components/MarkdownView';
 import { TimelineView } from '../components/TimelineView';
+import { ChatToolsSheet } from '../components/chat/ChatToolsSheet';
 import { ComposerBar } from '../components/chat/ComposerBar';
 import { FilePreviewView } from '../components/workspace/FilePreviewView';
+import type { PocketDeckApi } from '../lib/api';
+import { buildWrappedCommandSuggestion } from '../lib/cli-permissions';
 import { getParentRelDir, parseFileRefTarget, resolveWorkspaceFileTarget } from '../lib/file-ref';
 import { isClearContextCommand, resolveHerdrTranscriptLoadPlan } from '../lib/herdr-clear';
 
@@ -416,5 +419,129 @@ describe('ActivityTraceBlock expanded header flex layout', () => {
     expect(spans[1]!.className).toContain('min-w-0');
     expect(spans[1]!.className).toContain('flex-1');
     expect(spans[1]!.className).toContain('truncate');
+  });
+});
+
+describe('ChatToolsSheet & Permissions rule modal', () => {
+  it('builds wrapped command suggestions for AGY and Claude without double-wrapping', () => {
+    expect(buildWrappedCommandSuggestion('agy', 'pytest')).toBe('command(pytest)');
+    expect(buildWrappedCommandSuggestion('agy', 'command(pytest)')).toBeNull();
+    expect(buildWrappedCommandSuggestion('claude', 'pnpm test*')).toBe('Bash(pnpm test*)');
+    expect(buildWrappedCommandSuggestion('claude', 'Read')).toBeNull();
+  });
+
+  it('supports 2-tap clear confirm and manages AGY allow/deny rules directly inside the sheet', async () => {
+    let allowRules = ['command(git status)'];
+    const mockApi = {
+      getCliPermissions: vi.fn(async () => ({
+        engine: 'agy' as const,
+        scope: 'global' as const,
+        supported: true,
+        filePath: '~/.gemini/antigravity-cli/settings.json',
+        exists: true,
+        allow: [...allowRules],
+        deny: ['command(rm -rf)'],
+      })),
+      addCliPermissionRule: vi.fn(async (req: { rule: string }) => {
+        allowRules = [...allowRules, req.rule];
+        return {
+          engine: 'agy' as const,
+          scope: 'global' as const,
+          supported: true,
+          filePath: '~/.gemini/antigravity-cli/settings.json',
+          exists: true,
+          allow: [...allowRules],
+          deny: ['command(rm -rf)'],
+          changed: true,
+        };
+      }),
+      removeCliPermissionRule: vi.fn(async (req: { rule: string }) => {
+        allowRules = allowRules.filter((r) => r !== req.rule);
+        return {
+          engine: 'agy' as const,
+          scope: 'global' as const,
+          supported: true,
+          filePath: '~/.gemini/antigravity-cli/settings.json',
+          exists: true,
+          allow: [...allowRules],
+          deny: ['command(rm -rf)'],
+          changed: true,
+        };
+      }),
+    } as unknown as PocketDeckApi;
+
+    const onRunClear = vi.fn();
+    const onRunCompact = vi.fn();
+    const onClose = vi.fn();
+
+    const host = mount(
+      createElement(ChatToolsSheet, {
+        open: true,
+        initialView: 'main',
+        mode: 'herdr',
+        engine: 'agy',
+        cwd: '/workspace/pocket-deck',
+        api: mockApi,
+        currentModelLabel: 'Gemini 4 Neon',
+        onClose,
+        onOpenModelPicker: vi.fn(),
+        onRunCompact,
+        onRunClear,
+        onSelectSlashCommand: vi.fn(),
+        onToast: vi.fn(),
+      }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Clear requires 2-tap confirmation
+    const clearBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('清空新对话'),
+    );
+    expect(clearBtn).toBeDefined();
+    act(() => {
+      clearBtn!.click();
+    });
+    expect(onRunClear).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('再点确认清空');
+
+    // Open Permissions sub-view inside the same modal
+    const permBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('权限规则'),
+    );
+    expect(permBtn).toBeDefined();
+    act(() => {
+      permBtn!.click();
+    });
+    expect(host.textContent).toContain('command(git status)');
+
+    // Click quick preset chip to add a rule in 1 tap
+    const pytestPreset = Array.from(host.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'pytest',
+    );
+    expect(pytestPreset).toBeDefined();
+    await act(async () => {
+      pytestPreset!.click();
+      await Promise.resolve();
+    });
+    expect(mockApi.addCliPermissionRule).toHaveBeenCalledWith(
+      expect.objectContaining({ engine: 'agy', kind: 'allow', rule: 'command(pytest)' }),
+    );
+    expect(host.textContent).toContain('command(pytest)');
+
+    // Remove the existing rule in 1 tap
+    const removeBtn = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="移除规则 command(git status)"]',
+    );
+    expect(removeBtn).not.toBeNull();
+    await act(async () => {
+      removeBtn!.click();
+      await Promise.resolve();
+    });
+    expect(mockApi.removeCliPermissionRule).toHaveBeenCalledWith(
+      expect.objectContaining({ engine: 'agy', kind: 'allow', rule: 'command(git status)' }),
+    );
   });
 });

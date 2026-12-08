@@ -67,6 +67,7 @@ import { formatStructuredNotification } from '../lib/notify-rules';
 import { DirectoryPickerSheet } from './DirectoryPicker';
 import type { TerminalAttachTarget } from './TerminalTab';
 import { ImportNativeSessionsModal, NewSessionModal, SpawnHerdrModal } from './chat/ChatModals';
+import type { ChatToolsInitialView } from './chat/ChatToolsSheet';
 import { ConversationListView } from './chat/ConversationListView';
 import { HerdrChatView } from './chat/HerdrChatView';
 import { ManagedChatView } from './chat/ManagedChatView';
@@ -152,6 +153,8 @@ export function ChatTab({
   const [editSessionModel, setEditSessionModel] = useState('');
   const [savingSessionSettings, setSavingSessionSettings] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [toolsSheetOpen, setToolsSheetOpen] = useState(false);
+  const [toolsSheetView, setToolsSheetView] = useState<ChatToolsInitialView>('main');
   const [customModelInput, setCustomModelInput] = useState('');
   const [switchingModelId, setSwitchingModelId] = useState<string | null>(null);
   const [selectedModels, setSelectedModels] = useState<Record<string, StoredModelSelection>>(() =>
@@ -408,6 +411,7 @@ export function ChatTab({
     setImportOpen(false);
     setSessionSettingsOpen(false);
     setModelPickerOpen(false);
+    setToolsSheetOpen(false);
     setNewCwd('');
     setSpawnCwd('');
     setPromptTextState('');
@@ -576,6 +580,7 @@ export function ChatTab({
     setDirPickerTarget(null);
     setSessionSettingsOpen(false);
     setModelPickerOpen(false);
+    setToolsSheetOpen(false);
   }, []);
 
   const exitConversationDetail = useCallback(() => {
@@ -853,6 +858,7 @@ export function ChatTab({
     setSessionSettingsOpen(false),
   );
   useAndroidBack(visible && Boolean(activeHerdrTarget) && modelPickerOpen, () => setModelPickerOpen(false));
+  useAndroidBack(visible && inConversationDetail && toolsSheetOpen, () => setToolsSheetOpen(false));
   useAndroidBack(choiceModalOpen, () => {
     if (activeChoicePrompt) {
       setDismissedChoiceSig(activeChoicePrompt.signature);
@@ -1111,6 +1117,18 @@ export function ChatTab({
     const text = (overrideText !== undefined ? overrideText : promptText).trim();
     if (!text && attachments.length === 0) return;
 
+    // Bare `/permissions` or `/perm` opens the native Permissions rule manager directly
+    if (
+      attachments.length === 0 &&
+      /^\/(?:permissions?|perms?)$/i.test(text) &&
+      (activeSession.engine === 'agy' || activeSession.engine === 'claude')
+    ) {
+      setPromptText('');
+      setToolsSheetView('permissions');
+      setToolsSheetOpen(true);
+      return;
+    }
+
     // Intercept local settings slash commands for managed sessions
     if (attachments.length === 0 && /^\/(?:settings|setting|config|model|permissions)\b/i.test(text)) {
       setPromptText('');
@@ -1325,6 +1343,20 @@ export function ChatTab({
       return;
     }
 
+    // Bare `/permissions` opens the native Permissions rule manager directly (AGY / Claude)
+    if (
+      attachments.length === 0 &&
+      /^\/(?:permissions?|perms?)$/i.test(text) &&
+      (activeHerdrAgent.agent === 'agy' ||
+        activeHerdrAgent.agent === 'antigravity' ||
+        activeHerdrAgent.agent === 'claude')
+    ) {
+      setPromptText('');
+      setToolsSheetView('permissions');
+      setToolsSheetOpen(true);
+      return;
+    }
+
     // Bare `/clear` or `/new` resets the chat view immediately and syncs the rotated session fast
     if (attachments.length === 0 && isClearContextCommand(text)) {
       await handleClearHerdr(text);
@@ -1400,8 +1432,29 @@ export function ChatTab({
     }
   };
 
+  const handleSwitchManagedModeQuick = async (nextMode: AgentMode) => {
+    if (!activeSession) return;
+    try {
+      const updated = await api.updateSession(activeSession.id, { mode: nextMode });
+      setActiveSession(updated);
+      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      onToast?.(`已切换模式：${nextMode}`, 'ok');
+    } catch {
+      onToast?.('切换模式失败', 'warn');
+    }
+  };
+
   const handleSelectSlashCommand = async (cmd: SlashCommandDef, mode: 'managed' | 'herdr') => {
     if (mode === 'managed' && activeSession) {
+      if (
+        cmd.directAction === 'open_permissions' &&
+        (activeSession.engine === 'agy' || activeSession.engine === 'claude')
+      ) {
+        setPromptText('');
+        setToolsSheetView('permissions');
+        setToolsSheetOpen(true);
+        return;
+      }
       if (cmd.managedAction === 'open_settings' || cmd.directAction === 'open_model_picker') {
         setPromptText('');
         openManagedSessionSettings(activeSession);
@@ -1409,14 +1462,7 @@ export function ChatTab({
       }
       if (cmd.managedAction === 'mode_plan') {
         setPromptText('');
-        try {
-          const updated = await api.updateSession(activeSession.id, { mode: 'plan' });
-          setActiveSession(updated);
-          setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-          onToast?.('已切换为 Plan 规划模式', 'ok');
-        } catch {
-          // ignore
-        }
+        await handleSwitchManagedModeQuick('plan');
         return;
       }
       if (cmd.takesArgs) {
@@ -1433,6 +1479,12 @@ export function ChatTab({
         setPromptText('');
         setCustomModelInput('');
         setModelPickerOpen(true);
+        return;
+      }
+      if (cmd.directAction === 'open_permissions') {
+        setPromptText('');
+        setToolsSheetView('permissions');
+        setToolsSheetOpen(true);
         return;
       }
       if (cmd.directAction === 'run_compact') {
@@ -1743,6 +1795,7 @@ export function ChatTab({
   if (activeSessionId) {
     return (
       <ManagedChatView
+        api={api}
         session={activeSession}
         wsState={wsState}
         timelineItems={timeline.items}
@@ -1772,6 +1825,16 @@ export function ChatTab({
         onAbort={() => {
           if (activeSession) void api.abortSession(activeSession.id);
         }}
+        toolsSheetOpen={toolsSheetOpen}
+        toolsSheetView={toolsSheetView}
+        onOpenTools={(v = 'main') => {
+          setToolsSheetView(v);
+          setToolsSheetOpen(true);
+        }}
+        onCloseTools={() => setToolsSheetOpen(false)}
+        onRunClear={() => void handleSendManaged('/clear')}
+        onSwitchManagedMode={(nextMode) => void handleSwitchManagedModeQuick(nextMode)}
+        onToast={onToast}
         sessionSettingsOpen={sessionSettingsOpen}
         editSessionMode={editSessionMode}
         editSessionModel={editSessionModel}
@@ -1818,6 +1881,7 @@ export function ChatTab({
 
     return (
       <HerdrChatView
+        api={api}
         target={activeHerdrTarget}
         agent={activeHerdrAgent}
         items={herdrItems}
@@ -1848,6 +1912,16 @@ export function ChatTab({
         onSelectSlashCommand={(cmd) => void handleSelectSlashCommand(cmd, 'herdr')}
         onSend={() => void handleSendHerdr()}
         onInterrupt={() => void handleHerdrKeys(['esc'])}
+        toolsSheetOpen={toolsSheetOpen}
+        toolsSheetView={toolsSheetView}
+        onOpenTools={(v = 'main') => {
+          setToolsSheetView(v);
+          setToolsSheetOpen(true);
+        }}
+        onCloseTools={() => setToolsSheetOpen(false)}
+        onRunCompact={() => void handleCompactHerdr()}
+        onRunClear={() => void handleClearHerdr(activeHerdrAgent?.agent === 'codex' ? '/new' : '/clear')}
+        onToast={onToast}
         modelPickerOpen={modelPickerOpen}
         switchingModelId={switchingModelId}
         customModelInput={customModelInput}

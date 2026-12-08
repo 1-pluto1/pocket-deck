@@ -1,6 +1,12 @@
-import type { NotifyConfig, NotifyEventSubmitRequest, UsageConfig } from '@pocket-deck/shared';
+import type {
+  CliPermissionMutationRequest,
+  NotifyConfig,
+  NotifyEventSubmitRequest,
+  UsageConfig,
+} from '@pocket-deck/shared';
 import { getHerdrStatus } from '../../adapters/index.js';
 import { saveConfig } from '../../config.js';
+import { mutateCliPermissionRule, readCliPermissions } from '../../permissions.js';
 import { getRemoteSshGpuStatus, getServerInfo, getTmuxSessions } from '../../system.js';
 import {
   HttpError,
@@ -238,6 +244,38 @@ export const handleSystemRoutes: ApiRouteHandler = async (req, res, reqUrl, meth
     saveConfig(config);
     usageAnalytics.invalidateRemoteCache();
     sendJson(res, 200, config.usage);
+    return true;
+  }
+
+  // Native CLI Permissions (AGY ~/.gemini/antigravity-cli/settings.json & Claude settings)
+  if (method === 'GET' && pathname === '/api/cli-permissions') {
+    const engine = reqUrl.searchParams.get('engine') ?? '';
+    const scope = reqUrl.searchParams.get('scope') ?? undefined;
+    const cwd = reqUrl.searchParams.get('cwd') ?? undefined;
+    const result = readCliPermissions({
+      engine,
+      scope,
+      cwd,
+      allowedRoot: config.allowedRoot,
+      homeDir: ctx.homeDir,
+    });
+    sendJson(res, 200, result);
+    return true;
+  }
+
+  if ((method === 'POST' || method === 'DELETE') && pathname === '/api/cli-permissions/rule') {
+    const body = await readJsonBody<Partial<CliPermissionMutationRequest>>(req);
+    const result = mutateCliPermissionRule({
+      action: method === 'POST' ? 'add' : 'remove',
+      engine: body.engine,
+      scope: body.scope,
+      cwd: typeof body.cwd === 'string' ? body.cwd : undefined,
+      kind: body.kind,
+      rule: body.rule,
+      allowedRoot: config.allowedRoot,
+      homeDir: ctx.homeDir,
+    });
+    sendJson(res, 200, result);
     return true;
   }
 

@@ -90,6 +90,7 @@ export function createPocketDeckServer(
     usageAnalytics,
     authRateLimiter,
     notifyInbox,
+    homeDir: options?.usageHomeDir ?? os.homedir(),
     getBoundPort: () => boundPort,
     broadcastChat: wsSubsystem.broadcastChat,
     notifyAll: (payload) => dispatchNotification(config.notify, payload),

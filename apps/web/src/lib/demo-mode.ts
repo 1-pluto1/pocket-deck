@@ -6,6 +6,9 @@ import type {
   ChatEvent,
   ChatSession,
   ChatWsServerMsg,
+  CliPermissionEngine,
+  CliPermissionMutationRequest,
+  CliPermissionScope,
   CreateSessionRequest,
   ExternalNotifyEvent,
   HerdrAgentInfo,
@@ -1170,6 +1173,72 @@ async function routeDemoRequest(
     const body = parseJsonBody<Partial<UsageConfig>>(rawBody);
     s.usageFeedUrl = typeof body.feedUrl === 'string' ? body.feedUrl.trim() : '';
     return jsonResponse({ feedUrl: s.usageFeedUrl });
+  }
+
+  // CLI Permissions (Demo in-memory mock)
+  if (method === 'GET' && path === '/api/cli-permissions') {
+    const rawEng = (url.searchParams.get('engine') || '').trim().toLowerCase();
+    const engine: CliPermissionEngine = rawEng === 'claude' ? 'claude' : 'agy';
+    const scope: CliPermissionScope =
+      engine === 'claude' && url.searchParams.get('scope') === 'project' ? 'project' : 'global';
+    const key = `${engine}:${scope}`;
+    const entry = s.cliPermissions[key] ?? { allow: [], deny: [] };
+    return jsonResponse({
+      engine,
+      scope,
+      supported: true,
+      filePath:
+        engine === 'agy'
+          ? '~/.gemini/antigravity-cli/settings.json'
+          : scope === 'project'
+            ? '.claude/settings.local.json'
+            : '~/.claude/settings.json',
+      exists: true,
+      allow: [...entry.allow],
+      deny: [...entry.deny],
+      ...(entry.toolPermission ? { toolPermission: entry.toolPermission } : {}),
+    });
+  }
+
+  if ((method === 'POST' || method === 'DELETE') && path === '/api/cli-permissions/rule') {
+    const body = parseJsonBody<Partial<CliPermissionMutationRequest>>(rawBody);
+    const engine: CliPermissionEngine = body.engine === 'claude' ? 'claude' : 'agy';
+    const scope: CliPermissionScope = engine === 'claude' && body.scope === 'project' ? 'project' : 'global';
+    const kind = body.kind === 'deny' ? 'deny' : 'allow';
+    const rule = typeof body.rule === 'string' ? body.rule.trim() : '';
+    if (!rule) return jsonResponse({ error: 'Permission rule cannot be empty' }, 400);
+    const key = `${engine}:${scope}`;
+    const entry = s.cliPermissions[key] ?? { allow: [], deny: [] };
+    s.cliPermissions[key] = entry;
+    let changed = false;
+    if (method === 'POST') {
+      if (!entry[kind].includes(rule)) {
+        entry[kind] = [...entry[kind], rule];
+        changed = true;
+      }
+    } else {
+      const next = entry[kind].filter((r) => r !== rule);
+      if (next.length !== entry[kind].length) {
+        entry[kind] = next;
+        changed = true;
+      }
+    }
+    return jsonResponse({
+      engine,
+      scope,
+      supported: true,
+      filePath:
+        engine === 'agy'
+          ? '~/.gemini/antigravity-cli/settings.json'
+          : scope === 'project'
+            ? '.claude/settings.local.json'
+            : '~/.claude/settings.json',
+      exists: true,
+      allow: [...entry.allow],
+      deny: [...entry.deny],
+      ...(entry.toolPermission ? { toolPermission: entry.toolPermission } : {}),
+      changed,
+    });
   }
 
   // Notify config & test

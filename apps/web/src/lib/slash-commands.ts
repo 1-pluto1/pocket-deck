@@ -16,7 +16,7 @@ export interface SlashCommandDef {
   /** If true, sending to a live Herdr agent is expected to open an interactive TUI picker. */
   opensInteractiveMenu?: boolean;
   /** Direct UI action handled natively by ChatTab without needing a TUI menu. */
-  directAction?: 'open_model_picker' | 'run_compact' | 'clear_chat';
+  directAction?: 'open_model_picker' | 'run_compact' | 'clear_chat' | 'open_permissions';
   /** Local action key for managed sessions (View A). */
   managedAction?: 'open_settings' | 'mode_plan' | 'mode_auto' | 'mode_accept_edits' | 'mode_default';
 }
@@ -138,6 +138,13 @@ const AGY_COMMANDS: SlashCommandDef[] = [
     description: '后台直接压缩总结当前对话上下文',
     category: 'session',
     directAction: 'run_compact',
+  },
+  {
+    command: '/permissions',
+    label: '权限规则',
+    description: '弹窗直接增删 Allow / Deny 规则，免进终端',
+    category: 'settings',
+    directAction: 'open_permissions',
   },
   {
     command: '/settings',
@@ -274,9 +281,9 @@ const CLAUDE_COMMANDS: SlashCommandDef[] = [
   {
     command: '/permissions',
     label: '权限管理',
-    description: '查看与调整工具执行权限规则',
+    description: '弹窗直接增删 Allow / Deny 规则，免进终端',
     category: 'settings',
-    opensInteractiveMenu: true,
+    directAction: 'open_permissions',
     managedAction: 'open_settings',
   },
   {
@@ -479,6 +486,31 @@ export function getSlashCommandsForEngine(engine?: string): SlashCommandDef[] {
   if (norm === 'agy' || norm === 'antigravity') return AGY_COMMANDS;
   if (norm === 'shell') return [];
   return GENERIC_COMMANDS;
+}
+
+const QUICK_TOOL_ALLOWLIST: Record<'agy' | 'claude' | 'codex' | 'generic', string[]> = {
+  agy: ['/plan', '/boost', '/goal', '/grill-me', '/status'],
+  claude: ['/plan', '/review', '/cost', '/status', '/memory'],
+  codex: ['/plan', '/diff', '/status', '/mcp'],
+  generic: ['/status', '/help'],
+};
+
+export function getQuickToolCommands(engine?: string): SlashCommandDef[] {
+  const norm = (engine || '').trim().toLowerCase();
+  if (norm === 'shell') return [];
+  const bucket =
+    norm === 'claude'
+      ? 'claude'
+      : norm === 'codex'
+        ? 'codex'
+        : norm === 'agy' || norm === 'antigravity'
+          ? 'agy'
+          : 'generic';
+  const all = getSlashCommandsForEngine(engine);
+  const byCmd = new Map(all.map((c) => [c.command, c]));
+  return QUICK_TOOL_ALLOWLIST[bucket]
+    .map((cmd) => byCmd.get(cmd))
+    .filter((c): c is SlashCommandDef => Boolean(c));
 }
 
 /**

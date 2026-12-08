@@ -15,6 +15,7 @@ export interface ApiRouteContext {
   usageAnalytics: UsageAnalyticsService;
   authRateLimiter: AuthRateLimiter;
   notifyInbox: NotifyInbox;
+  homeDir: string;
   getBoundPort: () => number;
   broadcastChat: (sessionId: string, msg: ChatWsServerMsg) => void;
   notifyAll: (payload: Parameters<typeof dispatchNotification>[1]) => ReturnType<typeof dispatchNotification>;

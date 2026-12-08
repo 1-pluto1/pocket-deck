@@ -4,6 +4,10 @@ import type {
   AttachmentRef,
   ChatEvent,
   ChatSession,
+  CliPermissionEngine,
+  CliPermissionMutationRequest,
+  CliPermissionScope,
+  CliPermissionsResponse,
   CreateSessionRequest,
   FileEntry,
   GitStatusResponse,
@@ -626,5 +630,33 @@ export class PocketDeckApi {
     });
     const url = res.config?.feedUrl ?? res.feedUrl;
     return { feedUrl: typeof url === 'string' ? url : '' };
+  }
+
+  getCliPermissions(
+    engine: CliPermissionEngine,
+    scope: CliPermissionScope = 'global',
+    cwd?: string,
+  ): Promise<CliPermissionsResponse> {
+    const qs = new URLSearchParams({ engine, scope });
+    if (cwd) qs.set('cwd', cwd);
+    return this.request<CliPermissionsResponse>(`/api/cli-permissions?${qs.toString()}`);
+  }
+
+  addCliPermissionRule(
+    req: CliPermissionMutationRequest,
+  ): Promise<CliPermissionsResponse & { changed: boolean }> {
+    return this.request<CliPermissionsResponse & { changed: boolean }>('/api/cli-permissions/rule', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  }
+
+  removeCliPermissionRule(
+    req: CliPermissionMutationRequest,
+  ): Promise<CliPermissionsResponse & { changed: boolean }> {
+    return this.request<CliPermissionsResponse & { changed: boolean }>('/api/cli-permissions/rule', {
+      method: 'DELETE',
+      body: JSON.stringify(req),
+    });
   }
 }

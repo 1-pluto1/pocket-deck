@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FileText, ImagePlus, Loader2, Send, Square, X } from 'lucide-react';
+import { FileText, ImagePlus, Loader2, Send, SlidersHorizontal, Square, X } from 'lucide-react';
 import type { AttachmentRef } from '@pocket-deck/shared';
 import { filterSlashCommands, type SlashCommandDef } from '../../lib/slash-commands';
 
@@ -22,6 +22,7 @@ export interface ComposerBarProps {
   onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onUploadFiles?: (files: File[]) => void;
   onSelectSlashCommand?: (cmd: SlashCommandDef) => void;
+  onOpenTools?: () => void;
   onSend: () => void;
   onAbort: () => void;
 }
@@ -45,6 +46,7 @@ export function ComposerBar({
   onFileChange,
   onUploadFiles,
   onSelectSlashCommand,
+  onOpenTools,
   onSend,
   onAbort,
 }: ComposerBarProps) {
@@ -262,6 +264,18 @@ export function ComposerBar({
           >
             <ImagePlus className="h-[18px] w-[18px]" />
           </button>
+
+          {onOpenTools && (
+            <button
+              type="button"
+              onClick={onOpenTools}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+              title="快捷工具与权限规则"
+              aria-label="快捷工具"
+            >
+              <SlidersHorizontal className="h-[17px] w-[17px]" />
+            </button>
+          )}
 
           <textarea
             ref={textareaRef}

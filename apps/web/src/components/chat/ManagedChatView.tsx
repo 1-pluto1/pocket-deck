@@ -1,14 +1,17 @@
 import { ArrowLeft, Terminal as TerminalIcon } from 'lucide-react';
 import type { AgentMode, AttachmentRef, ChatSession } from '@pocket-deck/shared';
+import type { PocketDeckApi } from '../../lib/api';
 import type { TimelineItem } from '../../lib/chat-reducer';
 import type { SlashCommandDef } from '../../lib/slash-commands';
 import { TimelineView } from '../TimelineView';
 import { SessionSettingsModal } from './ChatModals';
 import { ConversationNoticePills, ScrollToBottomPill } from './ChatTimelineChrome';
+import { ChatToolsSheet, type ChatToolsInitialView } from './ChatToolsSheet';
 import { ComposerBar } from './ComposerBar';
 import type { LocalConversationNotice } from './types';
 
 export interface ManagedChatViewProps {
+  api: PocketDeckApi;
   session: ChatSession | null;
   wsState: 'connecting' | 'connected' | 'reconnecting';
   timelineItems: TimelineItem[];
@@ -36,6 +39,13 @@ export interface ManagedChatViewProps {
   onSelectSlashCommand: (cmd: SlashCommandDef) => void;
   onSend: () => void;
   onAbort: () => void;
+  toolsSheetOpen: boolean;
+  toolsSheetView: ChatToolsInitialView;
+  onOpenTools: (view?: ChatToolsInitialView) => void;
+  onCloseTools: () => void;
+  onRunClear: () => void;
+  onSwitchManagedMode: (mode: AgentMode) => void;
+  onToast?: (text: string, tone?: 'ok' | 'warn' | 'info') => void;
   sessionSettingsOpen: boolean;
   editSessionMode: AgentMode;
   editSessionModel: string;
@@ -51,6 +61,7 @@ export interface ManagedChatViewProps {
 }
 
 export function ManagedChatView({
+  api,
   session,
   wsState,
   timelineItems,
@@ -78,6 +89,13 @@ export function ManagedChatView({
   onSelectSlashCommand,
   onSend,
   onAbort,
+  toolsSheetOpen,
+  toolsSheetView,
+  onOpenTools,
+  onCloseTools,
+  onRunClear,
+  onSwitchManagedMode,
+  onToast,
   sessionSettingsOpen,
   editSessionMode,
   editSessionModel,
@@ -190,9 +208,33 @@ export function ManagedChatView({
         onFileChange={onFileChange}
         onUploadFiles={onUploadFiles}
         onSelectSlashCommand={onSelectSlashCommand}
+        onOpenTools={session && session.engine !== 'shell' ? () => onOpenTools('main') : undefined}
         onSend={onSend}
         onAbort={onAbort}
       />
+
+      {/* Quick Tools & Permissions Bottom Sheet */}
+      {session && session.engine !== 'shell' && (
+        <ChatToolsSheet
+          open={toolsSheetOpen}
+          initialView={toolsSheetView}
+          mode="managed"
+          engine={session.engine}
+          cwd={session.cwd}
+          api={api}
+          currentModelLabel={session.model || session.engine}
+          currentManagedMode={session.mode}
+          isWorking={Boolean(isRunning)}
+          sending={sending}
+          onClose={onCloseTools}
+          onOpenModelPicker={() => onOpenSettings(session)}
+          onRunCompact={() => {}}
+          onRunClear={onRunClear}
+          onSelectSlashCommand={onSelectSlashCommand}
+          onSwitchManagedMode={onSwitchManagedMode}
+          onToast={onToast}
+        />
+      )}
 
       {/* Managed Session Quick Settings Modal (triggered via /settings or /model) */}
       <SessionSettingsModal

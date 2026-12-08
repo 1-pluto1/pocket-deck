@@ -606,3 +606,26 @@ export interface ServerProfile {
   tailscaleIp?: string;
   lastConnectedAt?: string;
 }
+
+export type CliPermissionEngine = 'agy' | 'claude';
+export type CliPermissionScope = 'global' | 'project';
+export type CliPermissionKind = 'allow' | 'deny';
+
+export interface CliPermissionsResponse {
+  engine: CliPermissionEngine;
+  scope: CliPermissionScope;
+  supported: boolean;
+  filePath: string;
+  exists: boolean;
+  allow: string[];
+  deny: string[];
+  toolPermission?: string;
+}
+
+export interface CliPermissionMutationRequest {
+  engine: CliPermissionEngine;
+  scope?: CliPermissionScope;
+  cwd?: string;
+  kind: CliPermissionKind;
+  rule: string;
+}

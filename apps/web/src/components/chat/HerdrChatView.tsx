@@ -1,16 +1,19 @@
 import { ArrowLeft, FolderGit2, Loader2, Terminal as TerminalIcon } from 'lucide-react';
 import type { AttachmentRef, HerdrAgentInfo } from '@pocket-deck/shared';
 import type { AgentChoicePrompt } from '../../lib/agent-choice';
+import type { PocketDeckApi } from '../../lib/api';
 import type { TimelineItem } from '../../lib/chat-reducer';
 import type { SlashCommandDef } from '../../lib/slash-commands';
 import { AgentChoiceModal } from '../AgentChoiceModal';
 import { TimelineView } from '../TimelineView';
 import { ConversationNoticePills, ScrollToBottomPill } from './ChatTimelineChrome';
+import { ChatToolsSheet, type ChatToolsInitialView } from './ChatToolsSheet';
 import { ComposerBar } from './ComposerBar';
 import { ModelPickerModal } from './ModelPickerModal';
 import type { LocalConversationNotice, StoredModelSelection } from './types';
 
 export interface HerdrChatViewProps {
+  api: PocketDeckApi;
   target: string;
   agent: HerdrAgentInfo | undefined;
   items: TimelineItem[];
@@ -41,6 +44,13 @@ export interface HerdrChatViewProps {
   onSelectSlashCommand: (cmd: SlashCommandDef) => void;
   onSend: () => void;
   onInterrupt: () => void;
+  toolsSheetOpen: boolean;
+  toolsSheetView: ChatToolsInitialView;
+  onOpenTools: (view?: ChatToolsInitialView) => void;
+  onCloseTools: () => void;
+  onRunCompact: () => void;
+  onRunClear: () => void;
+  onToast?: (text: string, tone?: 'ok' | 'warn' | 'info') => void;
   modelPickerOpen: boolean;
   switchingModelId: string | null;
   customModelInput: string;
@@ -67,6 +77,7 @@ export interface HerdrChatViewProps {
 }
 
 export function HerdrChatView({
+  api,
   target,
   agent,
   items,
@@ -97,6 +108,13 @@ export function HerdrChatView({
   onSelectSlashCommand,
   onSend,
   onInterrupt,
+  toolsSheetOpen,
+  toolsSheetView,
+  onOpenTools,
+  onCloseTools,
+  onRunCompact,
+  onRunClear,
+  onToast,
   modelPickerOpen,
   switchingModelId,
   customModelInput,
@@ -295,8 +313,28 @@ export function HerdrChatView({
         onFileChange={onFileChange}
         onUploadFiles={onUploadFiles}
         onSelectSlashCommand={onSelectSlashCommand}
+        onOpenTools={() => onOpenTools('main')}
         onSend={onSend}
         onAbort={onInterrupt}
+      />
+
+      {/* Quick Tools & Permissions Bottom Sheet */}
+      <ChatToolsSheet
+        open={toolsSheetOpen}
+        initialView={toolsSheetView}
+        mode="herdr"
+        engine={agent?.agent}
+        cwd={agent?.cwd}
+        api={api}
+        currentModelLabel={currentSelectedModel?.label || agent?.agent}
+        isWorking={Boolean(isWorking)}
+        sending={sending}
+        onClose={onCloseTools}
+        onOpenModelPicker={onOpenModelPicker}
+        onRunCompact={onRunCompact}
+        onRunClear={onRunClear}
+        onSelectSlashCommand={onSelectSlashCommand}
+        onToast={onToast}
       />
 
       {/* Direct 1-Tap Model Picker Modal for Live Herdr Agent */}
