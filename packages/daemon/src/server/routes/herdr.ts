@@ -35,7 +35,7 @@ export const handleHerdrRoutes: ApiRouteHandler = async (req, res, reqUrl, metho
 
   if (method === 'GET' && pathname === '/api/herdr/status') {
     const status = await getHerdrStatus();
-    sendJson(res, 200, status);
+    sendJson(res, 200, { ...status, notifyEventSeq: ctx.notifyInbox.latestId });
     return true;
   }
 

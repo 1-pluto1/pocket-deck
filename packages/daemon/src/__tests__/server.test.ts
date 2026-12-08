@@ -605,6 +605,52 @@ describe('PocketDeck daemon HTTP & WebSocket integration', () => {
     // Herdr & native-sessions endpoints respond cleanly
     const herdrRes = await api('/api/herdr/status');
     expect(herdrRes.status).toBe(200);
+    const herdrBefore = (await herdrRes.json()) as { notifyEventSeq?: number };
+    expect(herdrBefore.notifyEventSeq).toBe(0);
+
+    // Generic external notification inbox: reject blank title, accept valid event, advance seq
+    const badNotify = await api('/api/notify/event', {
+      method: 'POST',
+      body: JSON.stringify({ title: '   ' }),
+    });
+    expect(badNotify.status).toBe(400);
+
+    const pushEv = await api('/api/notify/event', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Job #4 finished',
+        body: 'Exit 0 on GPU 1 (42m)',
+        level: 'ok',
+        source: 'gpu-pool',
+        dispatchExternal: false,
+      }),
+    });
+    expect(pushEv.status).toBe(201);
+    const pushedBody = (await pushEv.json()) as {
+      ok: boolean;
+      event: { id: number; title: string; level: string; source?: string };
+    };
+    expect(pushedBody.ok).toBe(true);
+    expect(pushedBody.event).toMatchObject({
+      id: 1,
+      title: 'Job #4 finished',
+      level: 'ok',
+      source: 'gpu-pool',
+    });
+
+    const eventsAfter0 = await api('/api/notify/events?afterId=0');
+    expect(eventsAfter0.status).toBe(200);
+    expect(await eventsAfter0.json()).toMatchObject({
+      latestId: 1,
+      events: [{ id: 1, title: 'Job #4 finished', source: 'gpu-pool' }],
+    });
+
+    const eventsAfter1 = await api('/api/notify/events?afterId=1');
+    expect(await eventsAfter1.json()).toEqual({ latestId: 1, events: [] });
+
+    const herdrAfter = (await (await api('/api/herdr/status')).json()) as { notifyEventSeq?: number };
+    expect(herdrAfter.notifyEventSeq).toBe(1);
+
     const nativeRes = await api('/api/native-sessions?limit=5');
     expect(nativeRes.status).toBe(200);
 

@@ -6,6 +6,7 @@ import type { dispatchNotification } from '../../notify.js';
 import type { SessionStore } from '../../store.js';
 import type { UsageAnalyticsService } from '../../usage.js';
 import type { AuthRateLimiter } from '../auth.js';
+import type { NotifyInbox } from '../notify-inbox.js';
 
 export interface ApiRouteContext {
   config: DaemonConfig;
@@ -13,6 +14,7 @@ export interface ApiRouteContext {
   runner: AgentRunner;
   usageAnalytics: UsageAnalyticsService;
   authRateLimiter: AuthRateLimiter;
+  notifyInbox: NotifyInbox;
   getBoundPort: () => number;
   broadcastChat: (sessionId: string, msg: ChatWsServerMsg) => void;
   notifyAll: (payload: Parameters<typeof dispatchNotification>[1]) => ReturnType<typeof dispatchNotification>;

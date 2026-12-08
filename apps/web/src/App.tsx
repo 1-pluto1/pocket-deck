@@ -191,6 +191,8 @@ export function App() {
   const consecutiveOfflineRef = useRef(0);
   const lastOfflineNotifyAtRef = useRef(0);
   const wasOnlineRef = useRef(false);
+  const lastNotifyEventIdRef = useRef<number | null>(null);
+  const notifyEventsInFlightRef = useRef(false);
 
   const handleActivePaneChange = useCallback((paneId: string | null) => {
     activeChatPaneIdRef.current = paneId;
@@ -307,6 +309,7 @@ export function App() {
     herdrBaselineReadyRef.current = false;
     consecutiveOfflineRef.current = 0;
     wasOnlineRef.current = false;
+    lastNotifyEventIdRef.current = null;
   }, [activeServer?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleChangeCwd = useCallback(
@@ -392,6 +395,45 @@ export function App() {
 
   const handleRefreshServerInfoForce = useCallback(() => refreshServerInfo(true), [refreshServerInfo]);
 
+  const syncExternalNotifyInbox = useCallback(
+    async (notifyEventSeq?: number) => {
+      if (!api || typeof notifyEventSeq !== 'number') return;
+      if (lastNotifyEventIdRef.current === null) {
+        // First snapshot on boot: align baseline without replaying old pre-boot notifications
+        lastNotifyEventIdRef.current = notifyEventSeq;
+        return;
+      }
+      if (notifyEventSeq <= lastNotifyEventIdRef.current || notifyEventsInFlightRef.current) {
+        return;
+      }
+      notifyEventsInFlightRef.current = true;
+      try {
+        const res = await api.getNotifyEvents(lastNotifyEventIdRef.current);
+        lastNotifyEventIdRef.current = Math.max(lastNotifyEventIdRef.current, res.latestId);
+        for (const ev of res.events) {
+          const kind = ev.level === 'error' ? 'error' : ev.level === 'warn' ? 'blocked' : 'done';
+          const title = ev.source && !ev.title.includes(ev.source) ? `${ev.title} · ${ev.source}` : ev.title;
+          const body = ev.body || ev.source || '收到外部工具提醒';
+          void notifyAgentEvent({
+            title,
+            body,
+            kind,
+            agentTarget: ev.agentTarget,
+            forceWhenVisible: true,
+          });
+          if (typeof document !== 'undefined' && !document.hidden) {
+            showToast(title, ev.level === 'error' || ev.level === 'warn' ? 'warn' : 'info');
+          }
+        }
+      } catch {
+        // ignore transient inbox fetch errors
+      } finally {
+        notifyEventsInFlightRef.current = false;
+      }
+    },
+    [api, showToast],
+  );
+
   const refreshHerdr = useCallback(async () => {
     if (!api) return;
     try {
@@ -400,6 +442,7 @@ export function App() {
       wasOnlineRef.current = true;
       setHerdrStatus(next);
       dispatchHerdrTransitions(next.agents);
+      void syncExternalNotifyInbox(next.notifyEventSeq);
     } catch {
       consecutiveOfflineRef.current += 1;
       const now = Date.now();
@@ -418,7 +461,7 @@ export function App() {
         });
       }
     }
-  }, [api, activeServer, dispatchHerdrTransitions]);
+  }, [api, activeServer, dispatchHerdrTransitions, syncExternalNotifyInbox]);
 
   // Initial load & visibility-aware Herdr polling + online/foreground instant wakeup
   useEffect(() => {
@@ -578,124 +621,130 @@ export function App() {
   const firstBlockedPaneId = herdrStatus?.agents.find((a) => a.agentStatus === 'blocked')?.paneId ?? null;
   const workingAgentsCount = herdrStatus?.agents.filter((a) => a.agentStatus === 'working').length ?? 0;
   const firstWorkingPaneId = herdrStatus?.agents.find((a) => a.agentStatus === 'working')?.paneId ?? null;
+  const immersiveMode =
+    activeTab === 'terminal' ||
+    (activeTab === 'chat' && chatInDetail) ||
+    (activeTab === 'workspace' && workspaceInDetail);
 
   return (
     <div className="pt-safe pb-safe flex h-full w-full max-w-full flex-col overflow-hidden bg-transparent text-[var(--primary)]">
-      {/* Pluto Sketch-Paper Minimalist Top Bar */}
-      <header className="pd-bar shrink-0 border-b px-4">
-        <div className="mx-auto flex h-12 w-full max-w-5xl items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('servers');
-              if (activeNeedsAlias) setFocusAliasSeq((n) => n + 1);
-            }}
-            className="flex min-w-0 items-center gap-2 text-left active:opacity-70"
-          >
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{
-                backgroundColor:
-                  onlineState === 'online'
-                    ? 'var(--ok)'
-                    : onlineState === 'checking'
-                      ? 'var(--warn)'
-                      : 'var(--danger)',
-              }}
-            />
-            <span className="font-head truncate text-[17px] font-bold tracking-tight text-[var(--primary)]">
-              {activeDisplayName}
-            </span>
-            {activeNeedsAlias ? (
-              <span
-                className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium"
-                style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
-              >
-                设别名
-              </span>
-            ) : (
-              latencyMs !== null &&
-              onlineState === 'online' && (
-                <span
-                  className="font-mono text-[11px]"
-                  style={{
-                    color:
-                      latencyMs >= 500
-                        ? 'var(--danger)'
-                        : latencyMs >= 180
-                          ? 'var(--warn)'
-                          : 'var(--secondary)',
-                  }}
-                  title="网络往返延迟 (RTT · /api/health)"
-                >
-                  {latencyMs}ms
-                </span>
-              )
-            )}
-          </button>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            {blockedAgentsCount > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (firstBlockedPaneId) {
-                    setPendingAgentTarget(firstBlockedPaneId);
-                  }
-                  setActiveTab('chat');
-                }}
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
-                style={{ backgroundColor: 'var(--warn-soft)', color: 'var(--warn)' }}
-              >
-                <AlertTriangle className="h-3 w-3" />
-                <span>{blockedAgentsCount} 待审批</span>
-              </button>
-            )}
-            {workingAgentsCount > 0 && blockedAgentsCount === 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (firstWorkingPaneId) {
-                    setPendingAgentTarget(firstWorkingPaneId);
-                  }
-                  setActiveTab('chat');
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
-                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-              >
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
-                <span>{workingAgentsCount} 运行</span>
-              </button>
-            )}
-            {fullscreenSupported && (
-              <button
-                type="button"
-                data-pd-fullscreen-btn="1"
-                onClick={async () => {
-                  const res = await toggleFullscreen();
-                  if (!res.ok) {
-                    showToast('当前浏览器拦截了全屏，可在夸克菜单开启全屏或添加到主屏幕', 'warn');
-                  }
-                }}
-                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] transition active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
-                title={isFullscreen ? '退出全屏' : '进入全屏'}
-                aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
-              >
-                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-              </button>
-            )}
+      {/* Pluto Sketch-Paper Minimalist Top Bar (auto-hidden in immersive chat, terminal, and reader views) */}
+      {!immersiveMode && (
+        <header className="pd-bar shrink-0 border-b px-4">
+          <div className="mx-auto flex h-12 w-full max-w-5xl items-center justify-between gap-2">
             <button
               type="button"
-              onClick={toggleThemeQuick}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] transition active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
-              title={resolvedTheme === 'dark' ? '切换明亮模式' : '切换暗黑模式'}
-              aria-label="切换明暗主题"
+              onClick={() => {
+                setActiveTab('servers');
+                if (activeNeedsAlias) setFocusAliasSeq((n) => n + 1);
+              }}
+              className="flex min-w-0 items-center gap-2 text-left active:opacity-70"
             >
-              {resolvedTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{
+                  backgroundColor:
+                    onlineState === 'online'
+                      ? 'var(--ok)'
+                      : onlineState === 'checking'
+                        ? 'var(--warn)'
+                        : 'var(--danger)',
+                }}
+              />
+              <span className="font-head truncate text-[17px] font-bold tracking-tight text-[var(--primary)]">
+                {activeDisplayName}
+              </span>
+              {activeNeedsAlias ? (
+                <span
+                  className="shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+                  style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
+                >
+                  设别名
+                </span>
+              ) : (
+                latencyMs !== null &&
+                onlineState === 'online' && (
+                  <span
+                    className="font-mono text-[11px]"
+                    style={{
+                      color:
+                        latencyMs >= 500
+                          ? 'var(--danger)'
+                          : latencyMs >= 180
+                            ? 'var(--warn)'
+                            : 'var(--secondary)',
+                    }}
+                    title="网络往返延迟 (RTT · /api/health)"
+                  >
+                    {latencyMs}ms
+                  </span>
+                )
+              )}
             </button>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {blockedAgentsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (firstBlockedPaneId) {
+                      setPendingAgentTarget(firstBlockedPaneId);
+                    }
+                    setActiveTab('chat');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+                  style={{ backgroundColor: 'var(--warn-soft)', color: 'var(--warn)' }}
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  <span>{blockedAgentsCount} 待审批</span>
+                </button>
+              )}
+              {workingAgentsCount > 0 && blockedAgentsCount === 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (firstWorkingPaneId) {
+                      setPendingAgentTarget(firstWorkingPaneId);
+                    }
+                    setActiveTab('chat');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
+                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+                  <span>{workingAgentsCount} 运行</span>
+                </button>
+              )}
+              {fullscreenSupported && (
+                <button
+                  type="button"
+                  data-pd-fullscreen-btn="1"
+                  onClick={async () => {
+                    const res = await toggleFullscreen();
+                    if (!res.ok) {
+                      showToast('当前浏览器拦截了全屏，可在夸克菜单开启全屏或添加到主屏幕', 'warn');
+                    }
+                  }}
+                  className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] transition active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+                  title={isFullscreen ? '退出全屏' : '进入全屏'}
+                  aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+                >
+                  {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={toggleThemeQuick}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] transition active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
+                title={resolvedTheme === 'dark' ? '切换明亮模式' : '切换暗黑模式'}
+                aria-label="切换明暗主题"
+              >
+                {resolvedTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* Subtle 1-Tap PWA Update Ready Banner (for standalone Edge/Chrome PWAs without address bar) */}
       {swUpdateReady && (
@@ -916,11 +965,7 @@ export function App() {
       </main>
 
       {/* Pluto Clean Bottom 5-Tab Bar (auto-hidden in immersive chat, terminal, and file/diff reader views) */}
-      {!(
-        activeTab === 'terminal' ||
-        (activeTab === 'chat' && chatInDetail) ||
-        (activeTab === 'workspace' && workspaceInDetail)
-      ) && (
+      {!immersiveMode && (
         <nav className="pd-bar pd-bottom-nav shrink-0 border-t px-2 py-1">
           <div className="mx-auto grid w-full max-w-xl grid-cols-5">
             {[

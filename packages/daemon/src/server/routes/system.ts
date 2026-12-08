@@ -1,4 +1,4 @@
-import type { NotifyConfig, UsageConfig } from '@pocket-deck/shared';
+import type { NotifyConfig, NotifyEventSubmitRequest, UsageConfig } from '@pocket-deck/shared';
 import { getHerdrStatus } from '../../adapters/index.js';
 import { saveConfig } from '../../config.js';
 import { getRemoteSshGpuStatus, getServerInfo, getTmuxSessions } from '../../system.js';
@@ -14,7 +14,8 @@ import {
 import type { ApiRouteHandler } from './context.js';
 
 export const handleSystemRoutes: ApiRouteHandler = async (req, res, reqUrl, method, pathname, ctx) => {
-  const { config, store, runner, usageAnalytics, authRateLimiter, getBoundPort, notifyAll } = ctx;
+  const { config, store, runner, usageAnalytics, authRateLimiter, notifyInbox, getBoundPort, notifyAll } =
+    ctx;
 
   if (method === 'GET' && pathname === '/api/info') {
     const fresh = reqUrl.searchParams.get('fresh') === '1';
@@ -131,6 +132,56 @@ export const handleSystemRoutes: ApiRouteHandler = async (req, res, reqUrl, meth
       ok: results.length > 0 && results.every((r) => r.ok),
       results,
     });
+    return true;
+  }
+
+  // Generic external notification inbox for local CLI tools & scripts (Bearer-authenticated)
+  if (method === 'POST' && pathname === '/api/notify/event') {
+    const body = await readJsonBody<Partial<NotifyEventSubmitRequest>>(req);
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (!title) {
+      throw new HttpError('Notification title is required', 400);
+    }
+    const event = notifyInbox.push({
+      title,
+      body: typeof body.body === 'string' ? body.body : '',
+      level: body.level,
+      source: body.source,
+      agentTarget: body.agentTarget,
+    });
+
+    const nodeLabel = getNodeLabel(config);
+    const shouldForward = body.dispatchExternal !== false;
+    const external = shouldForward
+      ? await notifyAll({
+          title:
+            event.source && !event.title.includes(event.source)
+              ? `${event.title} · ${event.source}`
+              : event.title,
+          body: event.body || event.source || 'External event notification',
+          priority: event.level === 'error' || event.level === 'warn' ? 'high' : 'default',
+          status:
+            event.level === 'error'
+              ? 'error'
+              : event.level === 'warn'
+                ? 'blocked'
+                : event.level === 'ok'
+                  ? 'complete'
+                  : 'info',
+          host: nodeLabel,
+          source: event.source || 'external',
+          paneId: event.agentTarget,
+        }).catch(() => [])
+      : [];
+
+    sendJson(res, 201, { ok: true, event, external });
+    return true;
+  }
+
+  if (method === 'GET' && pathname === '/api/notify/events') {
+    const afterRaw = Number(reqUrl.searchParams.get('afterId') ?? '0');
+    const afterId = Number.isFinite(afterRaw) && afterRaw > 0 ? Math.floor(afterRaw) : 0;
+    sendJson(res, 200, notifyInbox.list(afterId));
     return true;
   }
 

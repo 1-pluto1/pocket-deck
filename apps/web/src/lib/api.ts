@@ -12,6 +12,7 @@ import type {
   HotSwitchResponse,
   NativeSessionEntry,
   NotifyConfig,
+  NotifyEventsResponse,
   PairingInfo,
   RemoteGpuResponse,
   SendPromptRequest,
@@ -585,6 +586,11 @@ export class PocketDeckApi {
       method: 'POST',
       body: JSON.stringify({}),
     });
+  }
+
+  getNotifyEvents(afterId = 0): Promise<NotifyEventsResponse> {
+    const qs = afterId > 0 ? `?afterId=${Math.floor(afterId)}` : '';
+    return this.request<NotifyEventsResponse>(`/api/notify/events${qs}`);
   }
 
   changePassword(newPassword: string): Promise<{ ok: boolean }> {

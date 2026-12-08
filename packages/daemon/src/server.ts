@@ -15,6 +15,7 @@ import {
   setCorsHeaders,
 } from './server/http-utils.js';
 import { notifySessionTurnComplete, startHerdrNotificationWatcher } from './server/notifications.js';
+import { NotifyInbox } from './server/notify-inbox.js';
 import type { ApiRouteContext, ApiRouteHandler } from './server/routes/context.js';
 import { handleHerdrRoutes } from './server/routes/herdr.js';
 import { handleSessionRoutes } from './server/routes/sessions.js';
@@ -57,6 +58,7 @@ export function createPocketDeckServer(
     fetchImpl: options?.usageFetch,
   });
   const authRateLimiter = new AuthRateLimiter();
+  const notifyInbox = new NotifyInbox();
   const checkAuthWithRateLimit = createAuthGuard(config, authRateLimiter);
   const serveStaticAsset = createStaticHandler(resolveWebDistDir());
   const wsSubsystem = createWebSocketSubsystem({
@@ -87,6 +89,7 @@ export function createPocketDeckServer(
     runner,
     usageAnalytics,
     authRateLimiter,
+    notifyInbox,
     getBoundPort: () => boundPort,
     broadcastChat: wsSubsystem.broadcastChat,
     notifyAll: (payload) => dispatchNotification(config.notify, payload),

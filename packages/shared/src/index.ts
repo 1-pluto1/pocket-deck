@@ -156,6 +156,33 @@ export interface HerdrStatus {
   workspaces: HerdrWorkspaceInfo[];
   agents: HerdrAgentInfo[];
   panes: HerdrPaneInfo[];
+  notifyEventSeq?: number;
+}
+
+export type NotifyEventLevel = 'info' | 'ok' | 'warn' | 'error';
+
+export interface ExternalNotifyEvent {
+  id: number;
+  timestamp: string;
+  title: string;
+  body: string;
+  level: NotifyEventLevel;
+  source?: string;
+  agentTarget?: string;
+}
+
+export interface NotifyEventSubmitRequest {
+  title: string;
+  body?: string;
+  level?: NotifyEventLevel;
+  source?: string;
+  agentTarget?: string;
+  dispatchExternal?: boolean;
+}
+
+export interface NotifyEventsResponse {
+  latestId: number;
+  events: ExternalNotifyEvent[];
 }
 
 export interface SshHostEntry {
