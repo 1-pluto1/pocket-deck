@@ -548,7 +548,9 @@ function areTurnCardPropsEqual(prev: TurnCardProps, next: TurnCardProps): boolea
     a.error !== b.error ||
     a.model !== b.model ||
     a.steps.length !== b.steps.length ||
-    a.usage?.totalTokens !== b.usage?.totalTokens
+    a.usage?.inputTokens !== b.usage?.inputTokens ||
+    a.usage?.outputTokens !== b.usage?.outputTokens ||
+    a.usage?.costUsd !== b.usage?.costUsd
   ) {
     return false;
   }
