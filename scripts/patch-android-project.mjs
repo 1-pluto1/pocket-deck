@@ -10,7 +10,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const androidDir = path.resolve(process.argv[2] || 'apps/web/android');
 const appSrcMain = path.join(androidDir, 'app/src/main');
 
@@ -176,11 +178,29 @@ public class MainActivity extends BridgeActivity {
 fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
 console.log('[patch-android] Wrote enhanced MainActivity.java');
 
-// 3. Pluto sketch-paper VectorDrawable adaptive launcher icon
+// 3. Pluto sketch-paper VectorDrawable adaptive launcher icon + raster mipmap PNGs
 const drawableDir = path.join(appSrcMain, 'res/drawable');
+const drawableV24Dir = path.join(appSrcMain, 'res/drawable-v24');
+const valuesDir = path.join(appSrcMain, 'res/values');
 const mipmapAnyDpi = path.join(appSrcMain, 'res/mipmap-anydpi-v26');
 fs.mkdirSync(drawableDir, { recursive: true });
+fs.mkdirSync(valuesDir, { recursive: true });
 fs.mkdirSync(mipmapAnyDpi, { recursive: true });
+
+// CRITICAL: Capacitor's default template includes `res/drawable-v24/ic_launcher_foreground.xml`
+// (white Android robot), which overrides `res/drawable/ic_launcher_foreground.xml` on Android 7+!
+// Remove it so our PocketDeck foreground vector always takes effect.
+fs.rmSync(path.join(drawableV24Dir, 'ic_launcher_foreground.xml'), { force: true });
+
+fs.writeFileSync(
+  path.join(valuesDir, 'ic_launcher_background.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#FAF6F3</color>
+</resources>
+`,
+  'utf8',
+);
 
 fs.writeFileSync(
   path.join(drawableDir, 'ic_launcher_background.xml'),
@@ -257,7 +277,31 @@ const adaptiveIconXml = `<?xml version="1.0" encoding="utf-8"?>
 `;
 fs.writeFileSync(path.join(mipmapAnyDpi, 'ic_launcher.xml'), adaptiveIconXml, 'utf8');
 fs.writeFileSync(path.join(mipmapAnyDpi, 'ic_launcher_round.xml'), adaptiveIconXml, 'utf8');
-console.log('[patch-android] Installed Pluto adaptive vector launcher icon');
+
+// Also overwrite all raster mipmap PNGs so APK file managers, installers, and legacy launchers
+// display the real PocketDeck logo instead of Capacitor's default icon.
+const icon192 = path.join(repoRoot, 'apps/web/public/icon-192.png');
+const icon512 = path.join(repoRoot, 'apps/web/public/icon-512.png');
+const mipmapDensities = [
+  { dir: 'mipmap-mdpi', src: icon192 },
+  { dir: 'mipmap-hdpi', src: icon192 },
+  { dir: 'mipmap-xhdpi', src: icon192 },
+  { dir: 'mipmap-xxhdpi', src: icon192 },
+  { dir: 'mipmap-xxxhdpi', src: icon512 },
+];
+let replacedMipmaps = 0;
+for (const { dir, src } of mipmapDensities) {
+  if (!fs.existsSync(src)) continue;
+  const targetDir = path.join(appSrcMain, 'res', dir);
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const name of ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png']) {
+    fs.copyFileSync(src, path.join(targetDir, name));
+    replacedMipmaps += 1;
+  }
+}
+console.log(
+  `[patch-android] Installed PocketDeck adaptive vector icon & ${replacedMipmaps} raster mipmap PNGs`,
+);
 
 // 4. Patch res/values/styles.xml (+ values-night) so launch window matches Pluto light/dark paper
 const stylesPath = path.join(appSrcMain, 'res/values/styles.xml');
