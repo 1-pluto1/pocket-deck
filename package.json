@@ -1,6 +1,6 @@
 {
   "name": "pocket-deck",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "A simple, self-hosted, Zero-GMS & Zero-ACP pocket remote for Claude Code, Codex, and AGY.",
   "license": "MIT",

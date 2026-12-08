@@ -2,6 +2,21 @@
 
 All notable changes to PocketDeck are documented here.
 
+## [v0.3.1] - 2026-12-08
+
+### Added
+- **Zero-Backend Interactive Live Demo**: Deployed a full client-side interactive demo to GitHub Pages (`?demo=1` / `.github/workflows/pages-demo.yml`) covering choice modals, `/model` switching, fullscreen tables, 3-tab PC terminal keyboard, Git Diff, and usage charts.
+- **One-Command Self-Contained CLI Package (`npx pocket-deck`)**: Added `scripts/pack-npm.mjs` (`pnpm pack:npm`), bundled `web-dist` resolution, `--version` flag, and `.github/workflows/npm-publish.yml` attaching `pocket-deck-cli.tgz` to every GitHub Release.
+- **Sketch-Paper Directory Picker in Workspace Tab**: Replaced the native `<select>` dropdown in `WorkspaceTab` with `DirectoryPickerSheet`, backed by depth-2 Git repository discovery (`oss/*`, `research/*`, etc.) and automatic pruning of stale/migrated cached directories.
+- **Engineering Standards & Automation**: Added Biome lint/format (`biome.json`), `.editorconfig`, unified `DAEMON_VERSION` from `package.json`, GitHub Issue/PR/Dependabot templates, and hardened CI with `concurrency` and lint/format gates.
+
+### Fixed
+- **Android APK Launcher Icon**: Removed Capacitor's default `res/drawable-v24/ic_launcher_foreground.xml` override (which shadowed our custom vector icon on Android 7+) and populated all 15 raster `mipmap-*dpi` PNG icons so APK installers and launchers show the PocketDeck logo crisply.
+- **Mobile Terminal Touch Scrolling**: Added `terminal-scroll.ts` to translate single-finger vertical touch swipes (with inertial momentum) into native `WheelEvent` scroll events for mouse-tracking TUIs (`herdr`/`agy`/`claude`/`codex`), cursor keys for alternate-screen TUIs, and `scrollLines()` for normal scrollback.
+- **Intermittent Mobile Chat Scroll Locks**: Locked root `html/body/#root` to `overflow: hidden` / `100dvh`, added explicit `touch-action` rules on chat scroll and horizontal code/math/terminal blocks, removed `.pd-code-block` `overflow: hidden`, and guarded upward scroll intent against auto-scroll re-sticking.
+- **Fast Daemon Restarts**: Closed idle HTTP Keep-Alive sockets on shutdown (`server.closeIdleConnections()` + 2.5s fallback) so `systemd` restarts complete in <1s instead of hitting the 90s stop timeout.
+- **Transparent Brand Logo**: Replaced the README hero logo with a cache-busted 4× anti-aliased transparent PNG (`docs/assets/pocketdeck-logo.png`) with a subtle dark-mode rim.
+
 ## [v0.3.0] - 2026-12-08
 
 ### Added
