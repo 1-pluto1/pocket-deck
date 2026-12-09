@@ -287,4 +287,31 @@ describe('markdown LaTeX math rendering', () => {
     expect(root.querySelectorAll('ul > li')).toHaveLength(1);
     expect(root.querySelectorAll('ul ol > li')).toHaveLength(1);
   });
+
+  it('renders inline <br> and safe attribute-free HTML tags inside tables and prose while preserving code spans', () => {
+    const md = [
+      '| 任务 | 指标 |',
+      '| --- | --- |',
+      '| **HW-04 体系结构**<br>*(截止 12-27)* | **`79.33%`** (`119/150`)<br/>`64.0 / 92.0` |',
+      '',
+      '第一行<br>第二行<BR />第三行，含 x<sup>2</sup>、H<sub>2</sub>O、<kbd>Esc</kbd> 与 ***粗斜体***，但 `<br>` 和 `<sup>2</sup>` 保持原样。',
+      '',
+      '##### 五级标题',
+    ].join('\n');
+
+    const html = renderMarkdownToHtml(md);
+    const root = parseHtml(html);
+
+    expect(root.querySelectorAll('td br').length).toBe(2);
+    expect(root.querySelectorAll('p br').length).toBe(2);
+    expect(root.querySelector('sup')?.textContent).toBe('2');
+    expect(root.querySelector('sub')?.textContent).toBe('2');
+    expect(root.querySelector('kbd')?.textContent).toBe('Esc');
+    expect(root.querySelector('strong > em')?.textContent).toBe('粗斜体');
+    expect(root.querySelector('h4')?.textContent).toBe('五级标题');
+    // Code spans must preserve literal tags
+    const codes = Array.from(root.querySelectorAll('p code')).map((el) => el.textContent);
+    expect(codes).toContain('<br>');
+    expect(codes).toContain('<sup>2</sup>');
+  });
 });

@@ -664,6 +664,25 @@
   overflow-wrap: anywhere;
 }
 
+.pd-md kbd {
+  display: inline-block;
+  padding: 0.08em 0.42em;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--code-bg);
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  line-height: 1.35;
+  color: var(--primary);
+}
+
+.pd-md mark {
+  padding: 0.05em 0.28em;
+  border-radius: 4px;
+  background: var(--warn-soft);
+  color: var(--primary);
+}
+
 /* Fullscreen Table Viewer */
 .pd-table-fs-scroll {
   width: 100%;

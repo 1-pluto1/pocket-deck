@@ -39,4 +39,22 @@ describe('Web security boundaries', () => {
     expect(parsePairingUri('{"url":"ftp://example.com:21","token":"abc"}')).toBeNull();
     expect(parsePairingUri('pocketdeck://pair?url=javascript%3Aalert(1)&token=abc')).toBeNull();
   });
+
+  it('never turns attributed or dangerous HTML tags into executable markup', () => {
+    const html = renderMarkdownToHtml(
+      [
+        '<br onclick="alert(1)">',
+        '<b onmouseover="alert(1)">evil</b>',
+        '<sup><script>alert(1)</script></sup>',
+        '<img src=x onerror=alert(1)>',
+      ].join('\n'),
+    );
+    const host = document.createElement('div');
+    host.innerHTML = html;
+    expect(host.querySelector('script')).toBeNull();
+    expect(host.querySelector('img')).toBeNull();
+    expect(host.querySelector('b, strong')).toBeNull();
+    expect(host.querySelector('[onclick], [onmouseover], [onerror]')).toBeNull();
+    expect(host.querySelector('sup')?.textContent).toBe('<script>alert(1)</script>');
+  });
 });

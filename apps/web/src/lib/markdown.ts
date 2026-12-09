@@ -495,10 +495,31 @@ function formatInline(raw: string): string {
   });
 
   // Bold, italic, strikethrough (preserve intraword underscores like __init__ / foo_bar_baz)
-  working = working.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  working = working.replace(/\*\*\*([^*\n]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+  working = working.replace(/\*\*((?:(?!\*\*)[^\n])+?)\*\*/g, '<strong>$1</strong>');
   working = working.replace(/(^|[^\w])__([^_\n]+?)__(?=[^\w]|$)/g, '$1<strong>$2</strong>');
   working = working.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   working = working.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+
+  // Safe, strictly attribute-free inline HTML tags commonly emitted in Markdown tables & prose
+  working = working.replace(/&lt;br\s*\/?&gt;/gi, '<br />');
+  working = working.replace(
+    /&lt;(sup|sub|kbd|mark)&gt;((?:(?!&lt;\/?\1&gt;)[^\n]){1,120})&lt;\/\1&gt;/gi,
+    (_m, tag: string, inner: string) => `<${tag.toLowerCase()}>${inner}</${tag.toLowerCase()}>`,
+  );
+  working = working.replace(
+    /&lt;(b|strong)&gt;((?:(?!&lt;\/?\1&gt;)[^\n]){1,240})&lt;\/\1&gt;/gi,
+    '<strong>$2</strong>',
+  );
+  working = working.replace(/&lt;(i|em)&gt;((?:(?!&lt;\/?\1&gt;)[^\n]){1,240})&lt;\/\1&gt;/gi, '<em>$2</em>');
+  working = working.replace(
+    /&lt;(del|s)&gt;((?:(?!&lt;\/?\1&gt;)[^\n]){1,240})&lt;\/\1&gt;/gi,
+    '<del>$2</del>',
+  );
+  working = working.replace(
+    /&lt;code&gt;((?:(?!&lt;\/?code&gt;)[^\n]){1,240})&lt;\/code&gt;/gi,
+    '<code class="pd-inline-code">$1</code>',
+  );
 
   // Restore links before inline math/code so placeholders inside link labels expand cleanly
   working = working.replace(/\u0000INLINE_LINK_(\d+)\u0000/g, (_m, idxStr: string) => {
@@ -684,18 +705,18 @@ function renderMarkdownBlocks(
       continue;
     }
 
-    // Headings
-    const headingMatch = line.match(/^(#{1,4})\s+(.*)$/);
+    // Headings (H1–H6; clamp H5/H6 cleanly to H4 styling)
+    const headingMatch = line.match(/^(#{1,6})\s+(.*)$/);
     if (headingMatch) {
-      const level = headingMatch[1]?.length ?? 1;
+      const level = Math.min(4, headingMatch[1]?.length ?? 1);
       out.push(`<h${level}>${formatInline(headingMatch[2] ?? '')}</h${level}>`);
       i++;
       continue;
     }
 
     // Horizontal rule
-    if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
-      out.push('<hr class="my-3 border-[#232a3b]" />');
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      out.push('<hr class="my-3 border-[var(--border)]" />');
       i++;
       continue;
     }
@@ -814,8 +835,8 @@ function renderMarkdownBlocks(
           const isTopLevelBreak =
             /^\u0000CODE_BLOCK_\d+\u0000$/.test(curTrim) ||
             /^\u0000MATH_BLOCK_\d+\u0000$/.test(curTrim) ||
-            /^#{1,4}\s+/.test(curTrim) ||
-            /^(-{3,}|\*{3,})$/.test(curTrim);
+            /^#{1,6}\s+/.test(curTrim) ||
+            /^(-{3,}|\*{3,}|_{3,})$/.test(curTrim);
 
           if (curIndent > baseIndent && !isTopLevelBreak && depth < 6) {
             if (pendingBlanks.length > 0) {
@@ -874,10 +895,10 @@ function renderMarkdownBlocks(
         !curTrim ||
         /^\u0000CODE_BLOCK_\d+\u0000$/.test(curTrim) ||
         /^\u0000MATH_BLOCK_\d+\u0000$/.test(curTrim) ||
-        /^#{1,4}\s+/.test(cur) ||
+        /^#{1,6}\s+/.test(cur) ||
         cur.startsWith('>') ||
         matchListMarker(cur) !== null ||
-        /^(-{3,}|\*{3,})$/.test(curTrim) ||
+        /^(-{3,}|\*{3,}|_{3,})$/.test(curTrim) ||
         (cur.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1] ?? ''))
       ) {
         break;
