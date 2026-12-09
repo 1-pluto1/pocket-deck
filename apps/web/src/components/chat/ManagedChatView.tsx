@@ -16,6 +16,7 @@ export interface ManagedChatViewProps {
   wsState: 'connecting' | 'connected' | 'reconnecting';
   timelineItems: TimelineItem[];
   notices: LocalConversationNotice[];
+  onDismissNotice?: (id: string) => void;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
   stickToBottom: boolean;
   onScroll: () => void;
@@ -66,6 +67,7 @@ export function ManagedChatView({
   wsState,
   timelineItems,
   notices,
+  onDismissNotice,
   scrollContainerRef,
   stickToBottom,
   onScroll,
@@ -184,7 +186,7 @@ export function ManagedChatView({
               isActiveStream={Boolean(isRunning)}
               onOpenFileRef={onOpenFileRef}
             />
-            <ConversationNoticePills notices={notices} />
+            <ConversationNoticePills notices={notices} onDismiss={onDismissNotice} />
           </div>
         </div>
         <ScrollToBottomPill visible={!stickToBottom} onClick={onScrollToBottom} />

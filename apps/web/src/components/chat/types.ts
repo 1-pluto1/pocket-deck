@@ -12,6 +12,7 @@ export interface LocalConversationNotice {
   kind: 'model' | 'compact';
   text: string;
   timeLabel: string;
+  pending?: boolean;
 }
 
 export interface StoredModelSelection {

@@ -1,7 +1,13 @@
-import { ArrowDown, Check } from 'lucide-react';
+import { ArrowDown, Check, Loader2, X } from 'lucide-react';
 import type { LocalConversationNotice } from './types';
 
-export function ConversationNoticePills({ notices }: { notices: LocalConversationNotice[] }) {
+export function ConversationNoticePills({
+  notices,
+  onDismiss,
+}: {
+  notices: LocalConversationNotice[];
+  onDismiss?: (id: string) => void;
+}) {
   if (notices.length === 0) return null;
   return (
     <div className="mt-3 space-y-1.5">
@@ -18,9 +24,24 @@ export function ConversationNoticePills({ notices }: { notices: LocalConversatio
               color: n.kind === 'model' ? 'var(--accent)' : 'var(--ok)',
             }}
           >
-            <Check className="h-3 w-3 shrink-0" />
+            {n.pending ? (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+            ) : (
+              <Check className="h-3 w-3 shrink-0" />
+            )}
             <span className="truncate">{n.text}</span>
             <span className="shrink-0 font-mono text-[10px] opacity-70">{n.timeLabel}</span>
+            {onDismiss && (
+              <button
+                type="button"
+                onClick={() => onDismiss(n.id)}
+                className="-mr-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full opacity-70 active:opacity-100"
+                aria-label="关闭提示"
+                title="关闭提示"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
           </div>
         </div>
       ))}

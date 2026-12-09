@@ -161,22 +161,102 @@ export function ChatTab({
     loadSelectedModels(),
   );
   const [localNoticesByKey, setLocalNoticesByKey] = useState<Record<string, LocalConversationNotice[]>>({});
+  const noticeTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const compactingPanesRef = useRef<
+    Map<string, { convKey: string; noticeId: string; sawWorking: boolean; startedAt: number }>
+  >(new Map());
+
+  const dismissLocalNotice = useCallback((convKey: string, noticeId: string) => {
+    const timer = noticeTimersRef.current.get(noticeId);
+    if (timer) {
+      clearTimeout(timer);
+      noticeTimersRef.current.delete(noticeId);
+    }
+    setLocalNoticesByKey((prev) => {
+      const list = prev[convKey];
+      if (!list) return prev;
+      const filtered = list.filter((n) => n.id !== noticeId);
+      if (filtered.length === list.length) return prev;
+      const next = { ...prev };
+      if (filtered.length === 0) {
+        delete next[convKey];
+      } else {
+        next[convKey] = filtered;
+      }
+      return next;
+    });
+  }, []);
+
+  const clearLocalNoticesForKey = useCallback((convKey: string) => {
+    setLocalNoticesByKey((prev) => {
+      const list = prev[convKey];
+      if (!list || list.length === 0) return prev;
+      for (const n of list) {
+        const timer = noticeTimersRef.current.get(n.id);
+        if (timer) {
+          clearTimeout(timer);
+          noticeTimersRef.current.delete(n.id);
+        }
+      }
+      const next = { ...prev };
+      delete next[convKey];
+      return next;
+    });
+  }, []);
 
   const pushLocalNotice = useCallback(
-    (convKey: string, kind: LocalConversationNotice['kind'], text: string) => {
+    (
+      convKey: string,
+      kind: LocalConversationNotice['kind'],
+      text: string,
+      opts?: { pending?: boolean; autoDismissMs?: number },
+    ): string => {
       const notice: LocalConversationNotice = {
         id: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         kind,
         text,
         timeLabel: formatShortClock(),
+        ...(opts?.pending ? { pending: true } : {}),
       };
-      setLocalNoticesByKey((prev) => ({
-        ...prev,
-        [convKey]: [...(prev[convKey] ?? []).slice(-9), notice],
-      }));
+      setLocalNoticesByKey((prev) => {
+        const existing = prev[convKey] ?? [];
+        for (const old of existing) {
+          if (old.kind === kind) {
+            const oldTimer = noticeTimersRef.current.get(old.id);
+            if (oldTimer) {
+              clearTimeout(oldTimer);
+              noticeTimersRef.current.delete(old.id);
+            }
+          }
+        }
+        const kept = existing.filter((item) => item.kind !== kind);
+        return {
+          ...prev,
+          [convKey]: [...kept.slice(-4), notice],
+        };
+      });
+      const autoMs = opts?.autoDismissMs ?? (kind === 'model' ? 8000 : 0);
+      if (autoMs > 0) {
+        const timer = setTimeout(() => {
+          noticeTimersRef.current.delete(notice.id);
+          dismissLocalNotice(convKey, notice.id);
+        }, autoMs);
+        noticeTimersRef.current.set(notice.id, timer);
+      }
+      return notice.id;
     },
-    [],
+    [dismissLocalNotice],
   );
+
+  useEffect(() => {
+    const timers = noticeTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const recordSelectedModel = useCallback((convKey: string, id: string, label: string) => {
     setSelectedModels((prev) => {
@@ -424,6 +504,8 @@ export function ChatTab({
     herdrLastSeqRef.current = 0;
     herdrLoadedKeyRef.current = '';
     clearedHerdrGuardRef.current.clear();
+    compactingPanesRef.current.clear();
+    setLocalNoticesByKey({});
     void loadSessions();
   }, [loadSessions, clearDelayedRefreshTimers, clearInteractiveMenuWindow, clearAttachmentsWithUrls]);
 
@@ -557,6 +639,32 @@ export function ChatTab({
       }
     };
   }, [api, activeSessionId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-clear background `/compact` notice once the agent finishes compacting (or after short idle fallback)
+  useEffect(() => {
+    const tracking = compactingPanesRef.current;
+    if (tracking.size === 0) return;
+    const agents = herdrStatus?.agents ?? [];
+    const now = Date.now();
+    for (const [paneId, entry] of Array.from(tracking.entries())) {
+      const agent = agents.find((a) => a.paneId === paneId);
+      if (!agent) {
+        tracking.delete(paneId);
+        dismissLocalNotice(entry.convKey, entry.noticeId);
+        continue;
+      }
+      if (agent.agentStatus === 'working') {
+        entry.sawWorking = true;
+      } else if (entry.sawWorking) {
+        tracking.delete(paneId);
+        dismissLocalNotice(entry.convKey, entry.noticeId);
+        onToast?.('上下文压缩已完成', 'ok');
+      } else if (now - entry.startedAt >= 6000) {
+        tracking.delete(paneId);
+        dismissLocalNotice(entry.convKey, entry.noticeId);
+      }
+    }
+  }, [herdrStatus?.agents, dismissLocalNotice, onToast]);
 
   const activeHerdrAgent: HerdrAgentInfo | undefined = useMemo(
     () => herdrStatus?.agents.find((a) => a.paneId === activeHerdrTarget),
@@ -1180,6 +1288,7 @@ export function ChatTab({
       setActiveSession(res.session);
       setPromptText('');
       clearAttachmentsWithUrls();
+      clearLocalNoticesForKey(buildConversationDraftKey('session', activeSession.id));
       setStick(true);
       await triggerHaptic('light');
     } catch (err) {
@@ -1224,34 +1333,6 @@ export function ChatTab({
     }
   };
 
-  const handleCompactHerdr = async () => {
-    if (!activeHerdrAgent || sending) return;
-    setSending(true);
-    setComposerError(null);
-    try {
-      await triggerHaptic('light');
-      const res = await api.sendHerdrPrompt(activeHerdrAgent.paneId, { text: '/compact' });
-      if (!res.ok) {
-        setComposerError(res.error || '执行 /compact 失败');
-      } else {
-        setPromptText('');
-        clearInteractiveMenuWindow();
-        const convKey = buildConversationDraftKey('herdr', activeHerdrAgent.paneId);
-        pushLocalNotice(convKey, 'compact', '已在后台执行上下文压缩 (/compact)');
-        setStick(true);
-        onToast?.('已在后台触发上下文压缩 (/compact)', 'ok');
-        scheduleDelayedRefresh(() => {
-          void loadHerdrTranscript(activeHerdrAgent, true, false);
-          void onRefreshHerdr();
-        }, 600);
-      }
-    } catch (err) {
-      setComposerError(err instanceof Error ? err.message : '执行 /compact 失败');
-    } finally {
-      setSending(false);
-    }
-  };
-
   const refreshFreshHerdrAgent = useCallback(
     async (paneId: string, fetchScreen: boolean, fresh = true) => {
       const latestStatus = await onRefreshHerdr(fresh);
@@ -1265,6 +1346,56 @@ export function ChatTab({
     },
     [onRefreshHerdr, loadHerdrTranscript],
   );
+
+  const handleCompactHerdr = async () => {
+    if (!activeHerdrAgent || sending) return;
+    const paneId = activeHerdrAgent.paneId;
+    setSending(true);
+    setComposerError(null);
+    try {
+      await triggerHaptic('light');
+      const res = await api.sendHerdrPrompt(paneId, { text: '/compact' });
+      if (!res.ok) {
+        setComposerError(res.error || '执行 /compact 失败');
+      } else {
+        setPromptText('');
+        clearInteractiveMenuWindow();
+        const convKey = buildConversationDraftKey('herdr', paneId);
+        const noticeId = pushLocalNotice(convKey, 'compact', '正在后台压缩上下文 (/compact)…', {
+          pending: true,
+        });
+        compactingPanesRef.current.set(paneId, {
+          convKey,
+          noticeId,
+          sawWorking: activeHerdrAgent.agentStatus === 'working',
+          startedAt: Date.now(),
+        });
+        // Fallback auto-clear if CLI completes compaction instantaneously without entering `working`
+        const fallbackTimer = setTimeout(() => {
+          noticeTimersRef.current.delete(noticeId);
+          const cur = compactingPanesRef.current.get(paneId);
+          if (cur && cur.noticeId === noticeId && !cur.sawWorking) {
+            compactingPanesRef.current.delete(paneId);
+            dismissLocalNotice(convKey, noticeId);
+          }
+        }, 6500);
+        noticeTimersRef.current.set(noticeId, fallbackTimer);
+
+        setStick(true);
+        onToast?.('已触发上下文压缩 (/compact)', 'ok');
+        for (const delayMs of [350, 1200]) {
+          scheduleDelayedRefresh(() => {
+            if (activeHerdrTargetRef.current !== paneId) return;
+            void refreshFreshHerdrAgent(paneId, false, true);
+          }, delayMs);
+        }
+      }
+    } catch (err) {
+      setComposerError(err instanceof Error ? err.message : '执行 /compact 失败');
+    } finally {
+      setSending(false);
+    }
+  };
 
   const handleClearHerdr = async (command = '/clear') => {
     if (!activeHerdrAgent || sending) return;
@@ -1300,12 +1431,8 @@ export function ChatTab({
       herdrLastSeqRef.current = 0;
       herdrLoadedKeyRef.current = '';
       const convKey = buildConversationDraftKey('herdr', paneId);
-      setLocalNoticesByKey((prev) => {
-        if (!prev[convKey]) return prev;
-        const next = { ...prev };
-        delete next[convKey];
-        return next;
-      });
+      compactingPanesRef.current.delete(paneId);
+      clearLocalNoticesForKey(convKey);
       setStick(true);
       onToast?.('已清空对话，开始新上下文', 'ok');
 
@@ -1413,6 +1540,8 @@ export function ChatTab({
             pushLocalNotice(convKey, 'model', `已切换模型 → ${resolvedLabel}`);
             onToast?.(`已切换模型：${resolvedLabel}`, 'ok');
           } else {
+            compactingPanesRef.current.delete(paneId);
+            clearLocalNoticesForKey(buildConversationDraftKey('herdr', paneId));
             onToast?.(`已发送至 ${activeHerdrAgent.workspaceLabel || paneId}`, 'ok');
           }
           // Always fetch fresh status before reading transcript so newly rotated session IDs appear immediately
@@ -1800,6 +1929,9 @@ export function ChatTab({
         wsState={wsState}
         timelineItems={timeline.items}
         notices={localNoticesByKey[buildConversationDraftKey('session', activeSessionId)] ?? []}
+        onDismissNotice={(noticeId) =>
+          dismissLocalNotice(buildConversationDraftKey('session', activeSessionId), noticeId)
+        }
         scrollContainerRef={scrollContainerRef}
         stickToBottom={stickToBottom}
         onScroll={handleTimelineScroll}
@@ -1887,6 +2019,10 @@ export function ChatTab({
         items={herdrItems}
         loading={herdrLoading}
         notices={localNoticesByKey[herdrConvKey] ?? []}
+        onDismissNotice={(noticeId) => {
+          compactingPanesRef.current.delete(activeHerdrTarget);
+          dismissLocalNotice(herdrConvKey, noticeId);
+        }}
         currentSelectedModel={selectedModels[herdrConvKey]}
         activeCwdDirtyCount={activeCwdDirtyCount}
         scrollContainerRef={scrollContainerRef}

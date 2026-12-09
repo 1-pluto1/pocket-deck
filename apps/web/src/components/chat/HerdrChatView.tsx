@@ -19,6 +19,7 @@ export interface HerdrChatViewProps {
   items: TimelineItem[];
   loading: boolean;
   notices: LocalConversationNotice[];
+  onDismissNotice?: (id: string) => void;
   currentSelectedModel?: StoredModelSelection;
   activeCwdDirtyCount: number | null;
   scrollContainerRef: React.RefObject<HTMLDivElement | null>;
@@ -83,6 +84,7 @@ export function HerdrChatView({
   items,
   loading,
   notices,
+  onDismissNotice,
   currentSelectedModel,
   activeCwdDirtyCount,
   scrollContainerRef,
@@ -248,7 +250,7 @@ export function HerdrChatView({
               />
             )}
 
-            <ConversationNoticePills notices={notices} />
+            <ConversationNoticePills notices={notices} onDismiss={onDismissNotice} />
 
             {isWorking && (
               <div className="mt-3 flex items-center gap-2 py-1 text-xs text-[var(--secondary)]">

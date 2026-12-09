@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MarkdownView } from '../components/MarkdownView';
 import { TimelineView } from '../components/TimelineView';
+import { ConversationNoticePills } from '../components/chat/ChatTimelineChrome';
 import { ChatToolsSheet } from '../components/chat/ChatToolsSheet';
 import { ComposerBar } from '../components/chat/ComposerBar';
 import { FilePreviewView } from '../components/workspace/FilePreviewView';
@@ -543,5 +544,33 @@ describe('ChatToolsSheet & Permissions rule modal', () => {
     expect(mockApi.removeCliPermissionRule).toHaveBeenCalledWith(
       expect.objectContaining({ engine: 'agy', kind: 'allow', rule: 'command(git status)' }),
     );
+  });
+});
+
+describe('ConversationNoticePills transient dismiss behavior', () => {
+  it('renders pending spinner for active compaction and invokes onDismiss when close is tapped', () => {
+    const onDismiss = vi.fn();
+    const host = mount(
+      createElement(ConversationNoticePills, {
+        notices: [
+          {
+            id: 'n_compact',
+            kind: 'compact',
+            text: '正在后台压缩上下文 (/compact)…',
+            timeLabel: '06:13',
+            pending: true,
+          },
+        ],
+        onDismiss,
+      }),
+    );
+
+    expect(host.querySelector('.animate-spin')).not.toBeNull();
+    const closeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="关闭提示"]');
+    expect(closeBtn).not.toBeNull();
+    act(() => {
+      closeBtn!.click();
+    });
+    expect(onDismiss).toHaveBeenCalledWith('n_compact');
   });
 });
