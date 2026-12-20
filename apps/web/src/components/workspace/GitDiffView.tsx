@@ -169,6 +169,7 @@ export function GitDiffReader({
 }: GitDiffReaderProps) {
   const [selectedDiffRowIdx, setSelectedDiffRowIdx] = useState<number | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset selected diff row when switching file or loading new diff text
   useEffect(() => {
     setSelectedDiffRowIdx(null);
   }, [selectedDiffFile, diffText]);

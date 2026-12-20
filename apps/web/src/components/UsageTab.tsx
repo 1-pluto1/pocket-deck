@@ -161,7 +161,7 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
       void loadUsage(false);
     }, 60_000);
     return () => clearInterval(timer);
-  }, [visible, api, loadUsage]);
+  }, [visible, loadUsage]);
 
   const handleFeedUrlSaved = useCallback(
     (savedUrl: string) => {

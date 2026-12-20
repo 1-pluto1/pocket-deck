@@ -4,11 +4,21 @@ import path from 'node:path';
 import type { AgentEngine, ChatEvent, ChatEventPayload, NativeSessionEntry } from '@pocket-deck/shared';
 import { isPathWithinRoot } from '../config.js';
 import { cleanTruncationMarkers, hasAgyTruncationMarker, trimIncompleteUtf8Tail } from '../text-clean.js';
+import {
+  discoverSqliteNativeSessions,
+  peekSqliteTranscriptSummary,
+  readSqliteTranscriptEvents,
+  resolveZcodeSessionId,
+} from './sqlite-ro.js';
 
 export interface NativeTranscriptRoots {
   geminiDir?: string;
   claudeDirs?: string[];
   codexDirs?: string[];
+  piDirs?: string[];
+  ompDirs?: string[];
+  opencodeDbPaths?: string[];
+  zcodeDbPaths?: string[];
 }
 
 const SAFE_NATIVE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -24,7 +34,16 @@ const AGY_SUBAGENT_SENDER_GLOBAL_RE = new RegExp(AGY_SUBAGENT_SENDER_RE.source, 
 const AGY_SUBAGENT_SPAWN_GLOBAL_RE = new RegExp(AGY_SUBAGENT_SPAWN_RE.source, 'g');
 
 function isSafeNativeSessionId(id: string): boolean {
-  return Boolean(id) && SAFE_NATIVE_ID_RE.test(id) && !id.includes('..');
+  return Boolean(id) && id !== '.' && id !== '..' && SAFE_NATIVE_ID_RE.test(id) && !id.includes('..');
+}
+
+function isSafeNativeLookup(engine: Exclude<AgentEngine, 'shell'>, id: string): boolean {
+  if (!id || id === '.' || id === '..' || id.includes('\0')) return false;
+  if (isSafeNativeSessionId(id)) return true;
+  if ((engine === 'pi' || engine === 'omp') && path.isAbsolute(id) && id.endsWith('.jsonl')) {
+    return !id.split(/[\\/]/).includes('..');
+  }
+  return false;
 }
 
 function asRecord(val: unknown): Record<string, unknown> | null {
@@ -54,8 +73,13 @@ function resolveRoots(roots?: NativeTranscriptRoots): {
   agyDirs: string[];
   claudeDirs: string[];
   codexDirs: string[];
+  piDirs: string[];
+  ompDirs: string[];
+  opencodeDbPaths: string[];
+  zcodeDbPaths: string[];
 } {
-  const geminiDir = roots?.geminiDir ?? path.join(os.homedir(), '.gemini');
+  const home = os.homedir();
+  const geminiDir = roots?.geminiDir ?? path.join(home, '.gemini');
   const agyDirs: string[] = [];
   try {
     if (fs.existsSync(geminiDir)) {
@@ -71,7 +95,18 @@ function resolveRoots(roots?: NativeTranscriptRoots): {
 
   const claudeDirs = roots?.claudeDirs ?? listHomePrefixedDirs('.claude');
   const codexDirs = roots?.codexDirs ?? listHomePrefixedDirs('.codex');
-  return { agyDirs, claudeDirs, codexDirs };
+  const isCustomRoots = roots !== undefined;
+  const piDirs =
+    roots?.piDirs ?? (isCustomRoots ? [] : listHomePrefixedDirs('.pi').map((dir) => path.join(dir, 'agent')));
+  const ompDirs =
+    roots?.ompDirs ??
+    (isCustomRoots ? [] : listHomePrefixedDirs('.omp').map((dir) => path.join(dir, 'agent')));
+  const opencodeDbPaths =
+    roots?.opencodeDbPaths ??
+    (isCustomRoots ? [] : [path.join(home, '.local', 'share', 'opencode', 'opencode.db')]);
+  const zcodeDbPaths =
+    roots?.zcodeDbPaths ?? (isCustomRoots ? [] : [path.join(home, '.zcode', 'cli', 'db', 'db.sqlite')]);
+  return { agyDirs, claudeDirs, codexDirs, piDirs, ompDirs, opencodeDbPaths, zcodeDbPaths };
 }
 
 function walkJsonlFiles(dir: string, options?: { skipDirName?: string }): string[] {
@@ -100,6 +135,33 @@ function walkJsonlFiles(dir: string, options?: { skipDirName?: string }): string
     }
   }
   return results;
+}
+
+function lruGet<K, V>(map: Map<K, V>, key: K): V | undefined {
+  const val = map.get(key);
+  if (val === undefined) return undefined;
+  map.delete(key);
+  map.set(key, val);
+  return val;
+}
+
+function lruSet<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxSize) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
+}
+
+function sliceEventsAfterSeq(events: ChatEvent[], afterSeq: number): ChatEvent[] {
+  if (afterSeq <= 0) return events;
+  const lastSeq = events[events.length - 1]?.seq ?? 0;
+  if (afterSeq >= lastSeq) return [];
+  return events.filter((ev) => ev.seq > afterSeq);
 }
 
 function readBoundedPrefix(filePath: string, maxBytes = MAX_DISCOVERY_READ_BYTES): string {
@@ -240,7 +302,7 @@ function readAgySubagentParentId(filePath: string): string | null {
   } catch {
     return null;
   }
-  const cached = agyParentCache.get(filePath);
+  const cached = lruGet(agyParentCache, filePath);
   if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
     return cached.parentId;
   }
@@ -285,10 +347,7 @@ function readAgySubagentParentId(filePath: string): string | null {
     }
   }
 
-  if (agyParentCache.size > 400) {
-    agyParentCache.clear();
-  }
-  agyParentCache.set(filePath, { size: stat.size, mtimeMs: stat.mtimeMs, parentId });
+  lruSet(agyParentCache, filePath, { size: stat.size, mtimeMs: stat.mtimeMs, parentId }, 400);
   return parentId;
 }
 
@@ -360,7 +419,7 @@ const agyChildTailCache = new Map<string, AgyChildTailSummary>();
 const agyParentTailCache = new Map<string, AgyParentTailCacheEntry>();
 
 function readAgyChildTailSummary(childPath: string, stat: fs.Stats): AgyChildTailSummary {
-  const cached = agyChildTailCache.get(childPath);
+  const cached = lruGet(agyChildTailCache, childPath);
   if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
     return cached;
   }
@@ -422,10 +481,7 @@ function readAgyChildTailSummary(childPath: string, stat: fs.Stats): AgyChildTai
     lastToolName,
     lastGenericContent,
   };
-  if (agyChildTailCache.size > 400) {
-    agyChildTailCache.clear();
-  }
-  agyChildTailCache.set(childPath, summary);
+  lruSet(agyChildTailCache, childPath, summary, 400);
   return summary;
 }
 
@@ -491,7 +547,7 @@ function readAgyParentSubagentStates(
   } catch {
     return [];
   }
-  const cached = agyParentTailCache.get(parentPath);
+  const cached = lruGet(agyParentTailCache, parentPath);
   if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
     return cached.states;
   }
@@ -563,10 +619,7 @@ function readAgyParentSubagentStates(
   }
 
   const states = Array.from(subagentState.entries());
-  if (agyParentTailCache.size > 200) {
-    agyParentTailCache.clear();
-  }
-  agyParentTailCache.set(parentPath, { size: stat.size, mtimeMs: stat.mtimeMs, states });
+  lruSet(agyParentTailCache, parentPath, { size: stat.size, mtimeMs: stat.mtimeMs, states }, 200);
   return states;
 }
 
@@ -633,6 +686,239 @@ export function detectActiveAgySubagents(
     return { activeCount: 0 };
   }
 
+  return {
+    activeCount,
+    activeTool,
+    latestMtimeMs: latestMtimeMs > 0 ? latestMtimeMs : undefined,
+    latestActivityAt: latestMtimeMs > 0 ? new Date(latestMtimeMs).toISOString() : undefined,
+  };
+}
+
+export function detectActiveClaudeSubagents(
+  parentSessionId: string,
+  options?: {
+    roots?: NativeTranscriptRoots;
+    nowMs?: number;
+    maxAgeMs?: number;
+  },
+): ActiveAgySubagentInfo {
+  if (!isSafeNativeSessionId(parentSessionId)) {
+    return { activeCount: 0 };
+  }
+  const roots = options?.roots;
+  const nowMs = options?.nowMs ?? Date.now();
+  const maxAgeMs = options?.maxAgeMs ?? DEFAULT_SUBAGENT_ACTIVE_MAX_AGE_MS;
+
+  const parentPath = findTranscriptPath('claude', parentSessionId, roots);
+  if (!parentPath) return { activeCount: 0 };
+
+  const parentDir = path.dirname(parentPath);
+  const candidateDirs = [
+    path.join(parentDir, parentSessionId, 'subagents'),
+    path.join(parentDir, 'subagents'),
+  ];
+  const subFiles: string[] = [];
+  for (const dir of candidateDirs) {
+    if (!fs.existsSync(dir)) continue;
+    try {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isFile() && entry.name.endsWith('.jsonl')) {
+          subFiles.push(path.join(dir, entry.name));
+        }
+      }
+    } catch {
+      // Ignore unreadable subagents dir
+    }
+  }
+
+  let activeCount = 0;
+  let latestMtimeMs = 0;
+  let activeTool: string | undefined;
+
+  for (const fp of subFiles) {
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(fp);
+    } catch {
+      continue;
+    }
+    if (!stat.isFile() || stat.size === 0 || nowMs - stat.mtimeMs > maxAgeMs) continue;
+
+    let tail: string;
+    try {
+      tail = readBoundedTail(fp, MAX_SUBAGENT_CHILD_TAIL_BYTES);
+    } catch {
+      continue;
+    }
+
+    let belongsToParent = fp.includes(`${path.sep}${parentSessionId}${path.sep}`);
+    let isActive = false;
+    let fileTool: string | undefined;
+    for (const line of tail.split('\n')) {
+      if (!line.trim()) continue;
+      let d: Record<string, unknown> | null = null;
+      try {
+        d = asRecord(JSON.parse(line));
+      } catch {
+        continue;
+      }
+      if (!d) continue;
+      const sid = asString(d.sessionId) ?? asString(d.session_id);
+      if (sid === parentSessionId) belongsToParent = true;
+      const type = asString(d.type);
+      if (type === 'assistant') {
+        const msg = asRecord(d.message);
+        const content = msg?.content;
+        const stopReason = asString(msg?.stop_reason);
+        let hasToolUse = false;
+        if (Array.isArray(content)) {
+          for (const rawBlk of content) {
+            const blk = asRecord(rawBlk);
+            if (!blk) continue;
+            if (asString(blk.type) === 'tool_use') {
+              hasToolUse = true;
+              fileTool = asString(blk.name) ?? fileTool;
+            }
+          }
+        }
+        if (hasToolUse || stopReason === 'tool_use') {
+          isActive = true;
+        } else if (stopReason === 'end_turn' || stopReason === 'stop_sequence') {
+          isActive = false;
+          fileTool = undefined;
+        } else {
+          isActive = true;
+        }
+      } else if (type === 'user' && !d.isMeta) {
+        const msg = asRecord(d.message);
+        const content = msg?.content;
+        if (Array.isArray(content) && content.some((b) => asString(asRecord(b)?.type) === 'tool_result')) {
+          isActive = true;
+        }
+      }
+    }
+
+    if (!belongsToParent || !isActive) continue;
+    activeCount += 1;
+    if (stat.mtimeMs >= latestMtimeMs) {
+      latestMtimeMs = stat.mtimeMs;
+      if (fileTool) activeTool = cleanToolDisplayName(fileTool);
+    }
+  }
+
+  if (activeCount === 0) return { activeCount: 0 };
+  return {
+    activeCount,
+    activeTool,
+    latestMtimeMs: latestMtimeMs > 0 ? latestMtimeMs : undefined,
+    latestActivityAt: latestMtimeMs > 0 ? new Date(latestMtimeMs).toISOString() : undefined,
+  };
+}
+
+export function detectActiveCodexSubagents(
+  parentSessionId: string,
+  options?: {
+    roots?: NativeTranscriptRoots;
+    nowMs?: number;
+    maxAgeMs?: number;
+  },
+): ActiveAgySubagentInfo {
+  if (!isSafeNativeSessionId(parentSessionId)) {
+    return { activeCount: 0 };
+  }
+  const { codexDirs } = resolveRoots(options?.roots);
+  const nowMs = options?.nowMs ?? Date.now();
+  const maxAgeMs = options?.maxAgeMs ?? DEFAULT_SUBAGENT_ACTIVE_MAX_AGE_MS;
+
+  let activeCount = 0;
+  let latestMtimeMs = 0;
+  let activeTool: string | undefined;
+
+  for (const codexDir of codexDirs) {
+    const files = walkJsonlFiles(path.join(codexDir, 'sessions'));
+    for (const fp of files) {
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(fp);
+      } catch {
+        continue;
+      }
+      if (!stat.isFile() || stat.size === 0 || nowMs - stat.mtimeMs > maxAgeMs) continue;
+
+      let prefix: string;
+      try {
+        prefix = readBoundedPrefix(fp, 8192);
+      } catch {
+        continue;
+      }
+      if (!prefix.includes(parentSessionId)) continue;
+
+      const firstLine = prefix.split('\n')[0] ?? '';
+      let meta: Record<string, unknown> | null = null;
+      try {
+        meta = asRecord(JSON.parse(firstLine));
+      } catch {
+        meta = null;
+      }
+      if (!meta || asString(meta.type) !== 'session_meta') continue;
+      const metaPayload = asRecord(meta.payload);
+      const source = asRecord(metaPayload?.source);
+      const subagent = asRecord(source?.subagent);
+      const threadSpawn = asRecord(subagent?.thread_spawn);
+      if (asString(threadSpawn?.parent_thread_id) !== parentSessionId) continue;
+
+      let tail: string;
+      try {
+        tail = readBoundedTail(fp, MAX_SUBAGENT_CHILD_TAIL_BYTES);
+      } catch {
+        continue;
+      }
+
+      let isRunning = false;
+      let fileTool: string | undefined;
+      for (const line of tail.split('\n')) {
+        if (!line.trim()) continue;
+        let d: Record<string, unknown> | null = null;
+        try {
+          d = asRecord(JSON.parse(line));
+        } catch {
+          continue;
+        }
+        if (!d) continue;
+        const type = asString(d.type);
+        const payload = asRecord(d.payload);
+        if (type === 'event_msg' && payload) {
+          const pt = asString(payload.type);
+          if (pt === 'task_started' || pt === 'user_message') {
+            isRunning = true;
+          } else if (pt === 'task_complete' || pt === 'turn_aborted') {
+            isRunning = false;
+            fileTool = undefined;
+          }
+        } else if (type === 'response_item' && payload) {
+          const pt = asString(payload.type);
+          if (pt === 'function_call' || pt === 'custom_tool_call') {
+            isRunning = true;
+            fileTool = asString(payload.name) ?? fileTool;
+          } else if (pt === 'local_shell_call') {
+            isRunning = true;
+            fileTool = 'shell';
+          } else if (pt === 'function_call_output' || pt === 'custom_tool_call_output') {
+            fileTool = undefined;
+          }
+        }
+      }
+
+      if (!isRunning) continue;
+      activeCount += 1;
+      if (stat.mtimeMs >= latestMtimeMs) {
+        latestMtimeMs = stat.mtimeMs;
+        if (fileTool) activeTool = cleanToolDisplayName(fileTool);
+      }
+    }
+  }
+
+  if (activeCount === 0) return { activeCount: 0 };
   return {
     activeCount,
     activeTool,
@@ -895,12 +1181,88 @@ function inspectCodexMetadata(
   };
 }
 
+function extractPiUuidFromName(filePath: string): string {
+  const base = path.basename(filePath, '.jsonl');
+  const idx = base.lastIndexOf('_');
+  if (idx >= 0 && idx + 1 < base.length) {
+    return base.slice(idx + 1);
+  }
+  return base;
+}
+
+function inspectPiOrOmpMetadata(
+  engine: 'pi' | 'omp',
+  filePath: string,
+  fallbackSessionId: string,
+  mtimeMs: number,
+): (NativeSessionEntry & { mtimeMs: number }) | null {
+  let content: string;
+  try {
+    content = readBoundedPrefix(filePath);
+  } catch {
+    return null;
+  }
+
+  let title = '';
+  let explicitTitle = '';
+  let cwd: string | undefined;
+  let nativeSessionId = fallbackSessionId;
+  let messageCount = 0;
+
+  for (const line of content.split('\n')) {
+    if (!line.trim()) continue;
+    let d: Record<string, unknown> | null = null;
+    try {
+      d = asRecord(JSON.parse(line));
+    } catch {
+      continue;
+    }
+    if (!d) continue;
+
+    const type = asString(d.type);
+    if (type === 'title' && asString(d.title)) {
+      explicitTitle = cleanSnippet(asString(d.title)!);
+    } else if (type === 'session') {
+      const id = asString(d.id);
+      if (id) nativeSessionId = id;
+      if (!cwd && asString(d.cwd)) cwd = asString(d.cwd);
+    } else if (type === 'message') {
+      const msg = asRecord(d.message);
+      const role = asString(msg?.role);
+      if (role === 'user') {
+        const txt = extractTextFromBlocks(msg?.content);
+        if (txt) {
+          messageCount += 1;
+          if (!title) title = cleanSnippet(txt);
+        }
+      } else if (role === 'assistant') {
+        messageCount += 1;
+      }
+    }
+  }
+
+  const finalTitle = explicitTitle || title;
+  if (messageCount === 0 && !finalTitle) return null;
+
+  return {
+    engine,
+    nativeSessionId,
+    title: finalTitle || `${engine.toUpperCase()} · ${nativeSessionId.slice(0, 8)}`,
+    cwd,
+    updatedAt: new Date(mtimeMs).toISOString(),
+    transcriptPath: filePath,
+    messageCount,
+    mtimeMs,
+  };
+}
+
 export async function discoverNativeSessions(
   limit = 40,
   roots?: NativeTranscriptRoots,
 ): Promise<NativeSessionEntry[]> {
   const safeLimit = Math.max(1, Math.min(limit, 200));
-  const { agyDirs, claudeDirs, codexDirs } = resolveRoots(roots);
+  const { agyDirs, claudeDirs, codexDirs, piDirs, ompDirs, opencodeDbPaths, zcodeDbPaths } =
+    resolveRoots(roots);
   const candidates: CandidateTranscript[] = [];
 
   // 1. agy: ~/.gemini/antigravity*/brain/*/.system_generated/logs/transcript.jsonl
@@ -972,6 +1334,31 @@ export async function discoverNativeSessions(
     }
   }
 
+  // 4. pi & omp: ~/.pi*/agent/sessions/**/*.jsonl & ~/.omp*/agent/sessions/**/*.jsonl
+  for (const [eng, dirs] of [
+    ['pi', piDirs],
+    ['omp', ompDirs],
+  ] as const) {
+    for (const dir of dirs) {
+      const sessionsDir = path.join(dir, 'sessions');
+      for (const fp of walkJsonlFiles(sessionsDir)) {
+        try {
+          const st = fs.statSync(fp);
+          if (st.isFile() && st.size > 0) {
+            candidates.push({
+              engine: eng,
+              filePath: fp,
+              fallbackSessionId: extractPiUuidFromName(fp),
+              mtimeMs: st.mtimeMs,
+            });
+          }
+        } catch {
+          // Ignore stat error
+        }
+      }
+    }
+  }
+
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
   const entries: (NativeSessionEntry & { mtimeMs: number })[] = [];
@@ -984,8 +1371,10 @@ export async function discoverNativeSessions(
       parsed = inspectAgyMetadata(cand.filePath, cand.fallbackSessionId, cand.mtimeMs);
     } else if (cand.engine === 'claude') {
       parsed = inspectClaudeMetadata(cand.filePath, cand.fallbackSessionId, cand.mtimeMs);
-    } else {
+    } else if (cand.engine === 'codex') {
       parsed = inspectCodexMetadata(cand.filePath, cand.fallbackSessionId, cand.mtimeMs);
+    } else if (cand.engine === 'pi' || cand.engine === 'omp') {
+      parsed = inspectPiOrOmpMetadata(cand.engine, cand.filePath, cand.fallbackSessionId, cand.mtimeMs);
     }
     if (!parsed) continue;
     const dedupKey = `${parsed.engine}:${parsed.nativeSessionId}`;
@@ -994,20 +1383,36 @@ export async function discoverNativeSessions(
     entries.push(parsed);
   }
 
+  // 5. opencode & zcode SQLite sessions
+  for (const [eng, dbPaths] of [
+    ['opencode', opencodeDbPaths],
+    ['zcode', zcodeDbPaths],
+  ] as const) {
+    for (const parsed of discoverSqliteNativeSessions(eng, dbPaths, safeLimit)) {
+      const dedupKey = `${parsed.engine}:${parsed.nativeSessionId}`;
+      if (seenKey.has(dedupKey)) continue;
+      seenKey.add(dedupKey);
+      entries.push(parsed);
+    }
+  }
+
   entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return entries.slice(0, safeLimit).map(({ mtimeMs: _mtime, ...rest }) => rest);
 }
 
-function findTranscriptPath(
+const transcriptPathCache = new Map<string, string>();
+const MAX_TRANSCRIPT_PATH_CACHE = 256;
+
+function findTranscriptPathUncached(
   engine: Exclude<AgentEngine, 'shell'>,
   nativeSessionId: string,
   roots?: NativeTranscriptRoots,
 ): string | null {
-  if (!isSafeNativeSessionId(nativeSessionId)) {
+  if (!isSafeNativeLookup(engine, nativeSessionId)) {
     return null;
   }
 
-  const { agyDirs, claudeDirs, codexDirs } = resolveRoots(roots);
+  const { agyDirs, claudeDirs, codexDirs, piDirs, ompDirs } = resolveRoots(roots);
 
   if (engine === 'agy') {
     for (const agyDir of agyDirs) {
@@ -1043,6 +1448,47 @@ function findTranscriptPath(
     return null;
   }
 
+  if (engine === 'pi' || engine === 'omp') {
+    const dirs = engine === 'pi' ? piDirs : ompDirs;
+    if (path.isAbsolute(nativeSessionId)) {
+      const resolved = path.resolve(nativeSessionId);
+      for (const dir of dirs) {
+        const sessionsDir = path.join(dir, 'sessions');
+        if (isPathWithinRoot(resolved, sessionsDir) && fs.existsSync(resolved)) {
+          return resolved;
+        }
+      }
+      return null;
+    }
+
+    const allPiFiles: string[] = [];
+    for (const dir of dirs) {
+      const files = walkJsonlFiles(path.join(dir, 'sessions'));
+      for (const fp of files) {
+        const base = path.basename(fp, '.jsonl');
+        if (base === nativeSessionId || extractPiUuidFromName(fp) === nativeSessionId) {
+          return fp;
+        }
+        allPiFiles.push(fp);
+      }
+    }
+    for (const fp of allPiFiles) {
+      try {
+        const prefix = readBoundedPrefix(fp, 8192);
+        if (prefix.includes(`"${nativeSessionId}"`)) {
+          return fp;
+        }
+      } catch {
+        // Ignore unreadable file
+      }
+    }
+    return null;
+  }
+
+  if (engine !== 'codex') {
+    return null;
+  }
+
   // codex
   const allCodexFiles: string[] = [];
   for (const codexDir of codexDirs) {
@@ -1066,6 +1512,40 @@ function findTranscriptPath(
     }
   }
   return null;
+}
+
+function findTranscriptPath(
+  engine: Exclude<AgentEngine, 'shell'>,
+  nativeSessionId: string,
+  roots?: NativeTranscriptRoots,
+): string | null {
+  const cacheKey = roots ? '' : `${engine}:${nativeSessionId}`;
+  if (cacheKey) {
+    const cached = lruGet(transcriptPathCache, cacheKey);
+    if (cached) {
+      if (fs.existsSync(cached)) return cached;
+      transcriptPathCache.delete(cacheKey);
+    }
+  }
+  const found = findTranscriptPathUncached(engine, nativeSessionId, roots);
+  if (cacheKey && found) {
+    lruSet(transcriptPathCache, cacheKey, found, MAX_TRANSCRIPT_PATH_CACHE);
+  }
+  return found;
+}
+
+export function resolveNativeTranscriptWatchPath(
+  engine: Exclude<AgentEngine, 'shell'>,
+  nativeSessionId: string,
+  roots?: NativeTranscriptRoots,
+): string | null {
+  if (engine === 'opencode' || engine === 'zcode') {
+    return null;
+  }
+  if (!isSafeNativeLookup(engine, nativeSessionId)) {
+    return null;
+  }
+  return findTranscriptPath(engine, nativeSessionId, roots);
 }
 
 function cleanToolDisplayName(raw: string | undefined): string | undefined {
@@ -1099,7 +1579,7 @@ function resolveSiblingFullTranscript(filePath: string): string | null {
   if (path.basename(filePath) !== 'transcript.jsonl') return null;
   const fullPath = path.join(path.dirname(filePath), 'transcript_full.jsonl');
   if (!isPathWithinRoot(fullPath, path.dirname(filePath))) return null;
-  return fs.existsSync(fullPath) ? fullPath : null;
+  return fullPath;
 }
 
 function recordNeedsAgyHydration(d: Record<string, unknown>): boolean {
@@ -1170,8 +1650,18 @@ export async function readNativeTranscriptEvents(
   afterSeq = 0,
   roots?: NativeTranscriptRoots,
 ): Promise<ChatEvent[]> {
+  if (!isSafeNativeLookup(engine, nativeSessionId)) {
+    return [];
+  }
+
+  if (engine === 'opencode' || engine === 'zcode') {
+    const { opencodeDbPaths, zcodeDbPaths } = resolveRoots(roots);
+    const dbPaths = engine === 'opencode' ? opencodeDbPaths : zcodeDbPaths;
+    return readSqliteTranscriptEvents(dbPaths, nativeSessionId, afterSeq).events;
+  }
+
   const cacheKey = roots ? '' : `${engine}:${nativeSessionId}`;
-  const cached = cacheKey ? eventsCache.get(cacheKey) : undefined;
+  const cached = cacheKey ? lruGet(eventsCache, cacheKey) : undefined;
   let filePath = cached?.filePath && fs.existsSync(cached.filePath) ? cached.filePath : null;
   if (!filePath) {
     filePath = findTranscriptPath(engine, nativeSessionId, roots);
@@ -1204,7 +1694,7 @@ export async function readNativeTranscriptEvents(
         cached.fullSize === fullSize &&
         cached.fullMtimeMs === fullMtimeMs
       ) {
-        return afterSeq > 0 ? cached.events.filter((ev) => ev.seq > afterSeq) : cached.events;
+        return sliceEventsAfterSeq(cached.events, afterSeq);
       }
     } catch {
       return [];
@@ -1442,6 +1932,90 @@ export async function readNativeTranscriptEvents(
         }
       }
     }
+  } else if (engine === 'pi' || engine === 'omp') {
+    const toolNames = new Map<string, string>();
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let d: Record<string, unknown> | null = null;
+      try {
+        d = asRecord(JSON.parse(line));
+      } catch {
+        continue;
+      }
+      if (!d) continue;
+
+      const ts = asString(d.timestamp);
+      const type = asString(d.type);
+
+      if (type === 'message') {
+        const msg = asRecord(d.message);
+        if (!msg) continue;
+        const role = asString(msg.role);
+        const content = msg.content;
+        const msgTs =
+          ts ?? (typeof msg.timestamp === 'number' ? new Date(msg.timestamp).toISOString() : undefined);
+
+        if (role === 'user') {
+          const text = extractTextFromBlocks(content);
+          if (text) {
+            turnCounter += 1;
+            push(msgTs, { type: 'user_message', text });
+          }
+        } else if (role === 'assistant') {
+          if (typeof content === 'string') {
+            if (content) push(msgTs, { type: 'text_delta', turnId: currentTurnId(), text: content });
+          } else if (Array.isArray(content)) {
+            for (const rawBlock of content) {
+              const block = asRecord(rawBlock);
+              if (!block) continue;
+              const bType = asString(block.type);
+              if (bType === 'thinking') {
+                const thinking = asString(block.thinking) ?? asString(block.text);
+                if (thinking)
+                  push(msgTs, { type: 'thinking_delta', turnId: currentTurnId(), text: thinking });
+              } else if (bType === 'text') {
+                const text = asString(block.text);
+                if (text) push(msgTs, { type: 'text_delta', turnId: currentTurnId(), text });
+              } else if (bType === 'toolCall' || bType === 'tool_use') {
+                const toolId = asString(block.id) || asString(block.toolCallId) || `pi_tool_${seq + 1}`;
+                const toolName = asString(block.name) || 'tool';
+                toolNames.set(toolId, toolName);
+                const input = stringifyAny(block.arguments ?? block.input ?? {});
+                push(msgTs, { type: 'tool_start', turnId: currentTurnId(), toolId, toolName, input });
+              }
+            }
+          }
+          if (asString(msg.errorMessage)) {
+            push(msgTs, {
+              type: 'system_note',
+              turnId: currentTurnId(),
+              level: 'error',
+              text: asString(msg.errorMessage)!,
+            });
+          }
+        } else if (role === 'toolResult' || role === 'tool_result') {
+          const toolId = asString(msg.toolCallId) || asString(msg.tool_call_id) || `pi_tool_${seq + 1}`;
+          const toolName = asString(msg.toolName) ?? toolNames.get(toolId);
+          const output = extractTextFromBlocks(content) || stringifyAny(msg.details ?? content ?? '');
+          push(msgTs, {
+            type: 'tool_result',
+            turnId: currentTurnId(),
+            toolId,
+            toolName,
+            output,
+            isError: Boolean(msg.isError ?? msg.is_error),
+          });
+        }
+      } else if (type === 'compaction') {
+        const summary = asString(d.summary);
+        push(ts, {
+          type: 'system_note',
+          turnId: currentTurnId(),
+          level: 'info',
+          text: summary ? `[上下文已压缩] ${cleanSnippet(summary, 160)}` : '[上下文已压缩]',
+        });
+      }
+    }
   } else {
     // codex
     const parsedRecords: Record<string, unknown>[] = [];
@@ -1568,20 +2142,22 @@ export async function readNativeTranscriptEvents(
   }
 
   if (cacheKey && stat) {
-    if (eventsCache.size > 80) {
-      eventsCache.clear();
-    }
-    eventsCache.set(cacheKey, {
-      filePath,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-      fullSize,
-      fullMtimeMs,
-      events,
-    });
+    lruSet(
+      eventsCache,
+      cacheKey,
+      {
+        filePath,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        fullSize,
+        fullMtimeMs,
+        events,
+      },
+      80,
+    );
   }
 
-  return afterSeq > 0 ? events.filter((ev) => ev.seq > afterSeq) : events;
+  return sliceEventsAfterSeq(events, afterSeq);
 }
 
 export interface NativeTranscriptPeek {
@@ -1636,17 +2212,31 @@ function readBoundedTail(filePath: string, maxBytes = MAX_PEEK_TAIL_BYTES): stri
   }
 }
 
+export function resolveZcodeNativeSessionId(
+  options: { pids?: number[]; cwd?: string },
+  roots?: NativeTranscriptRoots,
+): string | undefined {
+  const { zcodeDbPaths } = resolveRoots(roots);
+  return resolveZcodeSessionId(zcodeDbPaths, options);
+}
+
 export function peekNativeTranscriptSummary(
   engine: Exclude<AgentEngine, 'shell'>,
   nativeSessionId: string,
   roots?: NativeTranscriptRoots,
 ): NativeTranscriptPeek {
-  if (!isSafeNativeSessionId(nativeSessionId)) {
+  if (!isSafeNativeLookup(engine, nativeSessionId)) {
     return {};
   }
 
+  if (engine === 'opencode' || engine === 'zcode') {
+    const { opencodeDbPaths, zcodeDbPaths } = resolveRoots(roots);
+    const dbPaths = engine === 'opencode' ? opencodeDbPaths : zcodeDbPaths;
+    return peekSqliteTranscriptSummary(dbPaths, nativeSessionId);
+  }
+
   const cacheKey = roots ? '' : `${engine}:${nativeSessionId}`;
-  const cached = cacheKey ? peekCache.get(cacheKey) : undefined;
+  const cached = cacheKey ? lruGet(peekCache, cacheKey) : undefined;
   let filePath = cached?.filePath && fs.existsSync(cached.filePath) ? cached.filePath : null;
   if (!filePath) {
     filePath = findTranscriptPath(engine, nativeSessionId, roots);
@@ -1752,6 +2342,41 @@ export function peekNativeTranscriptSummary(
           }
         }
       }
+    } else if (engine === 'pi' || engine === 'omp') {
+      if (type === 'message') {
+        const msg = asRecord(d.message);
+        if (!msg) continue;
+        const role = asString(msg.role);
+        if (role === 'user') {
+          const txt = extractTextFromBlocks(msg.content);
+          if (txt) {
+            lastUserText = txt;
+            activeTool = undefined;
+          }
+        } else if (role === 'assistant') {
+          const content = msg.content;
+          if (typeof content === 'string' && content.trim()) {
+            lastAssistantText = content;
+            activeTool = undefined;
+          } else if (Array.isArray(content)) {
+            for (const rawBlock of content) {
+              const b = asRecord(rawBlock);
+              if (!b) continue;
+              const bt = asString(b.type);
+              if (bt === 'text' && asString(b.text)) {
+                lastAssistantText = asString(b.text)!;
+                activeTool = undefined;
+              } else if (bt === 'thinking' && (asString(b.thinking) || asString(b.text))) {
+                lastThinkingText = asString(b.thinking) ?? asString(b.text) ?? '';
+              } else if ((bt === 'toolCall' || bt === 'tool_use') && asString(b.name)) {
+                activeTool = asString(b.name);
+              }
+            }
+          }
+        } else if (role === 'toolResult' || role === 'tool_result') {
+          activeTool = undefined;
+        }
+      }
     } else {
       // codex
       const payload = asRecord(d.payload);
@@ -1800,15 +2425,17 @@ export function peekNativeTranscriptSummary(
   };
 
   if (cacheKey) {
-    if (peekCache.size > 200) {
-      peekCache.clear();
-    }
-    peekCache.set(cacheKey, {
-      filePath,
-      size: stat.size,
-      mtimeMs: stat.mtimeMs,
-      result,
-    });
+    lruSet(
+      peekCache,
+      cacheKey,
+      {
+        filePath,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        result,
+      },
+      200,
+    );
   }
 
   return result;

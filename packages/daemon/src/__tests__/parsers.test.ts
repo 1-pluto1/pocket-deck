@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import type { ChatEvent, ChatSession } from '@pocket-deck/shared';
+import { afterEach, describe, expect, it } from 'vitest';
 import { AgentRunner, createStreamParser, parseNdjsonLine } from '../adapters/index.js';
 import { SessionStore } from '../store.js';
 
@@ -521,7 +521,63 @@ describe('AgentRunner', () => {
       }),
     ).toBe("codex -s workspace-write -m 'gpt-5 '\\''quoted'\\'''");
 
+    expect(runner.buildInteractiveResumeCommand({ ...base, engine: 'opencode', mode: 'auto' })).toBe(
+      'opencode --session conv-abc-123 --auto',
+    );
+    expect(runner.buildInteractiveResumeCommand({ ...base, engine: 'pi' })).toBe(
+      'pi --session conv-abc-123 --model gemini-4-hydrogen',
+    );
+    expect(runner.buildInteractiveResumeCommand({ ...base, engine: 'omp' })).toBe(
+      'omp --resume=conv-abc-123 --model=gemini-4-hydrogen',
+    );
+    expect(runner.buildInteractiveResumeCommand({ ...base, engine: 'zcode', mode: 'plan' })).toBe(
+      'zcode --mode plan --resume conv-abc-123',
+    );
     expect(runner.buildInteractiveResumeCommand({ ...base, engine: 'shell' })).toMatch(/-l$/);
+  });
+
+  it('parses pi/omp and opencode/zcode JSON stream lines cleanly', () => {
+    const piParser = createStreamParser('omp', 't_pi');
+    expect(piParser.feedLine(JSON.stringify({ type: 'session', id: 'pi-sess-1' })).nativeSessionId).toBe(
+      'pi-sess-1',
+    );
+    expect(
+      piParser.feedLine(
+        JSON.stringify({
+          type: 'message_update',
+          assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Hi' },
+        }),
+      ).events,
+    ).toEqual([{ type: 'text_delta', turnId: 't_pi', text: 'Hi' }]);
+    expect(
+      piParser.feedLine(
+        JSON.stringify({
+          type: 'tool_execution_start',
+          toolCallId: 'tc_1',
+          toolName: 'bash',
+          args: { command: 'ls' },
+        }),
+      ).events[0],
+    ).toMatchObject({ type: 'tool_start', toolId: 'tc_1', toolName: 'bash' });
+    expect(
+      piParser.feedLine(
+        JSON.stringify({
+          type: 'tool_execution_end',
+          toolCallId: 'tc_1',
+          toolName: 'bash',
+          result: { content: [{ type: 'text', text: 'done' }] },
+          isError: false,
+        }),
+      ).events[0],
+    ).toMatchObject({ type: 'tool_result', toolId: 'tc_1', output: 'done', isError: false });
+
+    const ocParser = createStreamParser('opencode', 't_oc');
+    expect(
+      ocParser.feedLine(
+        JSON.stringify({ type: 'text', sessionID: 'oc_1', part: { type: 'text', text: 'Ok' } }),
+      ).events,
+    ).toEqual([{ type: 'text_delta', turnId: 't_oc', text: 'Ok' }]);
+    expect(ocParser.getNativeSessionId()).toBe('oc_1');
   });
 
   it('streams shell execution and supports aborting running processes', async () => {

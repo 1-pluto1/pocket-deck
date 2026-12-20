@@ -103,8 +103,6 @@ export function classifyHerdrStatus(status: HerdrAgentStatus): ConversationGroup
       return 'working';
     case 'done':
       return 'done';
-    case 'idle':
-    case 'unknown':
     default:
       return 'idle';
   }
@@ -116,7 +114,6 @@ export function classifySessionStatus(status: ChatSession['status']): Conversati
       return 'working';
     case 'error':
       return 'error';
-    case 'idle':
     default:
       return 'done';
   }

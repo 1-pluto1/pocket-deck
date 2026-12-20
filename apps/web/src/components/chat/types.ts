@@ -1,4 +1,17 @@
-import type { AgentEngine, AgentMode } from '@pocket-deck/shared';
+import type { AgentEngine, AgentMode, AttachmentRef } from '@pocket-deck/shared';
+
+export type QueuedHerdrMessageStatus = 'sending' | 'queued' | 'failed';
+
+export interface QueuedHerdrMessage {
+  id: string;
+  paneId: string;
+  text: string;
+  attachments?: AttachmentRef[];
+  createdAt: number;
+  baseUserSeq: number;
+  status: QueuedHerdrMessageStatus;
+  error?: string;
+}
 
 export const MODE_OPTIONS: { id: AgentMode; label: string }[] = [
   { id: 'default', label: 'Default' },
@@ -65,6 +78,15 @@ export function getQuickModelSlugs(engine: AgentEngine): string[] {
   }
   if (engine === 'codex') {
     return ['o3', 'gpt-5.4'];
+  }
+  if (engine === 'opencode') {
+    return ['anthropic/claude-sonnet-4-5', 'opencode/big-pickle'];
+  }
+  if (engine === 'pi' || engine === 'omp') {
+    return ['anthropic/claude-sonnet-4-5', 'openai/gpt-5.4'];
+  }
+  if (engine === 'zcode') {
+    return ['glm-5', 'deepseek-v4-pro'];
   }
   return [];
 }

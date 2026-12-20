@@ -139,15 +139,22 @@
 }
 
 .pd-user-bubble {
-  background: color-mix(in srgb, var(--primary) 6%, var(--entry));
-  border: 1px solid color-mix(in srgb, var(--primary) 8%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--entry));
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
   color: var(--primary);
-  border-radius: 18px 18px 5px 18px;
+  border-radius: 18px 18px 4px 18px;
 }
 
 :root[data-theme="dark"] .pd-user-bubble {
-  background: color-mix(in srgb, var(--primary) 10%, var(--entry));
-  border-color: color-mix(in srgb, var(--primary) 12%, var(--border));
+  background: color-mix(in srgb, var(--accent) 20%, var(--entry));
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+}
+
+.pd-assistant-bubble {
+  background: var(--entry);
+  border: 1px solid var(--border);
+  color: var(--content);
+  border-radius: 18px 18px 18px 4px;
 }
 
 .pd-trace-rail {

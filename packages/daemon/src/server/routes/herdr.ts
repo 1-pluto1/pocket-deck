@@ -11,6 +11,7 @@ import {
   readHerdrAgentOutput,
   readNativeTranscriptEvents,
   resolveCanonicalAgySession,
+  resolveHerdrZcodeSessionId,
   sendHerdrKeys,
   sendHerdrPrompt,
   spawnHerdrAgent,
@@ -47,14 +48,28 @@ export const handleHerdrRoutes: ApiRouteHandler = async (req, res, reqUrl, metho
     const explicitEngine = reqUrl.searchParams.get('engine')?.trim();
     const afterSeqRaw = Number(reqUrl.searchParams.get('afterSeq') ?? '0');
     const afterSeq = Number.isFinite(afterSeqRaw) && afterSeqRaw >= 0 ? Math.floor(afterSeqRaw) : 0;
+    const beforeSeqRaw = Number(reqUrl.searchParams.get('beforeSeq') ?? '0');
+    const beforeSeq =
+      afterSeq === 0 && Number.isFinite(beforeSeqRaw) && beforeSeqRaw > 0 ? Math.floor(beforeSeqRaw) : 0;
+    const limitRaw = Number(reqUrl.searchParams.get('limit') ?? '0');
+    const limit =
+      afterSeq === 0
+        ? Number.isFinite(limitRaw) && limitRaw > 0
+          ? Math.min(2000, Math.max(20, Math.floor(limitRaw)))
+          : beforeSeq > 0
+            ? 250
+            : 0
+        : 0;
 
     let nativeSessionId = reqUrl.searchParams.get('nativeSessionId')?.trim() || '';
     let detectedAgentName = explicitEngine || '';
+    let matchedCwd: string | undefined;
     if (!nativeSessionId || !explicitEngine) {
       const herdr = await getHerdrStatus();
       const matchAgent = herdr.agents.find(
         (a) => a.paneId === target || a.agentName === target || a.terminalId === target,
       );
+      matchedCwd = matchAgent?.cwd;
       if (!nativeSessionId) {
         nativeSessionId = matchAgent?.nativeSessionId ?? '';
       }
@@ -63,15 +78,71 @@ export const handleHerdrRoutes: ApiRouteHandler = async (req, res, reqUrl, metho
       }
     }
 
-    const engine: Exclude<AgentEngine, 'shell'> =
-      detectedAgentName === 'claude' || detectedAgentName === 'codex' ? detectedAgentName : 'agy';
+    const SUPPORTED_TRANSCRIPT_ENGINES = new Set<Exclude<AgentEngine, 'shell'>>([
+      'agy',
+      'claude',
+      'codex',
+      'opencode',
+      'pi',
+      'omp',
+      'zcode',
+    ]);
+    const normalizedDetected =
+      detectedAgentName === 'antigravity' || detectedAgentName === 'antigravity_cli'
+        ? 'agy'
+        : detectedAgentName === 'oh-my-pi'
+          ? 'omp'
+          : detectedAgentName;
+    const engine: Exclude<AgentEngine, 'shell'> = SUPPORTED_TRANSCRIPT_ENGINES.has(
+      normalizedDetected as Exclude<AgentEngine, 'shell'>,
+    )
+      ? (normalizedDetected as Exclude<AgentEngine, 'shell'>)
+      : 'agy';
 
     if (engine === 'agy' && nativeSessionId) {
       nativeSessionId = resolveCanonicalAgySession(nativeSessionId).sessionId;
+    } else if (engine === 'zcode' && !nativeSessionId) {
+      nativeSessionId = (await resolveHerdrZcodeSessionId(target, matchedCwd)) ?? '';
     }
 
-    const events = nativeSessionId ? await readNativeTranscriptEvents(engine, nativeSessionId, afterSeq) : [];
-    sendJson(res, 200, { events });
+    const allEvents = nativeSessionId
+      ? await readNativeTranscriptEvents(engine, nativeSessionId, afterSeq)
+      : [];
+    if (limit > 0) {
+      const pool = beforeSeq > 0 ? allEvents.filter((ev) => ev.seq < beforeSeq) : allEvents;
+      if (pool.length > limit) {
+        let startIdx = pool.length - limit;
+        // Snap back slightly to avoid splitting the first visible turn mid-turn.
+        const minSnapIdx = Math.max(0, startIdx - 60);
+        for (let i = startIdx; i >= minSnapIdx; i -= 1) {
+          const t = pool[i]?.payload.type;
+          if (t === 'user_message') {
+            startIdx = i;
+            break;
+          }
+          if (t === 'turn_start') {
+            // Keep an immediately preceding user_message with its turn so turns aren't split.
+            startIdx = i > 0 && pool[i - 1]?.payload.type === 'user_message' ? i - 1 : i;
+            break;
+          }
+        }
+        sendJson(res, 200, {
+          events: pool.slice(startIdx),
+          totalCount: allEvents.length,
+          truncated: startIdx > 0,
+          earliestSeq: pool[startIdx]?.seq ?? 0,
+        });
+        return true;
+      }
+      sendJson(res, 200, {
+        events: pool,
+        totalCount: allEvents.length,
+        truncated: false,
+        earliestSeq: pool[0]?.seq ?? 0,
+      });
+      return true;
+    }
+    sendJson(res, 200, { events: allEvents });
     return true;
   }
 
@@ -138,8 +209,8 @@ export const handleHerdrRoutes: ApiRouteHandler = async (req, res, reqUrl, metho
   if (method === 'POST' && pathname === '/api/herdr/agents/spawn') {
     const body = await readJsonBody<Partial<SpawnHerdrAgentRequest>>(req);
     const kind = body.kind;
-    if (!kind || !['agy', 'claude', 'codex', 'opencode'].includes(kind)) {
-      throw new HttpError('Invalid kind (must be agy, claude, codex, or opencode)', 400);
+    if (!kind || !['agy', 'claude', 'codex', 'opencode', 'pi', 'omp', 'zcode'].includes(kind)) {
+      throw new HttpError('Invalid kind (must be agy, claude, codex, opencode, pi, omp, or zcode)', 400);
     }
     const cwd = resolveWorkspaceCwd(body.cwd?.trim() || config.defaultCwd, config.allowedRoot);
     const result = await spawnHerdrAgent({

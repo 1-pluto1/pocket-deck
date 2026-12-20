@@ -225,6 +225,7 @@ export function TerminalTab({
   };
 
   // Initialize xterm once
+  // biome-ignore lint/correctness/useExhaustiveDependencies: initialize xterm once; theme and fontSize are synced by dedicated effects below
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -311,7 +312,7 @@ export function TerminalTab({
       termRef.current = null;
       fitRef.current = null;
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   // Live theme sync on light/dark toggle
   useEffect(() => {
@@ -360,7 +361,7 @@ export function TerminalTab({
       }
     });
     return () => cancelAnimationFrame(id);
-  }, [visible, sendWs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, sendWs]);
 
   // Accept external attach target
   useEffect(() => {
@@ -375,6 +376,7 @@ export function TerminalTab({
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reconnectSeq is an intentional trigger to re-establish the WS session
   useEffect(() => {
     const term = termRef.current;
     const fit = fitRef.current;

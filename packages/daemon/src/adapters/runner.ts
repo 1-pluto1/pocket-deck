@@ -202,6 +202,75 @@ export class AgentRunner {
       return { cmd: 'claude', args, isShell: false };
     }
 
+    if (session.engine === 'opencode') {
+      const args = ['run', '--format', 'json'];
+      if (nativeSessionId) {
+        args.push('--session', nativeSessionId);
+      }
+      if (mode === 'auto') {
+        args.push('--auto');
+      }
+      if (model) {
+        args.push('--model', model);
+      }
+      for (const att of attachments) {
+        args.push('--file', att.path);
+      }
+      const promptText = req.text.trim() || 'Please inspect the attached files.';
+      if (promptText.startsWith('-')) {
+        args.push('--');
+      }
+      args.push(promptText);
+      return { cmd: 'opencode', args, isShell: false };
+    }
+
+    if (session.engine === 'pi') {
+      const args = ['--mode', 'json', '--print'];
+      if (nativeSessionId) {
+        args.push('--session', nativeSessionId);
+      }
+      if (model) {
+        args.push('--model', model);
+      }
+      const promptText = `${req.text}${formatAttachmentsBlock(attachments)}`.trim();
+      if (promptText.startsWith('-')) {
+        args.push('--');
+      }
+      args.push(promptText);
+      return { cmd: 'pi', args, isShell: false };
+    }
+
+    if (session.engine === 'omp') {
+      const args = ['--mode=json', '-p'];
+      if (nativeSessionId) {
+        args.push(`--resume=${nativeSessionId}`);
+      }
+      if (model) {
+        args.push(`--model=${model}`);
+      }
+      const promptText = `${req.text}${formatAttachmentsBlock(attachments)}`.trim();
+      if (promptText.startsWith('-')) {
+        args.push('--');
+      }
+      args.push(promptText);
+      return { cmd: 'omp', args, isShell: false };
+    }
+
+    if (session.engine === 'zcode') {
+      const zMode =
+        mode === 'plan' ? 'plan' : mode === 'accept-edits' ? 'edit' : mode === 'auto' ? 'yolo' : 'guarded';
+      const args = ['--json', '--cwd', session.cwd, '--mode', zMode];
+      if (nativeSessionId) {
+        args.push('--resume', nativeSessionId);
+      }
+      for (const att of attachments) {
+        args.push('--attach', att.path);
+      }
+      const promptText = req.text.trim() || 'Please inspect the attached files.';
+      args.push('--prompt', promptText);
+      return { cmd: 'zcode', args, isShell: false };
+    }
+
     // codex
     const imagePaths = attachments.filter(isImageAttachment).map((a) => a.path);
     const otherAttachments = attachments.filter((a) => !isImageAttachment(a));
@@ -528,6 +597,41 @@ export class AgentRunner {
       if (session.model) {
         parts.push('--model', shellQuote(session.model));
       }
+      return parts.join(' ');
+    }
+
+    if (session.engine === 'opencode') {
+      const parts = ['opencode'];
+      if (nativeSessionId) parts.push('--session', shellQuote(nativeSessionId));
+      if (session.mode === 'auto') parts.push('--auto');
+      return parts.join(' ');
+    }
+
+    if (session.engine === 'pi') {
+      const parts = ['pi'];
+      if (nativeSessionId) parts.push('--session', shellQuote(nativeSessionId));
+      if (session.model) parts.push('--model', shellQuote(session.model));
+      return parts.join(' ');
+    }
+
+    if (session.engine === 'omp') {
+      const parts = ['omp'];
+      if (nativeSessionId) parts.push(`--resume=${shellQuote(nativeSessionId)}`);
+      if (session.model) parts.push(`--model=${shellQuote(session.model)}`);
+      return parts.join(' ');
+    }
+
+    if (session.engine === 'zcode') {
+      const zMode =
+        session.mode === 'plan'
+          ? 'plan'
+          : session.mode === 'accept-edits'
+            ? 'edit'
+            : session.mode === 'auto'
+              ? 'yolo'
+              : 'guarded';
+      const parts = ['zcode', '--mode', zMode];
+      if (nativeSessionId) parts.push('--resume', shellQuote(nativeSessionId));
       return parts.join(' ');
     }
 

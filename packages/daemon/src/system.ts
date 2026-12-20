@@ -60,19 +60,31 @@ export async function detectEngines(force = false): Promise<AgentEngineInfo[]> {
     return cachedEngines.list;
   }
 
-  const [agyPath, claudePath, codexPath] = await Promise.all([
+  const [agyPath, claudePath, codexPath, opencodePath, piPath, ompPath, zcodePath] = await Promise.all([
     resolveBinary('agy'),
     resolveBinary('claude'),
     resolveBinary('codex'),
+    resolveBinary('opencode'),
+    resolveBinary('pi'),
+    resolveBinary('omp'),
+    resolveBinary('zcode'),
   ]);
 
-  const [agyVer, claudeVer, codexVer] = await Promise.all([
+  const [agyVer, claudeVer, codexVer, opencodeVer, piVer, ompVer, zcodeVer] = await Promise.all([
     agyPath ? safeExec(agyPath, ['--version'], 2000) : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
     claudePath
       ? safeExec(claudePath, ['--version'], 2000)
       : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
     codexPath
       ? safeExec(codexPath, ['--version'], 2000)
+      : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
+    opencodePath
+      ? safeExec(opencodePath, ['--version'], 2000)
+      : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
+    piPath ? safeExec(piPath, ['--version'], 2000) : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
+    ompPath ? safeExec(ompPath, ['--version'], 2000) : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
+    zcodePath
+      ? safeExec(zcodePath, ['--version'], 2000)
       : Promise.resolve({ ok: false, stdout: '', stderr: '' }),
   ]);
 
@@ -103,6 +115,46 @@ export async function detectEngines(force = false): Promise<AgentEngineInfo[]> {
       available: Boolean(codexPath),
       path: codexPath,
       version: (codexVer.stdout || codexVer.stderr).split('\n')[0] || undefined,
+      supportsResume: true,
+      supportsImages: true,
+      modes: ['accept-edits', 'plan', 'auto', 'default'],
+    },
+    {
+      id: 'opencode',
+      label: 'OpenCode',
+      available: Boolean(opencodePath),
+      path: opencodePath,
+      version: (opencodeVer.stdout || opencodeVer.stderr).split('\n')[0] || undefined,
+      supportsResume: true,
+      supportsImages: false,
+      modes: ['accept-edits', 'auto', 'default'],
+    },
+    {
+      id: 'pi',
+      label: 'Pi',
+      available: Boolean(piPath),
+      path: piPath,
+      version: (piVer.stdout || piVer.stderr).split('\n')[0] || undefined,
+      supportsResume: true,
+      supportsImages: false,
+      modes: ['accept-edits', 'default'],
+    },
+    {
+      id: 'omp',
+      label: 'Oh My Pi (omp)',
+      available: Boolean(ompPath),
+      path: ompPath,
+      version: (ompVer.stdout || ompVer.stderr).split('\n')[0] || undefined,
+      supportsResume: true,
+      supportsImages: false,
+      modes: ['accept-edits', 'default'],
+    },
+    {
+      id: 'zcode',
+      label: 'ZCode',
+      available: Boolean(zcodePath),
+      path: zcodePath,
+      version: (zcodeVer.stdout || zcodeVer.stderr).split('\n')[0] || undefined,
       supportsResume: true,
       supportsImages: true,
       modes: ['accept-edits', 'plan', 'auto', 'default'],

@@ -51,6 +51,7 @@ export function AgentChoiceModal({
   const [showRawScreen, setShowRawScreen] = useState(false);
 
   // Reset local state whenever a new prompt arrives
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset local state only when prompt signature changes
   useEffect(() => {
     if (!prompt) return;
     const initialChecked = new Set<number>();
@@ -61,7 +62,7 @@ export function AgentChoiceModal({
     setCustomOption(null);
     setCustomText('');
     setShowRawScreen(false);
-  }, [prompt?.signature]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [prompt?.signature]);
 
   if (!open || !prompt) return null;
 

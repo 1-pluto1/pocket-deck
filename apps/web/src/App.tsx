@@ -44,14 +44,17 @@ import {
 import { isStaleWorkspacePath, pruneStaleRecentWorkspaces } from './lib/workspace-picker';
 import { ChatTab } from './components/ChatTab';
 import { PairingSheet } from './components/PairingSheet';
-import { ServersTab } from './components/ServersTab';
 import type { TerminalAttachTarget } from './components/TerminalTab';
-import { UsageTab } from './components/UsageTab';
-import { WorkspaceTab, type PendingWorkspaceFileOpen } from './components/WorkspaceTab';
+import type { PendingWorkspaceFileOpen } from './components/WorkspaceTab';
 
 const LazyTerminalTab = lazy(() =>
   import('./components/TerminalTab').then((m) => ({ default: m.TerminalTab })),
 );
+const LazyWorkspaceTab = lazy(() =>
+  import('./components/WorkspaceTab').then((m) => ({ default: m.WorkspaceTab })),
+);
+const LazyUsageTab = lazy(() => import('./components/UsageTab').then((m) => ({ default: m.UsageTab })));
+const LazyServersTab = lazy(() => import('./components/ServersTab').then((m) => ({ default: m.ServersTab })));
 
 type MainTab = 'chat' | 'terminal' | 'workspace' | 'usage' | 'servers';
 
@@ -216,6 +219,9 @@ export function App() {
   }, []);
 
   const [terminalMounted, setTerminalMounted] = useState(false);
+  const [workspaceMounted, setWorkspaceMounted] = useState(false);
+  const [usageMounted, setUsageMounted] = useState(false);
+  const [serversMounted, setServersMounted] = useState(false);
   const [pendingTerminalTarget, setPendingTerminalTarget] = useState<TerminalAttachTarget | null>(null);
   const [pendingAgentTarget, setPendingAgentTarget] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -335,17 +341,25 @@ export function App() {
     return new PocketDeckApi(activeServerBaseUrl, activeServerToken);
   }, [activeServerBaseUrl, activeServerToken]);
 
-  // Keep terminal mounted once visited so switching tabs preserves PTY state
+  // Keep lazy tabs mounted once visited so switching tabs preserves state and stays instant
   useEffect(() => {
     if (activeTab === 'terminal') {
       setTerminalMounted(true);
+    } else if (activeTab === 'workspace') {
+      setWorkspaceMounted(true);
+    } else if (activeTab === 'usage') {
+      setUsageMounted(true);
+    } else if (activeTab === 'servers') {
+      setServersMounted(true);
     }
   }, [activeTab]);
 
+  const resolvedActiveServerId = activeServer?.id;
+
   // Restore saved cwd for current server
   useEffect(() => {
-    if (!activeServer) return;
-    setActiveCwd(loadSelectedCwd(activeServer.id));
+    if (resolvedActiveServerId === undefined) return;
+    setActiveCwd(loadSelectedCwd(resolvedActiveServerId));
     setServerInfo(null);
     setHerdrStatus(null);
     setOfflineDiag(null);
@@ -356,7 +370,7 @@ export function App() {
     lastNotifyEventIdRef.current = null;
     fileOpenSeqRef.current += 1;
     setPendingFileOpen(null);
-  }, [activeServer?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [resolvedActiveServerId]);
 
   const handleChangeCwd = useCallback(
     (cwd: string) => {
@@ -690,6 +704,7 @@ export function App() {
   const handleOpenWorkspace = useCallback(
     (cwd: string) => {
       handleChangeCwd(cwd);
+      setWorkspaceMounted(true);
       setActiveTab('workspace');
     },
     [handleChangeCwd],
@@ -745,6 +760,7 @@ export function App() {
             },
             returnToChat,
           });
+          setWorkspaceMounted(true);
           setActiveTab('workspace');
         })
         .catch((err) => {
@@ -980,62 +996,95 @@ export function App() {
           </div>
         )}
 
-        <div
-          className={
-            activeTab === 'workspace' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
-          }
-        >
-          <WorkspaceTab
-            api={api}
-            serverInfo={serverInfo}
-            herdrStatus={herdrStatus}
-            activeCwd={activeCwd}
-            visible={activeTab === 'workspace'}
-            pendingFileOpen={pendingFileOpen}
-            onConsumePendingFileOpen={handleConsumePendingFileOpen}
-            onReturnToChat={handleReturnToChat}
-            onOpenFileRef={handleOpenFileRef}
-            onChangeCwd={handleChangeCwd}
-            onAskAgent={handleAskAgentFromWorkspace}
-            onDetailModeChange={setWorkspaceInDetail}
-          />
-        </div>
+        {workspaceMounted && (
+          <div
+            className={
+              activeTab === 'workspace' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
+            }
+          >
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center gap-2 text-xs text-[var(--secondary)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                  <span>正在加载项目…</span>
+                </div>
+              }
+            >
+              <LazyWorkspaceTab
+                api={api}
+                serverInfo={serverInfo}
+                herdrStatus={herdrStatus}
+                activeCwd={activeCwd}
+                visible={activeTab === 'workspace'}
+                pendingFileOpen={pendingFileOpen}
+                onConsumePendingFileOpen={handleConsumePendingFileOpen}
+                onReturnToChat={handleReturnToChat}
+                onOpenFileRef={handleOpenFileRef}
+                onChangeCwd={handleChangeCwd}
+                onAskAgent={handleAskAgentFromWorkspace}
+                onDetailModeChange={setWorkspaceInDetail}
+              />
+            </Suspense>
+          </div>
+        )}
 
-        <div
-          className={
-            activeTab === 'usage' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
-          }
-        >
-          <UsageTab
-            api={api}
-            herdrStatus={herdrStatus}
-            visible={activeTab === 'usage'}
-            onOpenChat={() => setActiveTab('chat')}
-            onToast={showToast}
-          />
-        </div>
+        {usageMounted && (
+          <div
+            className={
+              activeTab === 'usage' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
+            }
+          >
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center gap-2 text-xs text-[var(--secondary)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                  <span>正在加载用量…</span>
+                </div>
+              }
+            >
+              <LazyUsageTab
+                api={api}
+                herdrStatus={herdrStatus}
+                visible={activeTab === 'usage'}
+                onOpenChat={() => setActiveTab('chat')}
+                onToast={showToast}
+              />
+            </Suspense>
+          </div>
+        )}
 
-        <div
-          className={
-            activeTab === 'servers' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
-          }
-        >
-          <ServersTab
-            api={api}
-            servers={servers}
-            activeServer={activeServer}
-            serverInfo={serverInfo}
-            visible={activeTab === 'servers'}
-            onSelectServer={handleSelectServer}
-            onRenameServer={handleRenameServer}
-            onUpsertServer={handleUpsertServer}
-            onDeleteServer={handleDeleteServer}
-            onOpenTerminal={handleOpenTerminal}
-            onRefreshInfo={handleRefreshServerInfoForce}
-            theme={resolvedTheme}
-            onToggleTheme={toggleThemeQuick}
-          />
-        </div>
+        {serversMounted && (
+          <div
+            className={
+              activeTab === 'servers' ? 'h-full w-full min-w-0 max-w-full overflow-hidden' : 'hidden h-full'
+            }
+          >
+            <Suspense
+              fallback={
+                <div className="flex h-full items-center justify-center gap-2 text-xs text-[var(--secondary)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                  <span>正在加载节点…</span>
+                </div>
+              }
+            >
+              <LazyServersTab
+                api={api}
+                servers={servers}
+                activeServer={activeServer}
+                serverInfo={serverInfo}
+                visible={activeTab === 'servers'}
+                onSelectServer={handleSelectServer}
+                onRenameServer={handleRenameServer}
+                onUpsertServer={handleUpsertServer}
+                onDeleteServer={handleDeleteServer}
+                onOpenTerminal={handleOpenTerminal}
+                onRefreshInfo={handleRefreshServerInfoForce}
+                theme={resolvedTheme}
+                onToggleTheme={toggleThemeQuick}
+              />
+            </Suspense>
+          </div>
+        )}
       </main>
 
       {/* Pluto Clean Bottom 5-Tab Bar (auto-hidden in immersive chat, terminal, and file/diff reader views) */}

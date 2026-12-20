@@ -1,4 +1,6 @@
-export type AgentEngine = 'agy' | 'claude' | 'codex' | 'shell';
+export type AgentEngine = 'agy' | 'claude' | 'codex' | 'opencode' | 'pi' | 'omp' | 'zcode' | 'shell';
+
+export type HerdrAgentKind = Exclude<AgentEngine, 'shell'>;
 
 export type AgentMode = 'default' | 'plan' | 'accept-edits' | 'auto';
 
@@ -57,7 +59,7 @@ export interface RemoteGpuResponse {
 }
 
 export interface SpawnHerdrAgentRequest {
-  kind: 'agy' | 'claude' | 'codex' | 'opencode';
+  kind: HerdrAgentKind;
   cwd: string;
   label?: string;
   name?: string;
@@ -598,6 +600,12 @@ export type ChatWsServerMsg =
   | { type: 'error'; message: string }
   | { type: 'pong' };
 
+export type HerdrTranscriptWsServerMsg =
+  | { type: 'ready'; watching: boolean }
+  | { type: 'dirty'; paneId: string; engine: string; nativeSessionId: string }
+  | { type: 'pong' }
+  | { type: 'error'; message: string };
+
 export interface ServerProfile {
   id: string;
   name: string;
@@ -607,7 +615,7 @@ export interface ServerProfile {
   lastConnectedAt?: string;
 }
 
-export type CliPermissionEngine = 'agy' | 'claude';
+export type CliPermissionEngine = 'agy' | 'claude' | 'codex';
 export type CliPermissionScope = 'global' | 'project';
 export type CliPermissionKind = 'allow' | 'deny';
 

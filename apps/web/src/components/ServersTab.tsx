@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  NotifyConfig,
+  PairingInfo,
+  RemoteGpuResponse,
+  ServerInfo,
+  ServerProfile,
+} from '@pocket-deck/shared';
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
-  Cpu,
   Edit3,
   Eye,
   EyeOff,
@@ -16,30 +21,24 @@ import {
   RefreshCw,
   Send,
   Sun,
-  Terminal as TerminalIcon,
   Trash2,
   X,
 } from 'lucide-react';
-import type {
-  NotifyConfig,
-  PairingInfo,
-  RemoteGpuResponse,
-  ServerInfo,
-  ServerProfile,
-} from '@pocket-deck/shared';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAndroidBack } from '../lib/android-bridge';
 import { type PocketDeckApi, probeHealth } from '../lib/api';
-import { forceReloadWebApp } from '../lib/pwa-update';
 import { getLocalNotificationStatus, sendTestLocalNotification } from '../lib/notifications';
+import { forceReloadWebApp } from '../lib/pwa-update';
+import { getGpuHostCandidates } from '../lib/ssh-hosts';
 import {
   getServerDisplayName,
   isMachineIpLike,
+  type LocalNotifyPrefs,
   loadLocalNotifyPrefs,
   saveLocalNotifyPrefs,
-  type LocalNotifyPrefs,
 } from '../lib/storage';
-import { getGpuHostCandidates } from '../lib/ssh-hosts';
 import { PairingSheet } from './PairingSheet';
+import { GpuMachinePickerModal, GpuSection, type GpuTargetOption } from './servers/GpuSection';
 import type { TerminalAttachTarget } from './TerminalTab';
 
 interface ServersTabProps {
@@ -160,14 +159,18 @@ export function ServersTab({
   const [remoteGpuMap, setRemoteGpuMap] = useState<Record<string, RemoteGpuResponse>>({});
   const [remoteGpuLoading, setRemoteGpuLoading] = useState<string | null>(null);
   const [selectedGpuTarget, setSelectedGpuTarget] = useState<string>('');
+  const [gpuPickerOpen, setGpuPickerOpen] = useState(false);
+  useAndroidBack(visible && gpuPickerOpen, () => setGpuPickerOpen(false));
   const activeServerIdRef = useRef(activeServer.id);
   activeServerIdRef.current = activeServer.id;
 
   // Clear cross-server SSH GPU cache when switching active server
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reset cached GPU state when switching active server
   useEffect(() => {
     setRemoteGpuMap({});
     setRemoteGpuLoading(null);
     setSelectedGpuTarget('');
+    setGpuPickerOpen(false);
   }, [activeServer.id]);
 
   // Password change
@@ -214,12 +217,18 @@ export function ServersTab({
   const gpuHostCandidates = useMemo(() => getGpuHostCandidates(serverInfo?.sshHosts), [serverInfo?.sshHosts]);
 
   const gpuTargetOptions = useMemo(() => {
-    const opts: { id: string; label: string; kind: 'local' | 'ssh'; sshAlias?: string }[] = [];
+    const opts: GpuTargetOption[] = [];
     if (serverInfo && serverInfo.system.gpus.length > 0) {
-      opts.push({ id: 'local', label: `${activeDisplayName} (本机)`, kind: 'local' });
+      opts.push({ id: 'local', label: activeDisplayName, kind: 'local' });
     }
     for (const host of gpuHostCandidates) {
-      opts.push({ id: `ssh:${host.alias}`, label: host.alias, kind: 'ssh', sshAlias: host.alias });
+      opts.push({
+        id: `ssh:${host.alias}`,
+        label: host.alias,
+        kind: 'ssh',
+        sshAlias: host.alias,
+        host,
+      });
     }
     return opts;
   }, [serverInfo, activeDisplayName, gpuHostCandidates]);
@@ -243,6 +252,7 @@ export function ServersTab({
     }
   }, [gpuTargetOptions, selectedGpuTarget, activeServer.id]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: auto-fetch once per target selection; avoid refetching on cache/loading updates
   useEffect(() => {
     if (!visible) return;
     if (!selectedGpuTarget.startsWith('ssh:')) return;
@@ -250,7 +260,7 @@ export function ServersTab({
     if (alias && !remoteGpuMap[alias] && remoteGpuLoading !== alias) {
       void queryRemoteGpu(alias);
     }
-  }, [visible, selectedGpuTarget, queryRemoteGpu]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, selectedGpuTarget, queryRemoteGpu]);
 
   const handleSelectGpuTarget = (nextId: string) => {
     setSelectedGpuTarget(nextId);
@@ -677,116 +687,33 @@ export function ServersTab({
             </div>
           )}
 
-          {/* Unified GPU Machine Selector Dropdown + Compact 2-Col Grid */}
+          {/* Unified Pluto GPU Machine Selector + Telemetry Grid */}
           {gpuTargetOptions.length > 0 && selectedGpuOption && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                  <div className="relative min-w-0">
-                    <select
-                      value={selectedGpuOption.id}
-                      onChange={(e) => handleSelectGpuTarget(e.target.value)}
-                      aria-label="选择 GPU 机器"
-                      className="h-8 max-w-[190px] appearance-none truncate rounded-full border border-[var(--border)] bg-[var(--entry)] pl-3 pr-7 text-xs font-medium text-[var(--primary)] focus:border-[var(--accent)] focus:outline-none"
-                    >
-                      {gpuTargetOptions.map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--secondary)]" />
-                  </div>
-                  {displayedGpus.length > 0 && (
-                    <span className="truncate font-mono text-[11px] text-[var(--secondary)]">
-                      {displayedGpus.length} 卡
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {selectedGpuOption.kind === 'ssh' && selectedGpuOption.sshAlias && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenTerminal({
-                          backend: 'ssh',
-                          sshHost: selectedGpuOption.sshAlias!,
-                          label: `ssh ${selectedGpuOption.sshAlias!}`,
-                        })
-                      }
-                      className="inline-flex h-8 items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--entry)] px-2.5 text-[11px] font-medium text-[var(--accent)] active:opacity-75"
-                    >
-                      <TerminalIcon className="h-3 w-3" />
-                      <span>终端</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={isSelectedGpuLoading}
-                    onClick={() => {
-                      if (selectedGpuOption.kind === 'ssh' && selectedGpuOption.sshAlias) {
-                        void queryRemoteGpu(selectedGpuOption.sshAlias, true);
-                      } else {
-                        void onRefreshInfo();
-                      }
-                    }}
-                    className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)] disabled:opacity-50"
-                    title="刷新 GPU 状态"
-                    aria-label="刷新 GPU 状态"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isSelectedGpuLoading ? 'animate-spin' : ''}`} />
-                  </button>
-                </div>
-              </div>
-
-              {isSelectedGpuLoading && displayedGpus.length === 0 ? (
-                <div className="flex items-center gap-2 py-3 text-xs text-[var(--secondary)]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent)]" />
-                  <span>正在查询 {selectedGpuOption.label} GPU…</span>
-                </div>
-              ) : selectedRemoteGpu?.error ? (
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--entry)] px-3 py-2.5 text-xs text-[var(--secondary)]">
-                  {selectedRemoteGpu.error}
-                </div>
-              ) : displayedGpus.length > 0 ? (
-                <div className="grid grid-cols-2 gap-2">
-                  {displayedGpus.map((gpu) => {
-                    const vramPct =
-                      gpu.memTotalMiB > 0 ? Math.round((gpu.memUsedMiB / gpu.memTotalMiB) * 100) : 0;
-                    const shortModel = gpu.name.replace(/^NVIDIA\s+/i, '').replace(/^GeForce\s+/i, '');
-                    return (
-                      <div key={gpu.index} className="pd-surface rounded-xl p-2.5">
-                        <div className="flex items-center justify-between font-mono text-[11px]">
-                          <span className="font-semibold text-[var(--primary)]">GPU {gpu.index}</span>
-                          <span className="text-[var(--accent)]">
-                            {gpu.utilPercent}%{gpu.tempC !== undefined ? ` · ${gpu.tempC}°` : ''}
-                          </span>
-                        </div>
-                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--code-bg)]">
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${Math.min(100, vramPct)}%`,
-                              backgroundColor: vramPct > 85 ? 'var(--warm)' : 'var(--accent)',
-                            }}
-                          />
-                        </div>
-                        <div className="mt-1 truncate font-mono text-[10px] text-[var(--secondary)]">
-                          {(gpu.memUsedMiB / 1024).toFixed(1)}/{(gpu.memTotalMiB / 1024).toFixed(0)}G
-                          {shortModel ? ` · ${shortModel}` : ''}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : selectedGpuOption.kind === 'ssh' && selectedRemoteGpu ? (
-                <div className="text-xs text-[var(--secondary)]">
-                  {selectedGpuOption.label} 未检测到 NVIDIA GPU
-                </div>
-              ) : null}
-            </div>
+            <GpuSection
+              options={gpuTargetOptions}
+              selected={selectedGpuOption}
+              localGpus={sys?.gpus ?? []}
+              displayedGpus={displayedGpus}
+              remoteGpuMap={remoteGpuMap}
+              selectedRemoteGpu={selectedRemoteGpu}
+              loadingAlias={remoteGpuLoading}
+              isSelectedLoading={isSelectedGpuLoading}
+              onOpenPicker={() => setGpuPickerOpen(true)}
+              onOpenSshTerminal={(alias) =>
+                onOpenTerminal({
+                  backend: 'ssh',
+                  sshHost: alias,
+                  label: `ssh ${alias}`,
+                })
+              }
+              onRefresh={() => {
+                if (selectedGpuOption.kind === 'ssh' && selectedGpuOption.sshAlias) {
+                  void queryRemoteGpu(selectedGpuOption.sshAlias, true);
+                } else {
+                  void onRefreshInfo();
+                }
+              }}
+            />
           )}
         </section>
 
@@ -1049,6 +976,20 @@ export function ServersTab({
             onUpsertServer(profile);
             setAddSheetProps({ open: false });
           }}
+        />
+      )}
+
+      {/* GPU Machine Picker Modal */}
+      {selectedGpuOption && (
+        <GpuMachinePickerModal
+          open={visible && gpuPickerOpen}
+          options={gpuTargetOptions}
+          selectedId={selectedGpuOption.id}
+          localGpus={sys?.gpus ?? []}
+          remoteGpuMap={remoteGpuMap}
+          loadingAlias={remoteGpuLoading}
+          onSelect={handleSelectGpuTarget}
+          onClose={() => setGpuPickerOpen(false)}
         />
       )}
 

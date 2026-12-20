@@ -700,12 +700,15 @@ describe('PocketDeckApi usage endpoints', () => {
 
 describe('UsageTab visibility lifecycle & rendering', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     document.body.innerHTML = '';
   });
 
   it('gates network fetches by visible prop and renders ledger + speed leaderboard when visible', async () => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-05T09:00:00Z'));
 
     const mockDashboard: UsageDashboardResponse = {
       generatedAt: '2026-12-05T09:00:00Z',
@@ -966,6 +969,8 @@ describe('UsageTab visibility lifecycle & rendering', () => {
 
   it('opens inline model pricing table and switches still.fail breakdown tabs + live pace samples', async () => {
     (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-05T09:00:00Z'));
 
     const mockDashboard: UsageDashboardResponse = {
       generatedAt: '2026-12-05T09:00:00Z',

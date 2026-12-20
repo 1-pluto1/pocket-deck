@@ -51,7 +51,18 @@ describe('slash commands catalog, filtering, and interactive menu trigger', () =
 
     expect(getModelPresetsForEngine('claude').map((m) => m.id)).toContain('sonnet');
     expect(getModelPresetsForEngine('codex').map((m) => m.id)).toContain('gpt-5.4');
+    expect(getModelPresetsForEngine('opencode').map((m) => m.id)).toContain('opencode/big-pickle');
+    expect(getModelPresetsForEngine('pi').map((m) => m.id)).toContain('anthropic/claude-sonnet-4-5');
+    expect(getModelPresetsForEngine('omp').map((m) => m.id)).toContain('openai/gpt-5.3-codex');
+    expect(getModelPresetsForEngine('zcode').map((m) => m.id)).toContain('glm-5');
     expect(getModelPresetsForEngine('shell')).toEqual([]);
+    expect(getModelPresetsForEngine('unknown')).toEqual([]);
+
+    expect(getSlashCommandsForEngine('codex').some((c) => c.command === '/permissions')).toBe(true);
+    expect(getSlashCommandsForEngine('opencode').some((c) => c.command === '/undo')).toBe(true);
+    expect(getSlashCommandsForEngine('pi').some((c) => c.command === '/tree')).toBe(true);
+    expect(getSlashCommandsForEngine('omp').some((c) => c.command === '/thinking')).toBe(true);
+    expect(getSlashCommandsForEngine('zcode').some((c) => c.command === '/expert')).toBe(true);
 
     expect(isInteractiveSlashPrompt('/settings')).toBe(true);
     expect(isInteractiveSlashPrompt('/config')).toBe(true);

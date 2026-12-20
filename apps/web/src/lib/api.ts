@@ -413,15 +413,33 @@ export class PocketDeckApi {
 
   getHerdrTranscript(
     target: string,
-    opts: { engine?: string; nativeSessionId?: string; afterSeq?: number } = {},
-  ): Promise<{ events: ChatEvent[]; fallbackText?: string }> {
+    opts: {
+      engine?: string;
+      nativeSessionId?: string;
+      afterSeq?: number;
+      beforeSeq?: number;
+      limit?: number;
+    } = {},
+  ): Promise<{
+    events: ChatEvent[];
+    fallbackText?: string;
+    totalCount?: number;
+    truncated?: boolean;
+    earliestSeq?: number;
+  }> {
     const qs = new URLSearchParams();
     if (opts.engine) qs.set('engine', opts.engine);
     if (opts.nativeSessionId) qs.set('nativeSessionId', opts.nativeSessionId);
     qs.set('afterSeq', String(opts.afterSeq ?? 0));
-    return this.request<{ events: ChatEvent[]; fallbackText?: string }>(
-      `/api/herdr/agents/${encodeURIComponent(target)}/transcript?${qs.toString()}`,
-    );
+    if (opts.beforeSeq && opts.beforeSeq > 0) qs.set('beforeSeq', String(opts.beforeSeq));
+    if (opts.limit && opts.limit > 0) qs.set('limit', String(opts.limit));
+    return this.request<{
+      events: ChatEvent[];
+      fallbackText?: string;
+      totalCount?: number;
+      truncated?: boolean;
+      earliestSeq?: number;
+    }>(`/api/herdr/agents/${encodeURIComponent(target)}/transcript?${qs.toString()}`);
   }
 
   sendHerdrPrompt(

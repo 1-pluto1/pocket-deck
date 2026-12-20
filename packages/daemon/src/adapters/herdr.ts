@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { stripTerminalEscapes } from '../text-clean.js';
 import type {
   HerdrAgentInfo,
   HerdrAgentStatus,
@@ -14,11 +13,15 @@ import type {
   SpawnHerdrShellRequest,
   SpawnHerdrShellResponse,
 } from '@pocket-deck/shared';
+import { stripTerminalEscapes } from '../text-clean.js';
 import {
   detectActiveAgySubagents,
+  detectActiveClaudeSubagents,
+  detectActiveCodexSubagents,
+  type NativeTranscriptRoots,
   peekNativeTranscriptSummary,
   resolveCanonicalAgySession,
-  type NativeTranscriptRoots,
+  resolveZcodeNativeSessionId,
 } from './transcripts.js';
 
 const execFileAsync = promisify(execFile);
@@ -237,7 +240,17 @@ export function enrichHerdrSnapshotAgents(
   for (const agent of agents) {
     if (!agent.nativeSessionId) continue;
     const eng = agent.agent.toLowerCase();
-    if (eng !== 'agy' && eng !== 'claude' && eng !== 'codex') continue;
+    if (
+      eng !== 'agy' &&
+      eng !== 'claude' &&
+      eng !== 'codex' &&
+      eng !== 'opencode' &&
+      eng !== 'pi' &&
+      eng !== 'omp' &&
+      eng !== 'zcode'
+    ) {
+      continue;
+    }
 
     let hintedSubagentIds: string[] = [];
     if (eng === 'agy') {
@@ -255,20 +268,26 @@ export function enrichHerdrSnapshotAgents(
     let upgradedForSubagent = false;
     let subagentToolLabel: string | undefined;
 
-    if (eng === 'agy') {
-      const sub = detectActiveAgySubagents(agent.nativeSessionId, {
-        hintedSubagentIds,
-        roots,
-        nowMs,
-      });
-      if (sub.activeCount > 0) {
-        latestActivityAt = pickNewerIsoTimestamp(latestActivityAt, sub.latestActivityAt);
-        subagentToolLabel = formatActiveSubagentTool(sub.activeCount, sub.activeTool);
-        if (agent.agentStatus === 'done' || agent.agentStatus === 'idle' || agent.agentStatus === 'unknown') {
-          agent.agentStatus = 'working';
-          upgradedForSubagent = true;
-          if (agent.workspaceId) upgradedWorkspaces.add(agent.workspaceId);
-        }
+    const sub =
+      eng === 'agy'
+        ? detectActiveAgySubagents(agent.nativeSessionId, {
+            hintedSubagentIds,
+            roots,
+            nowMs,
+          })
+        : eng === 'claude'
+          ? detectActiveClaudeSubagents(agent.nativeSessionId, { roots, nowMs })
+          : eng === 'codex'
+            ? detectActiveCodexSubagents(agent.nativeSessionId, { roots, nowMs })
+            : { activeCount: 0 };
+
+    if (sub.activeCount > 0) {
+      latestActivityAt = pickNewerIsoTimestamp(latestActivityAt, sub.latestActivityAt);
+      subagentToolLabel = formatActiveSubagentTool(sub.activeCount, sub.activeTool);
+      if (agent.agentStatus === 'done' || agent.agentStatus === 'idle' || agent.agentStatus === 'unknown') {
+        agent.agentStatus = 'working';
+        upgradedForSubagent = true;
+        if (agent.workspaceId) upgradedWorkspaces.add(agent.workspaceId);
       }
     }
 
@@ -305,6 +324,72 @@ export function enrichHerdrSnapshotAgents(
 
 export function invalidateHerdrStatusCache(): void {
   herdrStatusCache = null;
+}
+
+function isPaneFallbackHerdrError(err: string | undefined): boolean {
+  return Boolean(
+    err && /not[_ ]?found|no[_ ]?agent|unsupported|not an active named agent|named agent/i.test(err),
+  );
+}
+
+export async function getHerdrPaneProcessPids(paneId: string): Promise<number[]> {
+  const safePane = validateTarget(paneId);
+  if (!safePane) return [];
+  const res = await execHerdr(['pane', 'process-info', '--pane', safePane], 1500);
+  if (!res.ok || !res.stdout) return [];
+  try {
+    const parsed = JSON.parse(res.stdout) as {
+      result?: {
+        process_info?: {
+          foreground_processes?: Array<{ pid?: unknown }>;
+          shell_pid?: unknown;
+        };
+      };
+    };
+    const info = parsed.result?.process_info;
+    const pids: number[] = [];
+    for (const proc of info?.foreground_processes ?? []) {
+      if (typeof proc?.pid === 'number' && Number.isInteger(proc.pid) && proc.pid > 0) {
+        pids.push(proc.pid);
+      }
+    }
+    if (typeof info?.shell_pid === 'number' && Number.isInteger(info.shell_pid) && info.shell_pid > 0) {
+      pids.push(info.shell_pid);
+    }
+    return pids;
+  } catch {
+    return [];
+  }
+}
+
+export async function resolveHerdrZcodeSessionId(
+  paneId: string,
+  cwd?: string,
+  roots?: NativeTranscriptRoots,
+): Promise<string | undefined> {
+  const pids = await getHerdrPaneProcessPids(paneId);
+  return resolveZcodeNativeSessionId({ pids, cwd }, roots);
+}
+
+async function resolveMissingZcodeSessions(
+  agents: HerdrAgentInfo[],
+  panes: HerdrPaneInfo[],
+  roots?: NativeTranscriptRoots,
+): Promise<void> {
+  const missing = agents.filter((a) => a.agent.toLowerCase() === 'zcode' && !a.nativeSessionId && a.paneId);
+  if (missing.length === 0) return;
+  const paneById = new Map(panes.map((p) => [p.paneId, p]));
+  await Promise.all(
+    missing.map(async (agent) => {
+      const sid = await resolveHerdrZcodeSessionId(agent.paneId, agent.cwd, roots);
+      if (!sid) return;
+      agent.nativeSessionId = sid;
+      const pane = paneById.get(agent.paneId);
+      if (pane && !pane.nativeSessionId) {
+        pane.nativeSessionId = sid;
+      }
+    }),
+  );
 }
 
 async function fetchHerdrStatusUncached(): Promise<HerdrStatus> {
@@ -407,6 +492,7 @@ async function fetchHerdrStatusUncached(): Promise<HerdrStatus> {
     }
   }
 
+  await resolveMissingZcodeSessions(agents, panes);
   enrichHerdrSnapshotAgents(agents, panes, workspaces);
 
   return {
@@ -460,9 +546,20 @@ export async function sendHerdrPrompt(
   if (res.notFound) {
     return { ok: false, output: '', error: 'herdr CLI not available' };
   }
-  const jsonErr = extractJsonError(res.stdout);
+  const jsonErr = extractJsonError(res.stdout) ?? extractJsonError(res.stderr);
   if (!res.ok || jsonErr) {
     const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
+    if (isPaneFallbackHerdrError(err)) {
+      const textRes = await execHerdr(['pane', 'send-text', safeTarget, text], 4000);
+      if (textRes.ok && !extractJsonError(textRes.stdout)) {
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        const enterRes = await execHerdr(['pane', 'send-keys', safeTarget, 'enter'], 4000);
+        if (enterRes.ok && !extractJsonError(enterRes.stdout)) {
+          invalidateHerdrStatusCache();
+          return { ok: true, output: textRes.stdout };
+        }
+      }
+    }
     return { ok: false, output: res.stdout, error: err || 'herdr agent prompt failed' };
   }
   invalidateHerdrStatusCache();
@@ -554,9 +651,16 @@ export async function sendHerdrKeys(
   if (res.notFound) {
     return { ok: false, output: '', error: 'herdr CLI not available' };
   }
-  const jsonErr = extractJsonError(res.stdout);
+  const jsonErr = extractJsonError(res.stdout) ?? extractJsonError(res.stderr);
   if (!res.ok || jsonErr) {
     const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
+    if (isPaneFallbackHerdrError(err)) {
+      const paneRes = await execHerdr(['pane', 'send-keys', safeTarget, ...cleaned], 4000);
+      if (paneRes.ok && !extractJsonError(paneRes.stdout)) {
+        invalidateHerdrStatusCache();
+        return { ok: true, output: paneRes.stdout };
+      }
+    }
     return { ok: false, output: res.stdout, error: err || 'herdr agent send-keys failed' };
   }
   invalidateHerdrStatusCache();
@@ -605,18 +709,27 @@ export async function readHerdrAgentOutput(
   if (res.notFound) {
     return { ok: false, text: '', source, error: 'herdr CLI not available' };
   }
-  const jsonErr = extractJsonError(res.stdout);
+  const jsonErr = extractJsonError(res.stdout) ?? extractJsonError(res.stderr);
   if (!res.ok || jsonErr) {
+    const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
+    if (isPaneFallbackHerdrError(err)) {
+      const paneRes = await execHerdr(
+        ['pane', 'read', safeTarget, '--source', source, '--lines', String(safeLines)],
+        4000,
+      );
+      if (paneRes.ok && !extractJsonError(paneRes.stdout)) {
+        return { ok: true, text: stripTerminalEscapes(paneRes.stdout), source };
+      }
+    }
     if (source === 'visible') {
       return readHerdrAgentOutput(target, safeLines, 'recent');
     }
-    const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
     return { ok: false, text: '', source, error: err || 'herdr agent read failed' };
   }
   return { ok: true, text: stripTerminalEscapes(res.stdout), source };
 }
 
-const VALID_HERDR_KINDS = new Set(['agy', 'claude', 'codex', 'opencode']);
+const VALID_HERDR_KINDS = new Set(['agy', 'claude', 'codex', 'opencode', 'pi', 'omp', 'zcode']);
 
 function sanitizeHerdrAgentName(raw: string | undefined, kind: string): string {
   const suffix = crypto.randomBytes(2).toString('hex');
@@ -668,6 +781,50 @@ export async function spawnHerdrAgent(req: SpawnHerdrAgentRequest): Promise<Spaw
   }
 
   const agentName = sanitizeHerdrAgentName(req.name, req.kind);
+  if (req.kind === 'zcode') {
+    const runRes = await execHerdr(['pane', 'run', paneId, 'zcode'], 8000);
+    if (runRes.notFound) {
+      return { ok: false, paneId, workspaceId, agentName, error: 'herdr CLI not available' };
+    }
+    const runJsonErr = extractJsonError(runRes.stdout) ?? extractJsonError(runRes.stderr);
+    const runErr = runJsonErr || extractHerdrError(runRes.stdout, runRes.stderr, runRes.ok);
+    if (!runRes.ok || runJsonErr) {
+      return {
+        ok: false,
+        paneId,
+        workspaceId,
+        agentName,
+        error: runErr || 'Failed to launch zcode in pane',
+      };
+    }
+    await execHerdr(
+      [
+        'pane',
+        'report-agent',
+        '--source',
+        'pocket-deck:zcode',
+        '--agent',
+        'zcode',
+        '--state',
+        'idle',
+        paneId,
+        '--',
+        'zcode',
+      ],
+      4000,
+    );
+    invalidateHerdrStatusCache();
+    const status = await getHerdrStatus(true);
+    const agent = status.agents.find((a) => a.paneId === paneId || a.agentName === agentName);
+    return {
+      ok: true,
+      paneId,
+      workspaceId,
+      agentName,
+      agent,
+    };
+  }
+
   const startRes = await execHerdr(
     ['agent', 'start', agentName, '--kind', req.kind, '--pane', paneId, '--timeout', '35000'],
     40000,

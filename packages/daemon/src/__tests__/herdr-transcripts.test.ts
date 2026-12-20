@@ -1,20 +1,24 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import type { HerdrAgentInfo, HerdrPaneInfo, HerdrStatus, HerdrWorkspaceInfo } from '@pocket-deck/shared';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   detectActiveAgySubagents,
+  detectActiveClaudeSubagents,
+  detectActiveCodexSubagents,
   discoverNativeSessions,
   enrichHerdrSnapshotAgents,
+  type HerdrTransitionInfo,
   normalizeHerdrKey,
   parseHerdrSnapshotPayload,
   peekNativeTranscriptSummary,
   readNativeTranscriptEvents,
   resolveCanonicalAgySession,
+  resolveZcodeNativeSessionId,
   startHerdrWatcher,
-  type HerdrTransitionInfo,
 } from '../adapters/index.js';
+import { openSqliteReadOnly } from '../adapters/sqlite-ro.js';
 import { isPathWithinRoot, loadConfig } from '../config.js';
 import { parseSshConfig } from '../system.js';
 
@@ -725,5 +729,343 @@ Match host foo
     expect(cfg.notify.notifyOnBlocked).toBe(true);
     expect(cfg.notify.actionBaseUrl).toBe('');
     expect(Object.keys(cfg.notify)).not.toContain('legacyRemovedField');
+  });
+});
+
+describe('Pi/OMP/OpenCode/ZCode transcripts & Claude/Codex subagents', () => {
+  it('discovers and reads pi and omp JSONL transcripts including confined file paths', async () => {
+    const root = makeTempDir('pd-pi-omp-');
+    const piAgentDir = path.join(root, '.pi', 'agent');
+    const ompAgentDir = path.join(root, '.omp', 'agent');
+    const piSessionFile = path.join(
+      piAgentDir,
+      'sessions',
+      '--workspace-demo--',
+      '2026-12-15T07-00-00-000Z_pi-uuid-1111.jsonl',
+    );
+    const ompSessionFile = path.join(
+      ompAgentDir,
+      'sessions',
+      '--workspace-demo--',
+      '2026-12-15T07-05-00-000Z_omp-uuid-2222.jsonl',
+    );
+    fs.mkdirSync(path.dirname(piSessionFile), { recursive: true });
+    fs.mkdirSync(path.dirname(ompSessionFile), { recursive: true });
+
+    fs.writeFileSync(
+      piSessionFile,
+      [
+        JSON.stringify({ type: 'session', version: 3, id: 'pi-uuid-1111', cwd: '/workspace/demo' }),
+        JSON.stringify({
+          type: 'message',
+          timestamp: '2026-12-15T07:00:01Z',
+          message: { role: 'user', content: 'Check package scripts' },
+        }),
+        JSON.stringify({
+          type: 'message',
+          timestamp: '2026-12-15T07:00:02Z',
+          message: {
+            role: 'assistant',
+            content: [
+              { type: 'thinking', thinking: 'Inspecting package.json' },
+              { type: 'toolCall', id: 'call_pi_1', name: 'read', arguments: { path: 'package.json' } },
+            ],
+          },
+        }),
+        JSON.stringify({
+          type: 'message',
+          timestamp: '2026-12-15T07:00:03Z',
+          message: {
+            role: 'toolResult',
+            toolCallId: 'call_pi_1',
+            toolName: 'read',
+            content: [{ type: 'text', text: '{"name":"demo"}' }],
+            isError: false,
+          },
+        }),
+        JSON.stringify({
+          type: 'message',
+          timestamp: '2026-12-15T07:00:04Z',
+          message: { role: 'assistant', content: [{ type: 'text', text: 'Done reading package.json.' }] },
+        }),
+      ].join('\n'),
+      'utf8',
+    );
+
+    fs.writeFileSync(
+      ompSessionFile,
+      [
+        JSON.stringify({ type: 'title', title: 'OMP Refactor Task' }),
+        JSON.stringify({ type: 'session', version: 3, id: 'omp-uuid-2222', cwd: '/workspace/demo' }),
+        JSON.stringify({
+          type: 'message',
+          timestamp: '2026-12-15T07:05:01Z',
+          message: { role: 'user', content: 'Run tests' },
+        }),
+        JSON.stringify({
+          type: 'message',
+          timestamp: '2026-12-15T07:05:02Z',
+          message: {
+            role: 'assistant',
+            content: [
+              { type: 'toolCall', id: 'call_omp_1', name: 'bash', arguments: { command: 'pnpm test' } },
+            ],
+          },
+        }),
+      ].join('\n'),
+      'utf8',
+    );
+
+    const roots = {
+      geminiDir: path.join(root, '.gemini'),
+      claudeDirs: [],
+      codexDirs: [],
+      piDirs: [piAgentDir],
+      ompDirs: [ompAgentDir],
+      opencodeDbPaths: [],
+      zcodeDbPaths: [],
+    };
+
+    const sessions = await discoverNativeSessions(20, roots);
+    expect(sessions.find((s) => s.engine === 'pi')).toMatchObject({
+      nativeSessionId: 'pi-uuid-1111',
+      title: 'Check package scripts',
+    });
+    expect(sessions.find((s) => s.engine === 'omp')).toMatchObject({
+      nativeSessionId: 'omp-uuid-2222',
+      title: 'OMP Refactor Task',
+    });
+
+    // Supports both UUID and confined session file path (as reported by herdr-agent-state.ts)
+    const piEvents = await readNativeTranscriptEvents('pi', piSessionFile, 0, roots);
+    expect(piEvents.map((e) => e.payload.type)).toEqual([
+      'user_message',
+      'thinking_delta',
+      'tool_start',
+      'tool_result',
+      'text_delta',
+    ]);
+    // Outside sessions dir must be rejected
+    expect(await readNativeTranscriptEvents('pi', '/etc/passwd.jsonl', 0, roots)).toEqual([]);
+
+    const ompPeek = peekNativeTranscriptSummary('omp', 'omp-uuid-2222', roots);
+    expect(ompPeek.activeTool).toBe('bash');
+  });
+
+  it('discovers and reads opencode v2 and zcode SQLite transcripts via node:sqlite', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const root = makeTempDir('pd-sql-');
+    const zcodeDb = path.join(root, 'zcode.sqlite');
+    const opencodeDb = path.join(root, 'opencode.db');
+
+    const zdb = new DatabaseSync(zcodeDb);
+    zdb.exec(`
+      CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, path TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, time_archived INTEGER, time_deleted INTEGER);
+      CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, data TEXT, sequence INTEGER);
+      CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, data TEXT, sequence INTEGER);
+      CREATE TABLE session_runtime_presence (session_id TEXT, owner_id TEXT, process_id INTEGER);
+    `);
+    zdb
+      .prepare('INSERT INTO session VALUES (?, NULL, ?, ?, ?, ?, ?, NULL, NULL)')
+      .run('sess_z1', '/ws/z', '/ws/z', 'ZCode Fix', 1797310000000, 1797310005000);
+    zdb.prepare('INSERT INTO session_runtime_presence VALUES (?, ?, ?)').run('sess_z1', '4242:owner', 4242);
+    zdb
+      .prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)')
+      .run('m1', 'sess_z1', 1797310001000, JSON.stringify({ role: 'user' }), 0);
+    zdb
+      .prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)')
+      .run('p1', 'm1', 'sess_z1', 1797310001000, JSON.stringify({ type: 'text', text: 'Fix bug' }), 0);
+    zdb
+      .prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)')
+      .run('m2', 'sess_z1', 1797310002000, JSON.stringify({ role: 'assistant' }), 1);
+    zdb.prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)').run(
+      'p2',
+      'm2',
+      'sess_z1',
+      1797310002000,
+      JSON.stringify({
+        type: 'tool',
+        callID: 'zc_1',
+        tool: 'Bash',
+        state: { status: 'completed', input: { command: 'ls' }, output: 'ok' },
+      }),
+      0,
+    );
+    zdb
+      .prepare('INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)')
+      .run('p3', 'm2', 'sess_z1', 1797310003000, JSON.stringify({ type: 'text', text: 'All good' }), 1);
+    zdb.close();
+
+    const odb = new DatabaseSync(opencodeDb);
+    odb.exec(`
+      CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, path TEXT, title TEXT, time_created INTEGER, time_updated INTEGER, time_archived INTEGER);
+      CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT);
+      CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, time_created INTEGER, data TEXT);
+    `);
+    odb
+      .prepare('INSERT INTO session_v2 VALUES (?, NULL, ?, ?, ?, ?, ?, NULL)')
+      .run('oc_s1', '/ws/oc', '/ws/oc', 'OpenCode Audit', 1797310010000, 1797310015000);
+    odb
+      .prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)')
+      .run('om1', 'oc_s1', 'user', 0, 1797310011000, JSON.stringify({ role: 'user' }));
+    odb
+      .prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        'om1',
+        'oc_s1',
+        0,
+        'text',
+        null,
+        1797310011000,
+        JSON.stringify({ type: 'text', text: 'Audit repo' }),
+      );
+    odb
+      .prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)')
+      .run('om2', 'oc_s1', 'assistant', 1, 1797310012000, JSON.stringify({ role: 'assistant' }));
+    odb
+      .prepare('INSERT INTO session_part VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        'om2',
+        'oc_s1',
+        0,
+        'text',
+        null,
+        1797310012000,
+        JSON.stringify({ type: 'text', text: 'Audited.' }),
+      );
+    odb.close();
+
+    expect(openSqliteReadOnly(path.join(root, 'missing.sqlite'))).toBeNull();
+
+    const roots = {
+      geminiDir: path.join(root, '.gemini'),
+      claudeDirs: [],
+      codexDirs: [],
+      piDirs: [],
+      ompDirs: [],
+      opencodeDbPaths: [opencodeDb],
+      zcodeDbPaths: [zcodeDb],
+    };
+
+    const sessions = await discoverNativeSessions(20, roots);
+    expect(sessions.find((s) => s.engine === 'zcode')?.title).toBe('ZCode Fix');
+    expect(sessions.find((s) => s.engine === 'opencode')?.title).toBe('OpenCode Audit');
+
+    const zEvents = await readNativeTranscriptEvents('zcode', 'sess_z1', 0, roots);
+    expect(zEvents.map((e) => e.payload.type)).toEqual([
+      'user_message',
+      'tool_start',
+      'tool_result',
+      'text_delta',
+    ]);
+    const ocEvents = await readNativeTranscriptEvents('opencode', 'oc_s1', 0, roots);
+    expect(ocEvents.map((e) => e.payload.type)).toEqual(['user_message', 'text_delta']);
+    expect(peekNativeTranscriptSummary('zcode', 'sess_z1', roots).lastPreview).toContain('All good');
+    expect(resolveZcodeNativeSessionId({ pids: [9999, 4242], cwd: '/other' }, roots)).toBe('sess_z1');
+    expect(resolveZcodeNativeSessionId({ pids: [], cwd: '/ws/z' }, roots)).toBe('sess_z1');
+  });
+
+  it('detects active Claude Code and Codex subagents and upgrades parent snapshot state', () => {
+    const root = makeTempDir('pd-sub-');
+    const claudeDir = path.join(root, '.claude');
+    const codexDir = path.join(root, '.codex');
+    const nowSec = 1765224600;
+
+    // 1. Claude parent + active subagent
+    const claudeParentId = 'claude-parent-1';
+    const claudeParentFile = path.join(claudeDir, 'projects', '-ws-a', `${claudeParentId}.jsonl`);
+    const claudeSubFile = path.join(
+      claudeDir,
+      'projects',
+      '-ws-a',
+      claudeParentId,
+      'subagents',
+      'agent-sub1.jsonl',
+    );
+    fs.mkdirSync(path.dirname(claudeSubFile), { recursive: true });
+    fs.writeFileSync(
+      claudeParentFile,
+      JSON.stringify({ type: 'user', sessionId: claudeParentId, message: { role: 'user', content: 'hi' } }) +
+        '\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      claudeSubFile,
+      JSON.stringify({
+        type: 'assistant',
+        sessionId: claudeParentId,
+        message: {
+          role: 'assistant',
+          stop_reason: 'tool_use',
+          content: [{ type: 'tool_use', name: 'Bash' }],
+        },
+      }) + '\n',
+      'utf8',
+    );
+    fs.utimesSync(claudeSubFile, nowSec - 3, nowSec - 3);
+
+    // 2. Codex parent + active subagent thread
+    const codexParentId = 'codex-parent-1111';
+    const codexSubFile = path.join(codexDir, 'sessions', '2026', '12', '15', 'rollout-sub.jsonl');
+    fs.mkdirSync(path.dirname(codexSubFile), { recursive: true });
+    fs.writeFileSync(
+      codexSubFile,
+      [
+        JSON.stringify({
+          type: 'session_meta',
+          payload: {
+            id: 'codex-child-2222',
+            source: { subagent: { thread_spawn: { parent_thread_id: codexParentId } } },
+          },
+        }),
+        JSON.stringify({ type: 'event_msg', payload: { type: 'task_started' } }),
+        JSON.stringify({ type: 'response_item', payload: { type: 'function_call', name: 'exec_command' } }),
+      ].join('\n'),
+      'utf8',
+    );
+    fs.utimesSync(codexSubFile, nowSec - 2, nowSec - 2);
+
+    const roots = {
+      geminiDir: path.join(root, '.gemini'),
+      claudeDirs: [claudeDir],
+      codexDirs: [codexDir],
+    };
+
+    expect(detectActiveClaudeSubagents(claudeParentId, { roots, nowMs: nowSec * 1000 })).toMatchObject({
+      activeCount: 1,
+      activeTool: 'Bash',
+    });
+    expect(detectActiveCodexSubagents(codexParentId, { roots, nowMs: nowSec * 1000 })).toMatchObject({
+      activeCount: 1,
+      activeTool: 'exec_command',
+    });
+
+    const agents: HerdrAgentInfo[] = [
+      {
+        paneId: 'w1:p1',
+        workspaceId: 'w1',
+        tabId: 'w1:t1',
+        agent: 'claude',
+        agentStatus: 'idle',
+        cwd: '/ws/a',
+        focused: true,
+        nativeSessionId: claudeParentId,
+      },
+      {
+        paneId: 'w2:p1',
+        workspaceId: 'w2',
+        tabId: 'w2:t1',
+        agent: 'codex',
+        agentStatus: 'done',
+        cwd: '/ws/b',
+        focused: false,
+        nativeSessionId: codexParentId,
+      },
+    ];
+    enrichHerdrSnapshotAgents(agents, [], [], { roots, nowMs: nowSec * 1000 });
+    expect(agents[0]?.agentStatus).toBe('working');
+    expect(agents[0]?.activeTool).toBe('子代理 · Bash');
+    expect(agents[1]?.agentStatus).toBe('working');
+    expect(agents[1]?.activeTool).toBe('子代理 · exec_command');
   });
 });

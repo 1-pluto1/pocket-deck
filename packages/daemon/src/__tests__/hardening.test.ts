@@ -10,6 +10,7 @@ import {
   extractHerdrError,
   extractJsonError,
   readHerdrAgentOutput,
+  sendHerdrPrompt,
   spawnHerdrAgent,
 } from '../adapters/index.js';
 import {
@@ -20,8 +21,8 @@ import {
   loadConfig,
   saveConfig,
 } from '../config.js';
-import { type PocketDeckServerHandle, createPocketDeckServer } from '../server.js';
 import { mutateCliPermissionRule, readCliPermissions } from '../permissions.js';
+import { createPocketDeckServer, type PocketDeckServerHandle } from '../server.js';
 import { SessionStore } from '../store.js';
 import { parseNvidiaSmiOutput } from '../system.js';
 import { UsageAnalyticsService } from '../usage.js';
@@ -174,6 +175,17 @@ if (args[0] === 'agent' && args[1] === 'read') {
   process.stdout.write('line 1\\nconst obj = {"error": "harmless terminal text"};\\nline 3\\n');
   process.exit(0);
 }
+if (args[0] === 'agent' && args[1] === 'prompt') {
+  process.stderr.write('agent ' + (args[2] || '') + ' is not an active named agent\\n');
+  process.exit(1);
+}
+if (args[0] === 'pane' && args[1] === 'send-text') {
+  process.stdout.write('sent:' + (args[3] || ''));
+  process.exit(0);
+}
+if (args[0] === 'pane' && args[1] === 'send-keys') {
+  process.exit(0);
+}
 if (args[0] === 'workspace' && args[1] === 'create') {
   process.stdout.write(JSON.stringify({
     result: { workspace: { workspace_id: 'w9' }, root_pane: { pane_id: 'w9:p1' } }
@@ -218,6 +230,11 @@ process.exit(1);
       const jsonErr = await spawnHerdrAgent({ kind: 'agy', cwd: binDir });
       expect(jsonErr.ok).toBe(false);
       expect(jsonErr.error).toContain('binary missing');
+
+      // sendHerdrPrompt falls back to pane send-text + send-keys enter on non-named panes (e.g. zcode)
+      const promptRes = await sendHerdrPrompt('w1G:p1', 'hello zcode');
+      expect(promptRes.ok).toBe(true);
+      expect(promptRes.output).toBe('sent:hello zcode');
     } finally {
       process.env.PATH = prevPath;
       if (prevMode === undefined) delete process.env.FAKE_HERDR_START_MODE;
@@ -794,9 +811,51 @@ describe('Native CLI permissions store and security boundaries', () => {
         homeDir,
       }),
     ).toThrow(/control characters/i);
-    expect(() => readCliPermissions({ engine: 'codex', allowedRoot, homeDir })).toThrow(
+    expect(() => readCliPermissions({ engine: 'shell', allowedRoot, homeDir })).toThrow(
       /Unsupported permissions engine/i,
     );
+
+    // Codex rules (~/.codex/rules/default.rules) parse, add/remove, and preserve comments
+    const codexRulesPath = path.join(homeDir, '.codex', 'rules', 'default.rules');
+    fs.mkdirSync(path.dirname(codexRulesPath), { recursive: true });
+    fs.writeFileSync(
+      codexRulesPath,
+      '# Keep comment\nprefix_rule(pattern=["curl"], decision="allow")\n',
+      'utf8',
+    );
+    const codexInitial = readCliPermissions({ engine: 'codex', allowedRoot, homeDir });
+    expect(codexInitial.allow).toEqual(['curl']);
+    const codexAdded = mutateCliPermissionRule({
+      action: 'add',
+      engine: 'codex',
+      kind: 'allow',
+      rule: 'git status',
+      allowedRoot,
+      homeDir,
+    });
+    expect(codexAdded.allow).toEqual(['curl', 'git status']);
+    const codexDenied = mutateCliPermissionRule({
+      action: 'add',
+      engine: 'codex',
+      kind: 'deny',
+      rule: 'rm -rf',
+      allowedRoot,
+      homeDir,
+    });
+    expect(codexDenied.deny).toEqual(['rm -rf']);
+    const codexRemoved = mutateCliPermissionRule({
+      action: 'remove',
+      engine: 'codex',
+      kind: 'allow',
+      rule: 'curl',
+      allowedRoot,
+      homeDir,
+    });
+    expect(codexRemoved.allow).toEqual(['git status']);
+    const codexRulesRaw = fs.readFileSync(codexRulesPath, 'utf8');
+    expect(codexRulesRaw).toContain('# Keep comment');
+    expect(codexRulesRaw).toContain('prefix_rule(pattern=["git","status"], decision="allow")');
+    expect(codexRulesRaw).toContain('prefix_rule(pattern=["rm","-rf"], decision="forbidden")');
 
     // Malformed existing settings.json must refuse to overwrite
     const badPath = path.join(homeDir, '.claude', 'settings.json');

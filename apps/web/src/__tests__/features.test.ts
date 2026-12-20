@@ -1,12 +1,5 @@
+import type { ChatSession, HerdrAgentInfo } from '@pocket-deck/shared';
 import { describe, expect, it, vi } from 'vitest';
-import type { TimelineItem } from '../lib/chat-reducer';
-import {
-  isTimelineOverflowing,
-  resolveScrollStickState,
-  resolveTouchEndStickState,
-} from '../lib/chat-scroll';
-import { buildExportFilename, filterTimelineItems, formatTimelineAsMarkdown } from '../lib/chat-export';
-import { ApiError } from '../lib/api';
 import {
   classifyHerdrAgentGroup,
   classifyHerdrStatus,
@@ -22,6 +15,15 @@ import {
   isGroupCollapsedByDefault,
   sortHerdrAgentsByPriority,
 } from '../lib/agent-groups';
+import { ApiError } from '../lib/api';
+import { buildExportFilename, filterTimelineItems, formatTimelineAsMarkdown } from '../lib/chat-export';
+import type { AssistantStep, TimelineItem } from '../lib/chat-reducer';
+import {
+  isTimelineOverflowing,
+  resolveScrollStickState,
+  resolveTouchEndStickState,
+} from '../lib/chat-scroll';
+import { diagnoseConnectionError } from '../lib/connection-help';
 import {
   buildConversationDraftKey,
   loadAgentGroupBy,
@@ -34,6 +36,15 @@ import {
   saveCollapsedGroups,
   saveConversationDraft,
 } from '../lib/drafts';
+import { renderMarkdownToHtml } from '../lib/markdown';
+import { notifyAgentEvent } from '../lib/notifications';
+import {
+  evaluateHerdrNotificationEvents,
+  evaluateSystemHealthAlerts,
+  formatExternalNotifyEvent,
+  formatStructuredNotification,
+  type TrackedAgentSnapshot,
+} from '../lib/notify-rules';
 import {
   buildTurnBlocks,
   describeToolCall,
@@ -45,26 +56,19 @@ import {
 } from '../lib/timeline-groups';
 import {
   buildWorkspaceSuggestions,
+  buildWorkspaceTree,
+  collectWorkspaceBranchPaths,
   computeRelativeBrowsePath,
+  filterWorkspaceTree,
+  getDefaultExpandedTreePaths,
   getParentDisplayPath,
   getPathBasename,
+  getPinnedWorkspaceSuggestions,
   joinBrowsePath,
   loadRecentWorkspaces,
   recordRecentWorkspace,
   shortenPathForDisplay,
 } from '../lib/workspace-picker';
-import { diagnoseConnectionError } from '../lib/connection-help';
-import { notifyAgentEvent } from '../lib/notifications';
-import {
-  evaluateHerdrNotificationEvents,
-  evaluateSystemHealthAlerts,
-  formatExternalNotifyEvent,
-  formatStructuredNotification,
-  type TrackedAgentSnapshot,
-} from '../lib/notify-rules';
-import { renderMarkdownToHtml } from '../lib/markdown';
-import type { ChatSession, HerdrAgentInfo } from '@pocket-deck/shared';
-import type { AssistantStep } from '../lib/chat-reducer';
 
 const SAMPLE_ITEMS: TimelineItem[] = [
   {
@@ -609,6 +613,54 @@ describe('workspace-picker: path helpers, suggestion ranking, and recents', () =
     } finally {
       (globalThis as { window?: unknown }).window = prevWin;
     }
+  });
+
+  it('builds a hierarchical workspace tree, picks pinned items, auto-expands active branch, and filters nested matches', () => {
+    const suggestions = buildWorkspaceSuggestions({
+      activeCwd: '/home/u/code/oss/pocket-deck',
+      defaultCwd: '/home/u/code',
+      workspaces: [
+        '/home/u/code',
+        '/home/u/code/oss',
+        '/home/u/code/oss/pocket-deck',
+        '/home/u/code/oss/herdr',
+        '/home/u/code/research',
+        '/home/u/code/research/vla-exp',
+        '/home/u/code/standalone',
+      ],
+      agentCwds: ['/home/u/code/oss/pocket-deck'],
+      recentCwds: ['/home/u/code/research/vla-exp', '/home/u/code/standalone'],
+    });
+
+    const pinned = getPinnedWorkspaceSuggestions(suggestions, 2);
+    expect(pinned.map((item) => item.path)).toEqual([
+      '/home/u/code/oss/pocket-deck',
+      '/home/u/code/standalone',
+    ]);
+
+    const tree = buildWorkspaceTree(suggestions);
+    expect(tree).toHaveLength(1);
+    const root = tree[0]!;
+    expect(root.item.path).toBe('/home/u/code');
+    expect(root.descendantCount).toBe(6);
+    // Branch folders first (oss, research), then leaf projects (standalone)
+    expect(root.children.map((c) => c.label)).toEqual(['oss', 'research', 'standalone']);
+    expect(root.children[0]!.children.map((c) => c.label)).toEqual(['herdr', 'pocket-deck']);
+    expect(root.children[1]!.children.map((c) => c.label)).toEqual(['vla-exp']);
+
+    expect(collectWorkspaceBranchPaths(tree, 1)).toEqual(['/home/u/code/oss', '/home/u/code/research']);
+
+    const expanded = getDefaultExpandedTreePaths(tree, '/home/u/code/oss/pocket-deck');
+    expect(expanded.has('/home/u/code')).toBe(true);
+    expect(expanded.has('/home/u/code/oss')).toBe(true);
+    expect(expanded.has('/home/u/code/research')).toBe(false);
+
+    const filtered = filterWorkspaceTree(tree, 'vla');
+    expect(filtered.nodes).toHaveLength(1);
+    expect(filtered.nodes[0]!.children.map((c) => c.label)).toEqual(['research']);
+    expect(filtered.nodes[0]!.children[0]!.children.map((c) => c.label)).toEqual(['vla-exp']);
+    expect(filtered.autoExpandPaths.has('/home/u/code')).toBe(true);
+    expect(filtered.autoExpandPaths.has('/home/u/code/research')).toBe(true);
   });
 });
 

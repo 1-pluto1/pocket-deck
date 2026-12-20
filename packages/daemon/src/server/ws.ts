@@ -1,7 +1,19 @@
+import fs from 'node:fs';
 import type { IncomingMessage } from 'node:http';
+import path from 'node:path';
 import type { Duplex } from 'node:stream';
-import type { ChatWsServerMsg, TerminalClientMsg } from '@pocket-deck/shared';
+import type {
+  AgentEngine,
+  ChatWsServerMsg,
+  HerdrTranscriptWsServerMsg,
+  TerminalClientMsg,
+} from '@pocket-deck/shared';
 import { WebSocket, WebSocketServer } from 'ws';
+import {
+  type NativeTranscriptRoots,
+  resolveCanonicalAgySession,
+  resolveNativeTranscriptWatchPath,
+} from '../adapters/transcripts.js';
 import type { DaemonConfig } from '../config.js';
 import type { SessionStore } from '../store.js';
 import { PtySession, type TerminalAttachRequest } from '../terminal.js';
@@ -10,6 +22,41 @@ import { parseRequestUrl, wsSend } from './http-utils.js';
 
 const MAX_WS_PAYLOAD_BYTES = 1024 * 1024;
 const MAX_ACTIVE_PTYS = 32;
+const HERDR_TARGET_RE = /^[a-zA-Z0-9:._-]+$/;
+const HERDR_WATCH_DEBOUNCE_MS = 120;
+const SUPPORTED_HERDR_ENGINES = new Set<Exclude<AgentEngine, 'shell'>>([
+  'agy',
+  'claude',
+  'codex',
+  'opencode',
+  'pi',
+  'omp',
+  'zcode',
+]);
+
+function sendHerdrTranscriptMsg(ws: WebSocket, msg: HerdrTranscriptWsServerMsg): void {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify(msg));
+}
+
+function normalizeHerdrEngine(raw: string): Exclude<AgentEngine, 'shell'> | null {
+  const lower = raw.trim().toLowerCase();
+  const normalized =
+    lower === 'antigravity' || lower === 'antigravity_cli' ? 'agy' : lower === 'oh-my-pi' ? 'omp' : lower;
+  return SUPPORTED_HERDR_ENGINES.has(normalized as Exclude<AgentEngine, 'shell'>)
+    ? (normalized as Exclude<AgentEngine, 'shell'>)
+    : null;
+}
+
+interface DirWatchSubscriber {
+  onChange: (filename: string) => void;
+  onError: () => void;
+}
+
+interface DirWatchEntry {
+  watcher: fs.FSWatcher;
+  subscribers: Set<DirWatchSubscriber>;
+}
 
 export interface WebSocketSubsystem {
   broadcastChat: (sessionId: string, msg: ChatWsServerMsg) => void;
@@ -21,15 +68,65 @@ export function createWebSocketSubsystem(deps: {
   config: DaemonConfig;
   store: SessionStore;
   checkAuth: (req: IncomingMessage, reqUrl: URL) => AuthCheckResult;
+  transcriptRoots?: NativeTranscriptRoots;
 }): WebSocketSubsystem {
-  const { config, store, checkAuth } = deps;
+  const { config, store, checkAuth, transcriptRoots } = deps;
   const chatSubscribers = new Map<string, Set<WebSocket>>();
   const activePtys = new Set<PtySession>();
+  const dirWatchers = new Map<string, DirWatchEntry>();
+  const herdrWatchCleanups = new Set<() => void>();
   let pendingPtySpawns = 0;
 
   const chatWss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
   const terminalWss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
+  const herdrTranscriptWss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES });
   const wsAlive = new WeakMap<WebSocket, boolean>();
+
+  const subscribeDirWatch = (dir: string, subscriber: DirWatchSubscriber): (() => void) => {
+    let entry = dirWatchers.get(dir);
+    if (!entry) {
+      const subscribers = new Set<DirWatchSubscriber>();
+      const watcher = fs.watch(dir, { persistent: false }, (_event, filename) => {
+        const changed = filename ? filename.toString() : '';
+        for (const sub of Array.from(subscribers)) {
+          sub.onChange(changed);
+        }
+      });
+      entry = { watcher, subscribers };
+      dirWatchers.set(dir, entry);
+      const currentEntry = entry;
+      watcher.on('error', () => {
+        if (dirWatchers.get(dir) === currentEntry) {
+          dirWatchers.delete(dir);
+        }
+        try {
+          watcher.close();
+        } catch {
+          // Ignore already-closed watcher
+        }
+        for (const sub of Array.from(currentEntry.subscribers)) {
+          sub.onError();
+        }
+        currentEntry.subscribers.clear();
+      });
+    }
+    entry.subscribers.add(subscriber);
+    const currentEntry = entry;
+    let unsubscribed = false;
+    return () => {
+      if (unsubscribed) return;
+      unsubscribed = true;
+      currentEntry.subscribers.delete(subscriber);
+      if (currentEntry.subscribers.size === 0 && dirWatchers.get(dir) === currentEntry) {
+        dirWatchers.delete(dir);
+        try {
+          currentEntry.watcher.close();
+        } catch {
+          // Ignore already-closed watcher
+        }
+      }
+    };
+  };
 
   const registerWsHeartbeat = (ws: WebSocket) => {
     wsAlive.set(ws, true);
@@ -58,6 +155,7 @@ export function createWebSocketSubsystem(deps: {
     };
     sweep(chatWss);
     sweep(terminalWss);
+    sweep(herdrTranscriptWss);
   }, 25_000);
   wsHeartbeatTimer.unref();
 
@@ -233,6 +331,121 @@ export function createWebSocketSubsystem(deps: {
     ws.on('error', handleSocketClose);
   });
 
+  herdrTranscriptWss.on('connection', (ws: WebSocket, _req: IncomingMessage, reqUrl: URL) => {
+    registerWsHeartbeat(ws);
+
+    const target = (reqUrl.searchParams.get('target') ?? reqUrl.searchParams.get('paneId') ?? '').trim();
+    if (!HERDR_TARGET_RE.test(target) || target.startsWith('-')) {
+      sendHerdrTranscriptMsg(ws, { type: 'error', message: `Invalid Herdr target: ${target}` });
+      ws.close(4400, 'Invalid target');
+      return;
+    }
+
+    const rawEngine = (reqUrl.searchParams.get('engine') ?? '').trim();
+    const engine = normalizeHerdrEngine(rawEngine);
+    if (!engine) {
+      sendHerdrTranscriptMsg(ws, { type: 'error', message: `Unsupported engine: ${rawEngine}` });
+      ws.close(4400, 'Unsupported engine');
+      return;
+    }
+
+    let nativeSessionId = (reqUrl.searchParams.get('nativeSessionId') ?? '').trim();
+    if (engine === 'agy' && nativeSessionId) {
+      nativeSessionId = resolveCanonicalAgySession(nativeSessionId, transcriptRoots).sessionId;
+    }
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString('utf8')) as { type?: string } | null;
+        if (msg && typeof msg === 'object' && msg.type === 'ping') {
+          sendHerdrTranscriptMsg(ws, { type: 'pong' });
+        }
+      } catch {
+        // Ignore non-JSON ping frames
+      }
+    });
+
+    const watchPath = nativeSessionId
+      ? resolveNativeTranscriptWatchPath(engine, nativeSessionId, transcriptRoots)
+      : null;
+
+    if (!watchPath) {
+      sendHerdrTranscriptMsg(ws, { type: 'ready', watching: false });
+      return;
+    }
+
+    const watchDir = path.dirname(watchPath);
+    const watchBase = path.basename(watchPath);
+    let closed = false;
+    let reportedUnwatching = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let unsubscribeWatch: (() => void) | null = null;
+
+    const detachWatch = () => {
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      if (unsubscribeWatch) {
+        const unsub = unsubscribeWatch;
+        unsubscribeWatch = null;
+        unsub();
+      }
+    };
+
+    const cleanup = () => {
+      closed = true;
+      herdrWatchCleanups.delete(cleanup);
+      detachWatch();
+    };
+    herdrWatchCleanups.add(cleanup);
+
+    const scheduleDirty = () => {
+      if (closed) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        if (closed || ws.readyState !== WebSocket.OPEN) return;
+        sendHerdrTranscriptMsg(ws, {
+          type: 'dirty',
+          paneId: target,
+          engine,
+          nativeSessionId,
+        });
+      }, HERDR_WATCH_DEBOUNCE_MS);
+      debounceTimer.unref();
+    };
+
+    try {
+      unsubscribeWatch = subscribeDirWatch(watchDir, {
+        onChange: (changed) => {
+          if (
+            !changed ||
+            changed === watchBase ||
+            (engine === 'agy' && changed === 'transcript_full.jsonl')
+          ) {
+            scheduleDirty();
+          }
+        },
+        onError: () => {
+          detachWatch();
+          if (!closed && !reportedUnwatching) {
+            reportedUnwatching = true;
+            sendHerdrTranscriptMsg(ws, { type: 'ready', watching: false });
+          }
+        },
+      });
+      sendHerdrTranscriptMsg(ws, { type: 'ready', watching: true });
+    } catch {
+      cleanup();
+      reportedUnwatching = true;
+      sendHerdrTranscriptMsg(ws, { type: 'ready', watching: false });
+    }
+
+    ws.on('close', cleanup);
+    ws.on('error', cleanup);
+  });
+
   function broadcastChat(sessionId: string, msg: ChatWsServerMsg): void {
     const subs = chatSubscribers.get(sessionId);
     if (!subs || subs.size === 0) return;
@@ -276,12 +489,33 @@ export function createWebSocketSubsystem(deps: {
       return;
     }
 
+    if (reqUrl.pathname === '/ws/herdr-transcript') {
+      herdrTranscriptWss.handleUpgrade(req, socket, head, (ws) => {
+        herdrTranscriptWss.emit('connection', ws, req, reqUrl);
+      });
+      return;
+    }
+
     socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
     socket.destroy();
   }
 
   async function close(): Promise<void> {
     clearInterval(wsHeartbeatTimer);
+
+    for (const cleanup of Array.from(herdrWatchCleanups)) {
+      cleanup();
+    }
+    herdrWatchCleanups.clear();
+
+    for (const entry of dirWatchers.values()) {
+      try {
+        entry.watcher.close();
+      } catch {
+        // Ignore already-closed watcher
+      }
+    }
+    dirWatchers.clear();
 
     for (const pty of Array.from(activePtys)) {
       pty.close();
@@ -294,12 +528,18 @@ export function createWebSocketSubsystem(deps: {
     for (const ws of terminalWss.clients) {
       ws.terminate();
     }
+    for (const ws of herdrTranscriptWss.clients) {
+      ws.terminate();
+    }
 
     await new Promise<void>((resolve) => {
       chatWss.close(() => resolve());
     });
     await new Promise<void>((resolve) => {
       terminalWss.close(() => resolve());
+    });
+    await new Promise<void>((resolve) => {
+      herdrTranscriptWss.close(() => resolve());
     });
   }
 

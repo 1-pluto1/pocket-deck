@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ClipboardPaste, CornerDownLeft, Delete, Eraser, Keyboard } from 'lucide-react';
 import {
   DEFAULT_MODIFIERS,
@@ -164,7 +164,7 @@ export function TerminalKeyboard({
   const modsRef = useRef(mods);
   modsRef.current = mods;
 
-  const stopRepeat = () => {
+  const stopRepeat = useCallback(() => {
     if (repeatTimerRef.current) {
       clearTimeout(repeatTimerRef.current);
       repeatTimerRef.current = null;
@@ -173,9 +173,9 @@ export function TerminalKeyboard({
       clearInterval(repeatIntervalRef.current);
       repeatIntervalRef.current = null;
     }
-  };
+  }, []);
 
-  useEffect(() => stopRepeat, []);
+  useEffect(() => stopRepeat, [stopRepeat]);
 
   const triggerPrintable = (base: string, shifted?: string) => {
     const seq = encodePrintableKey(base, modsRef.current, shifted);

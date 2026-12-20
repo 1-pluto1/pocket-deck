@@ -46,10 +46,11 @@ const NUMBERED_OPTION_RE = new RegExp(
   `^\\s*([${CURSOR_CHARS}>•*])?\\s*(?:\\[([ xX✓✔])\\]\\s*)?(\\d{1,2})[.)]\\s+(.+)$`,
 );
 const CHECKBOX_OPTION_RE = new RegExp(`^\\s*([${CURSOR_CHARS}>])?\\s*\\[([ xX✓✔])\\]\\s+(.+)$`);
-const YN_PROMPT_RE = /^(.+?)\s*(?:\[(y\/n|Y\/n|y\/N)\]|\((y\/n|Y\/n|y\/N|yes\/no)\))\s*[?:：]?\s*$/i;
+const YN_PROMPT_RE =
+  /^(.+?)\s*(?:\[(y\/n|Y\/n|y\/N|y\/n\/a|Y\/n\/a)\]|\((y\/n|Y\/n|y\/N|yes\/no|y\/n\/a)\))\s*[?:：]?\s*$/i;
 
 const FOOTER_HINT_RE =
-  /(?:esc\s+to\s+(?:cancel|deny|abort|exit)|enter\s+to\s+(?:confirm|select|submit)|↑\s*\/\s*↓|up\/down|arrow\s+keys|tab\s+to\s+|space\s+to\s+toggle|ctrl\+c\s+to|press\s+enter|use\s+arrows|navigate\s*·|to\s+navigate)/i;
+  /(?:esc\s+to\s+(?:cancel|deny|abort|exit)|enter\s+to\s+(?:confirm|select|submit)|confirm\s+or\s+esc|↑\s*\/\s*↓|up\/down|arrow\s+keys|tab\s+to\s+|space\s+to\s+(?:toggle|select)|ctrl\+c\s+to|press\s+enter|use\s+arrows|navigate\s*·|to\s+navigate)/i;
 
 const OTHER_OPTION_RE =
   /^(?:other\b|type\s+(?:something|here|your|a\s+custom)|custom\b|enter\s+custom|自定义|其他(?:输入|选项)?)/i;
@@ -384,7 +385,7 @@ export function parseTerminalChoicePrompt(screenText: string): AgentChoicePrompt
 
   if (checkboxHits.length >= 2) {
     const cursorIdxFound = checkboxHits.findIndex((h) => h.cursor);
-    const cursorIndex = cursorIdxFound >= 0 ? cursorIdxFound : 0;
+    const cursorIndex = Math.max(cursorIdxFound, 0);
     const options: AgentChoiceOption[] = checkboxHits.map((hit, idx) => {
       const { label, recommended } = stripRecommendedPrefix(hit.text);
       const isOther = OTHER_OPTION_RE.test(label);
@@ -592,13 +593,14 @@ export function parseTerminalChoicePrompt(screenText: string): AgentChoicePrompt
     }
   }
 
-  // 4. Try explicit Y/N confirmation prompt near the bottom
+  // 4. Try explicit Y/N or Y/N/A confirmation prompt near the bottom
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 6); i -= 1) {
     const line = lines[i]!.trim();
     if (!line || isDecorativeLine(line) || isFooterHintLine(line)) continue;
     const m = line.match(YN_PROMPT_RE);
     if (m?.[1] && (m[2] || m[3])) {
       const hint = m[2] || m[3] || '';
+      const hasAlways = /\/a$/i.test(hint);
       const defaultYes = hint.startsWith('Y');
       const defaultNo = hint.endsWith('N');
       const title = m[1].trim();
@@ -614,10 +616,23 @@ export function parseTerminalChoicePrompt(screenText: string): AgentChoicePrompt
           explicitKey: 'y',
           keys: ['y', 'enter'],
         },
+        ...(hasAlways
+          ? [
+              {
+                id: 'yn_always',
+                index: 1,
+                number: 2,
+                label: '始终允许 (A)',
+                tone: 'confirm' as const,
+                explicitKey: 'a',
+                keys: ['a', 'enter'],
+              },
+            ]
+          : []),
         {
           id: 'yn_no',
-          index: 1,
-          number: 2,
+          index: hasAlways ? 2 : 1,
+          number: hasAlways ? 3 : 2,
           label: '取消 / 拒绝 (N)',
           recommended: defaultNo,
           tone: 'danger',

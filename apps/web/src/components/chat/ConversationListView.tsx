@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   Check,
   ChevronDown,
@@ -61,7 +62,7 @@ export interface ConversationListViewProps {
   onConfirmDeleteSession: (sessionId: string) => void;
 }
 
-export function ConversationListView({
+export const ConversationListView = memo(function ConversationListView({
   herdrStatus,
   liveAgents,
   searchedLiveAgents,
@@ -626,4 +627,4 @@ export function ConversationListView({
       </section>
     </div>
   );
-}
+});

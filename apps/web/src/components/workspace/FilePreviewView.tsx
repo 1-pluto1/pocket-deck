@@ -47,6 +47,7 @@ export function FilePreviewView({
   const isMd = /\.(md|markdown)$/i.test(file.rel);
   const effectiveRenderMd = isMd && renderMd && !forceRawForFocus;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset selection, raw toggle, and copy state when file identity, content, or focus target changes
   useEffect(() => {
     const targetLine = file.focusLine ?? null;
     setSelectedLine(targetLine);
@@ -57,6 +58,7 @@ export function FilePreviewView({
     setCopiedFile(false);
   }, [file.rel, file.content, file.focusLine, file.focusEndLine, file.focusSeq]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-scroll to focusLine when file identity, content, or focusSeq changes
   useEffect(() => {
     if (!file.focusLine || effectiveRenderMd) return;
     const targetLine = file.focusLine;

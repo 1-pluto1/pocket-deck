@@ -323,6 +323,7 @@ export function WorkspaceTab({
     wasVisibleRef.current = visible;
   }, [visible, returnToChatOnClose]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reload only on visibility/subTab/cwd/api changes; omit load callbacks to avoid refetching on herdr polls
   useEffect(() => {
     if (!visible) return;
     if (subTab === 'git') {
@@ -335,7 +336,7 @@ export function WorkspaceTab({
     } else {
       void loadSnippets();
     }
-  }, [visible, subTab, cwd, api]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, subTab, cwd, api]);
 
   const closePreviewFile = useCallback(() => {
     setPreviewFile(null);

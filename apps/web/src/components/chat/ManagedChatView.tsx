@@ -1,12 +1,13 @@
-import { ArrowLeft, Terminal as TerminalIcon } from 'lucide-react';
 import type { AgentMode, AttachmentRef, ChatSession } from '@pocket-deck/shared';
+import { ArrowLeft, Loader2, Terminal as TerminalIcon } from 'lucide-react';
+import { useCallback } from 'react';
 import type { PocketDeckApi } from '../../lib/api';
 import type { TimelineItem } from '../../lib/chat-reducer';
 import type { SlashCommandDef } from '../../lib/slash-commands';
 import { TimelineView } from '../TimelineView';
 import { SessionSettingsModal } from './ChatModals';
 import { ConversationNoticePills, ScrollToBottomPill } from './ChatTimelineChrome';
-import { ChatToolsSheet, type ChatToolsInitialView } from './ChatToolsSheet';
+import { type ChatToolsInitialView, ChatToolsSheet } from './ChatToolsSheet';
 import { ComposerBar } from './ComposerBar';
 import type { LocalConversationNotice } from './types';
 
@@ -111,6 +112,16 @@ export function ManagedChatView({
   onHandoffTmux,
   onOpenFileRef,
 }: ManagedChatViewProps) {
+  const resolveImageUrl = useCallback(
+    (filePath: string): string | undefined => {
+      if (!filePath || !filePath.startsWith('/')) return undefined;
+      const idx = filePath.lastIndexOf('/');
+      if (idx <= 0 || idx === filePath.length - 1) return undefined;
+      return api.getRawFileUrl(filePath.slice(0, idx), filePath.slice(idx + 1));
+    },
+    [api],
+  );
+
   const isRunning = session?.status === 'running';
 
   return (
@@ -181,11 +192,19 @@ export function ManagedChatView({
           className="pd-chat-scroll scrollbar-thin min-h-0 w-full min-w-0 max-w-full flex-1 px-4 py-4 md:px-6 md:py-6"
         >
           <div className="mx-auto w-full min-w-0 max-w-3xl">
-            <TimelineView
-              items={timelineItems}
-              isActiveStream={Boolean(isRunning)}
-              onOpenFileRef={onOpenFileRef}
-            />
+            {wsState === 'connecting' && timelineItems.length === 0 ? (
+              <div className="flex items-center justify-center py-12 text-xs text-[var(--secondary)]">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent)]" />
+                加载对话中…
+              </div>
+            ) : (
+              <TimelineView
+                items={timelineItems}
+                isActiveStream={Boolean(isRunning)}
+                onOpenFileRef={onOpenFileRef}
+                resolveImageUrl={resolveImageUrl}
+              />
+            )}
             <ConversationNoticePills notices={notices} onDismiss={onDismissNotice} />
           </div>
         </div>

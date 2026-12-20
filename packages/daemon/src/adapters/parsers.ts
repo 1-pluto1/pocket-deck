@@ -328,6 +328,12 @@ export class NdjsonStreamParser {
     if (this.engine === 'codex') {
       return this.parseCodexObject(obj);
     }
+    if (this.engine === 'pi' || this.engine === 'omp') {
+      return this.parsePiObject(obj);
+    }
+    if (this.engine === 'opencode' || this.engine === 'zcode') {
+      return this.parseOpenCodeOrZcodeObject(obj);
+    }
     return this.parseAnthropicOrAgyObject(obj);
   }
 
@@ -905,6 +911,165 @@ export class NdjsonStreamParser {
     }
 
     return { events, nativeSessionId: sid, finalText: this.getFinalText() };
+  }
+
+  private parsePiObject(obj: Record<string, unknown>): ParsedStreamOutput {
+    const events: ChatEventPayload[] = [];
+    const type = asString(obj.type) ?? '';
+    let sid = extractSessionId(obj);
+    if (type === 'session') {
+      sid = asString(obj.id) ?? sid;
+    }
+    if (sid) this.nativeSessionId = sid;
+
+    if (type === 'message_start') {
+      this.sawTextPartials = false;
+      this.sawThinkingPartials = false;
+      return { events, nativeSessionId: sid, finalText: this.getFinalText() };
+    }
+
+    if (type === 'message_update') {
+      const ev = asRecord(obj.assistantMessageEvent);
+      const evType = asString(ev?.type);
+      const delta = asString(ev?.delta);
+      if (evType === 'text_delta' && delta) {
+        this.sawTextPartials = true;
+        this.recordText(events, delta);
+      } else if (evType === 'thinking_delta' && delta) {
+        this.sawThinkingPartials = true;
+        this.recordThinking(events, delta);
+      }
+      const usage = this.mergeUsage(extractUsage(obj.usage, obj));
+      return { events, nativeSessionId: sid, usage, finalText: this.getFinalText() };
+    }
+
+    if (type === 'message_end') {
+      const msg = asRecord(obj.message);
+      const role = asString(msg?.role);
+      const usage = this.mergeUsage(extractUsage(msg?.usage ?? obj.usage, msg ?? obj, asString(msg?.model)));
+      if (role === 'assistant') {
+        const content = msg?.content;
+        if (typeof content === 'string' && !this.sawTextPartials) {
+          this.recordText(events, content);
+        } else if (Array.isArray(content)) {
+          for (const rawBlk of content) {
+            const blk = asRecord(rawBlk);
+            if (!blk) continue;
+            const bt = asString(blk.type);
+            if (bt === 'thinking' && !this.sawThinkingPartials) {
+              const t = asString(blk.thinking) ?? asString(blk.text);
+              if (t) this.recordThinking(events, t);
+            } else if (bt === 'text' && !this.sawTextPartials) {
+              const t = asString(blk.text);
+              if (t) this.recordText(events, t);
+            }
+          }
+        }
+        const errMsg = asString(msg?.errorMessage);
+        if (errMsg) {
+          events.push({ type: 'system_note', turnId: this.turnId, level: 'error', text: errMsg });
+          return { events, nativeSessionId: sid, usage, error: errMsg, finalText: this.getFinalText() };
+        }
+      }
+      return { events, nativeSessionId: sid, usage, finalText: this.getFinalText() };
+    }
+
+    if (type === 'tool_execution_start') {
+      const toolId = asString(obj.toolCallId) ?? this.nextToolId('pi_tool');
+      const toolName = asString(obj.toolName) ?? 'tool';
+      this.recordToolStart(events, toolId, toolName, stringifyInput(obj.args));
+      return { events, nativeSessionId: sid, finalText: this.getFinalText() };
+    }
+
+    if (type === 'tool_execution_end') {
+      const toolId = asString(obj.toolCallId) ?? this.nextToolId('pi_tool');
+      const toolName = asString(obj.toolName) ?? this.toolNamesById.get(toolId);
+      const res = asRecord(obj.result);
+      const output = extractTextContent(res?.content ?? obj.result) || stringifyInput(obj.result);
+      events.push({
+        type: 'tool_result',
+        turnId: this.turnId,
+        toolId,
+        toolName,
+        output,
+        isError: Boolean(obj.isError),
+      });
+      return { events, nativeSessionId: sid, finalText: this.getFinalText() };
+    }
+
+    if (type === 'error') {
+      const errMsg = asString(obj.errorMessage) ?? asString(obj.message) ?? asString(obj.error) ?? 'Error';
+      events.push({ type: 'system_note', turnId: this.turnId, level: 'error', text: errMsg });
+      return { events, nativeSessionId: sid, error: errMsg, finalText: this.getFinalText() };
+    }
+
+    return { events, nativeSessionId: sid, finalText: this.getFinalText() };
+  }
+
+  private parseOpenCodeOrZcodeObject(obj: Record<string, unknown>): ParsedStreamOutput {
+    const events: ChatEventPayload[] = [];
+    const sid = extractSessionId(obj) ?? asString(obj.sessionID);
+    if (sid) this.nativeSessionId = sid;
+
+    const type = asString(obj.type) ?? '';
+    const part = asRecord(obj.part);
+
+    if (type === 'text' || (part && asString(part.type) === 'text')) {
+      const txt = asString(part?.text) ?? asString(obj.text) ?? asString(obj.delta) ?? '';
+      if (txt) this.recordText(events, txt);
+      return { events, nativeSessionId: sid, finalText: this.getFinalText() };
+    }
+
+    if (type === 'reasoning' || type === 'thinking' || (part && asString(part.type) === 'reasoning')) {
+      const txt = asString(part?.text) ?? asString(obj.text) ?? asString(obj.thinking) ?? '';
+      if (txt) this.recordThinking(events, txt);
+      return { events, nativeSessionId: sid, finalText: this.getFinalText() };
+    }
+
+    if (type === 'tool_use' || (part && asString(part.type) === 'tool')) {
+      const src = part ?? obj;
+      const toolId =
+        asString(src.callID) ?? asString(src.call_id) ?? asString(src.id) ?? this.nextToolId('oc');
+      const toolName = asString(src.tool) ?? asString(src.name) ?? 'tool';
+      const state = asRecord(src.state);
+      const status = asString(state?.status);
+      if (!this.emittedToolIds.has(toolId)) {
+        this.recordToolStart(events, toolId, toolName, stringifyInput(state?.input ?? src.input));
+      }
+      if (status === 'completed' || status === 'error') {
+        events.push({
+          type: 'tool_result',
+          turnId: this.turnId,
+          toolId,
+          toolName,
+          output: stringifyInput(state?.output ?? state?.error ?? ''),
+          isError: status === 'error',
+        });
+      }
+      return { events, nativeSessionId: sid, finalText: this.getFinalText() };
+    }
+
+    if (type === 'step_finish' || type === 'result') {
+      const tokens = asRecord(part?.tokens ?? obj.tokens ?? obj.usage);
+      const usage = this.mergeUsage(
+        extractUsage(tokens, part ?? obj, asString(obj.model) ?? asString(part?.model)),
+      );
+      const text = asString(obj.result) ?? asString(obj.text);
+      if (text && !this.sawAnyTextInTurn) {
+        this.recordText(events, text);
+      }
+      return { events, nativeSessionId: sid, usage, finalText: this.getFinalText() };
+    }
+
+    if (type === 'error') {
+      const errRec = asRecord(obj.error);
+      const errMsg =
+        asString(errRec?.message) ?? asString(obj.message) ?? asString(obj.error) ?? 'Turn failed';
+      events.push({ type: 'system_note', turnId: this.turnId, level: 'error', text: errMsg });
+      return { events, nativeSessionId: sid, error: errMsg, finalText: this.getFinalText() };
+    }
+
+    return this.parseAnthropicOrAgyObject(obj);
   }
 }
 

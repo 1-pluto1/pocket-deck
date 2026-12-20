@@ -18,7 +18,11 @@ export function parseCliPermissionEngine(raw: unknown): CliPermissionEngine {
   const norm = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   if (norm === 'agy' || norm === 'antigravity') return 'agy';
   if (norm === 'claude') return 'claude';
-  throw new HttpError(`Unsupported permissions engine: ${String(raw ?? '')} (supported: agy, claude)`, 400);
+  if (norm === 'codex') return 'codex';
+  throw new HttpError(
+    `Unsupported permissions engine: ${String(raw ?? '')} (supported: agy, claude, codex)`,
+    400,
+  );
 }
 
 export function parseCliPermissionScope(raw: unknown, engine: CliPermissionEngine): CliPermissionScope {
@@ -74,6 +78,32 @@ function resolvePermissionsTarget(options: {
       scope: 'global',
       absPath: path.join(options.homeDir, '.gemini', 'antigravity-cli', 'settings.json'),
       displayPath: '~/.gemini/antigravity-cli/settings.json',
+    };
+  }
+
+  if (options.engine === 'codex') {
+    if (options.scope === 'project') {
+      if (!options.cwd?.trim()) {
+        throw new HttpError('cwd is required for project-scoped Codex permissions', 400);
+      }
+      const resolvedCwd = resolveWorkspaceCwd(options.cwd, options.allowedRoot);
+      const absPath = path.join(resolvedCwd, '.codex', 'rules', 'default.rules');
+      if (!isPathWithinRoot(absPath, options.allowedRoot)) {
+        throw new HttpError('Project permissions path escapes allowed root', 403);
+      }
+      return {
+        engine: 'codex',
+        scope: 'project',
+        absPath,
+        displayPath: '.codex/rules/default.rules',
+        confinementRoot: options.allowedRoot,
+      };
+    }
+    return {
+      engine: 'codex',
+      scope: 'global',
+      absPath: path.join(options.homeDir, '.codex', 'rules', 'default.rules'),
+      displayPath: '~/.codex/rules/default.rules',
     };
   }
 
@@ -142,7 +172,7 @@ function normalizeRuleArray(value: unknown): string[] {
   return out;
 }
 
-function writeSettingsJsonAtomic(target: ResolvedPermissionsTarget, data: Record<string, unknown>): void {
+function writeTextFileAtomic(target: ResolvedPermissionsTarget, content: string): void {
   const parentDir = path.dirname(target.absPath);
   if (target.confinementRoot && !isPathWithinRoot(parentDir, target.confinementRoot)) {
     throw new HttpError('Project permissions directory escapes allowed root', 403);
@@ -164,8 +194,138 @@ function writeSettingsJsonAtomic(target: ResolvedPermissionsTarget, data: Record
   }
 
   const tmp = `${writeTarget}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+  fs.writeFileSync(tmp, content, { mode: 0o600 });
   fs.renameSync(tmp, writeTarget);
+}
+
+function writeSettingsJsonAtomic(target: ResolvedPermissionsTarget, data: Record<string, unknown>): void {
+  writeTextFileAtomic(target, `${JSON.stringify(data, null, 2)}\n`);
+}
+
+function tokenizeCodexCommand(rule: string): string[] {
+  const trimmed = rule.trim();
+  if (!trimmed) return [];
+  const rawMatch = trimmed.match(/^prefix_rule\(\s*pattern\s*=\s*(\[[^\]]*\])/);
+  if (rawMatch?.[1]) {
+    try {
+      const parsed = JSON.parse(rawMatch[1]);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((x): x is string => typeof x === 'string' && x.length > 0);
+      }
+    } catch {
+      // fall through to whitespace tokenization
+    }
+  }
+  const tokens: string[] = [];
+  const re = /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)'|(\S+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(trimmed)) !== null) {
+    const tok = m[1] !== undefined ? m[1].replace(/\\"/g, '"') : (m[2] ?? m[3] ?? '');
+    if (tok) tokens.push(tok);
+  }
+  return tokens;
+}
+
+function formatCodexRuleLabel(tokens: string[]): string {
+  return tokens.map((t) => (/\s|"/.test(t) ? JSON.stringify(t) : t)).join(' ');
+}
+
+function parseCodexRulesText(raw: string): {
+  lines: string[];
+  entries: Array<{ lineIdx: number; kind: CliPermissionKind; label: string }>;
+} {
+  const lines = raw ? raw.split(/\r?\n/) : [];
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  const entries: Array<{ lineIdx: number; kind: CliPermissionKind; label: string }> = [];
+  const ruleRe =
+    /^\s*prefix_rule\(\s*pattern\s*=\s*(\[[^\]]*\])\s*,\s*decision\s*=\s*"(allow|forbidden)"\s*\)\s*(?:#.*)?$/;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = lines[i]!.match(ruleRe);
+    if (!m?.[1] || !m[2]) continue;
+    try {
+      const arr = JSON.parse(m[1]);
+      if (!Array.isArray(arr) || arr.length === 0) continue;
+      const tokens = arr.filter((x): x is string => typeof x === 'string' && x.length > 0);
+      if (tokens.length === 0) continue;
+      entries.push({
+        lineIdx: i,
+        kind: m[2] === 'forbidden' ? 'deny' : 'allow',
+        label: formatCodexRuleLabel(tokens),
+      });
+    } catch {
+      // Ignore malformed line
+    }
+  }
+  return { lines, entries };
+}
+
+function readCodexPermissions(target: ResolvedPermissionsTarget): CliPermissionsResponse {
+  const exists = fs.existsSync(target.absPath);
+  const raw = exists ? fs.readFileSync(target.absPath, 'utf8') : '';
+  const { entries } = parseCodexRulesText(raw);
+  const allow: string[] = [];
+  const deny: string[] = [];
+  for (const e of entries) {
+    const list = e.kind === 'allow' ? allow : deny;
+    if (!list.includes(e.label)) list.push(e.label);
+  }
+  return {
+    engine: 'codex',
+    scope: target.scope,
+    supported: true,
+    filePath: target.displayPath,
+    exists,
+    allow,
+    deny,
+  };
+}
+
+function mutateCodexPermissions(options: {
+  action: 'add' | 'remove';
+  kind: CliPermissionKind;
+  rule: string;
+  target: ResolvedPermissionsTarget;
+}): CliPermissionsResponse & { changed: boolean } {
+  const { action, kind, rule, target } = options;
+  const tokens = tokenizeCodexCommand(rule);
+  if (tokens.length === 0) {
+    throw new HttpError('Permission rule cannot be empty', 400);
+  }
+  const normalizedLabel = formatCodexRuleLabel(tokens);
+  const exists = fs.existsSync(target.absPath);
+  const raw = exists ? fs.readFileSync(target.absPath, 'utf8') : '';
+  const parsed = parseCodexRulesText(raw);
+
+  let changed = false;
+  let nextLines = [...parsed.lines];
+
+  if (action === 'add') {
+    const alreadyExists = parsed.entries.some((e) => e.kind === kind && e.label === normalizedLabel);
+    if (!alreadyExists) {
+      const decision = kind === 'deny' ? 'forbidden' : 'allow';
+      nextLines.push(`prefix_rule(pattern=${JSON.stringify(tokens)}, decision="${decision}")`);
+      changed = true;
+    }
+  } else {
+    const removeIndices = new Set(
+      parsed.entries.filter((e) => e.kind === kind && e.label === normalizedLabel).map((e) => e.lineIdx),
+    );
+    if (removeIndices.size > 0) {
+      nextLines = nextLines.filter((_, idx) => !removeIndices.has(idx));
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    const content = nextLines.length > 0 ? `${nextLines.join('\n')}\n` : '';
+    writeTextFileAtomic(target, content);
+    return { ...readCodexPermissions(target), exists: true, changed: true };
+  }
+
+  return { ...readCodexPermissions(target), changed: false };
 }
 
 function buildResponse(
@@ -212,6 +372,9 @@ export function readCliPermissions(options: {
     allowedRoot: options.allowedRoot,
     homeDir: options.homeDir ?? os.homedir(),
   });
+  if (engine === 'codex') {
+    return readCodexPermissions(target);
+  }
   const { exists, data } = readSettingsJson(target.absPath);
   return buildResponse(target, exists, data);
 }
@@ -237,6 +400,10 @@ export function mutateCliPermissionRule(options: {
     allowedRoot: options.allowedRoot,
     homeDir: options.homeDir ?? os.homedir(),
   });
+
+  if (engine === 'codex') {
+    return mutateCodexPermissions({ action: options.action, kind, rule, target });
+  }
 
   const { exists, data } = readSettingsJson(target.absPath);
   const existingPerms =

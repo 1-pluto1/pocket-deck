@@ -14,7 +14,16 @@ import { handoffToTmux } from '../../terminal.js';
 import { HttpError, readJsonBody, safeDecodeURIComponent, sendJson } from '../http-utils.js';
 import type { ApiRouteHandler } from './context.js';
 
-const VALID_ENGINES = new Set<AgentEngine>(['agy', 'claude', 'codex', 'shell']);
+const VALID_ENGINES = new Set<AgentEngine>([
+  'agy',
+  'claude',
+  'codex',
+  'opencode',
+  'pi',
+  'omp',
+  'zcode',
+  'shell',
+]);
 const VALID_MODES = new Set<AgentMode>(['default', 'plan', 'accept-edits', 'auto']);
 
 export const handleSessionRoutes: ApiRouteHandler = async (req, res, reqUrl, method, pathname, ctx) => {

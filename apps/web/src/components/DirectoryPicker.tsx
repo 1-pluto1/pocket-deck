@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import type { FileEntry } from '@pocket-deck/shared';
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   ChevronRight,
   CornerLeftUp,
   Eye,
@@ -14,16 +15,21 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import type { FileEntry } from '@pocket-deck/shared';
+import { useEffect, useMemo, useState } from 'react';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
 import {
+  buildWorkspaceTree,
+  collectWorkspaceBranchPaths,
   computeRelativeBrowsePath,
+  filterWorkspaceTree,
+  getDefaultExpandedTreePaths,
   getPathBasename,
   joinBrowsePath,
   normalizeDirPath,
   shortenPathForDisplay,
   type WorkspaceSuggestion,
+  type WorkspaceTreeNode,
 } from '../lib/workspace-picker';
 
 interface DirectorySelectorFieldProps {
@@ -119,6 +125,36 @@ export function DirectorySelectorField({
   );
 }
 
+interface WorkspaceStatusBadgesProps {
+  item: WorkspaceSuggestion;
+  showRecentBadge?: boolean;
+}
+
+function WorkspaceStatusBadges({ item, showRecentBadge = false }: WorkspaceStatusBadgesProps) {
+  return (
+    <>
+      {item.isCurrent && (
+        <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--accent)]">
+          当前
+        </span>
+      )}
+      {item.activeAgents > 0 && (
+        <span
+          className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium"
+          style={{ backgroundColor: 'var(--ok-soft)', color: 'var(--ok)' }}
+        >
+          {item.activeAgents} 运行
+        </span>
+      )}
+      {showRecentBadge && !item.isCurrent && item.activeAgents === 0 && item.isRecent && (
+        <span className="shrink-0 rounded-full bg-[var(--code-bg)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--secondary)]">
+          最近
+        </span>
+      )}
+    </>
+  );
+}
+
 interface DirectoryPickerSheetProps {
   api: PocketDeckApi;
   open: boolean;
@@ -132,7 +168,7 @@ interface DirectoryPickerSheetProps {
 
 /**
  * Full-featured mobile-first Directory Picker bottom sheet with:
- * - Quick Projects tab (ranked active/recent/discovered workspaces)
+ * - Hierarchical Project Directory tab (pinned current/active/recent + collapsible folder tree)
  * - Live Folder Browser tab (breadcrumbs, subfolder drill-down, hidden-dir toggle)
  * - Optional manual path entry (tucked neatly out of sight by default)
  */
@@ -151,12 +187,19 @@ export function DirectoryPickerSheet({
   const [manualOpen, setManualOpen] = useState(false);
   const [manualDraft, setManualDraft] = useState(value);
   const [showHidden, setShowHidden] = useState(false);
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
 
   const cleanRoot = normalizeDirPath(browseRoot);
   const [browseRel, setBrowseRel] = useState('');
   const [dirEntries, setDirEntries] = useState<FileEntry[]>([]);
   const [dirLoading, setDirLoading] = useState(false);
   const [dirError, setDirError] = useState<string | null>(null);
+
+  const workspaceTree = useMemo(() => buildWorkspaceTree(suggestions), [suggestions]);
+  const collapsibleBranchPaths = useMemo(
+    () => collectWorkspaceBranchPaths(workspaceTree, 1),
+    [workspaceTree],
+  );
 
   useAndroidBack(visible && open, () => {
     if (tab === 'browse' && browseRel) {
@@ -168,16 +211,18 @@ export function DirectoryPickerSheet({
   });
 
   // Reset transient view state when sheet opens
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset transient picker state only when sheet opens
   useEffect(() => {
     if (!open) return;
     setQuery('');
     setManualDraft(value);
     setManualOpen(false);
     setDirError(null);
+    setExpandedPaths(getDefaultExpandedTreePaths(workspaceTree, value));
     const initialRel = computeRelativeBrowsePath(cleanRoot, value);
     setBrowseRel(initialRel);
     setTab(suggestions.length > 0 ? 'quick' : 'browse');
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open]);
 
   useEffect(() => {
     if (!open || tab !== 'browse' || !cleanRoot) return;
@@ -203,16 +248,10 @@ export function DirectoryPickerSheet({
     };
   }, [api, open, tab, cleanRoot, browseRel]);
 
-  const filteredSuggestions = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return suggestions;
-    return suggestions.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) ||
-        item.shortPath.toLowerCase().includes(q) ||
-        item.path.toLowerCase().includes(q),
-    );
-  }, [suggestions, query]);
+  const { nodes: visibleTreeNodes, autoExpandPaths } = useMemo(
+    () => filterWorkspaceTree(workspaceTree, query),
+    [workspaceTree, query],
+  );
 
   const filteredSubdirs = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -345,7 +384,7 @@ export function DirectoryPickerSheet({
                 onClick={() => setTab('quick')}
                 className={`pd-pill-tab ${tab === 'quick' ? 'is-active' : ''}`}
               >
-                常用项目 ({suggestions.length})
+                项目目录 ({suggestions.length})
               </button>
               <button
                 type="button"
@@ -377,11 +416,11 @@ export function DirectoryPickerSheet({
 
         {/* Body */}
         {tab === 'quick' ? (
-          <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4">
-            {filteredSuggestions.length === 0 ? (
+          <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+            {visibleTreeNodes.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
                 <Folder className="h-6 w-6 text-[var(--tertiary)]" />
-                <div className="text-xs text-[var(--secondary)]">没有匹配的常用项目</div>
+                <div className="text-xs text-[var(--secondary)]">没有匹配的项目目录</div>
                 {cleanRoot && (
                   <button
                     type="button"
@@ -393,24 +432,137 @@ export function DirectoryPickerSheet({
                 )}
               </div>
             ) : (
-              <div className="divide-y divide-[var(--border)]">
-                {filteredSuggestions.map((item) => {
-                  const isSelected = selectedNorm === item.path;
-                  const canDrill = Boolean(
-                    cleanRoot && (item.path === cleanRoot || item.path.startsWith(`${cleanRoot}/`)),
-                  );
+              (() => {
+                const isQuerying = query.trim().length > 0;
+                const allBranchesExpanded =
+                  collapsibleBranchPaths.length > 0 &&
+                  collapsibleBranchPaths.every((p) => expandedPaths.has(p));
+
+                const toggleExpandPath = (dirPath: string) => {
+                  setExpandedPaths((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(dirPath)) {
+                      next.delete(dirPath);
+                    } else {
+                      next.add(dirPath);
+                    }
+                    return next;
+                  });
+                };
+
+                const toggleAllBranches = () => {
+                  setExpandedPaths((prev) => {
+                    const next = new Set(prev);
+                    if (allBranchesExpanded) {
+                      for (const p of collapsibleBranchPaths) next.delete(p);
+                    } else {
+                      for (const p of collapsibleBranchPaths) next.add(p);
+                    }
+                    return next;
+                  });
+                };
+
+                const canDrillPath = (dirPath: string) =>
+                  Boolean(cleanRoot && (dirPath === cleanRoot || dirPath.startsWith(`${cleanRoot}/`)));
+
+                const renderTreeNode = (node: WorkspaceTreeNode) => {
+                  const hasChildren = node.children.length > 0;
+                  const expanded =
+                    hasChildren &&
+                    (isQuerying
+                      ? autoExpandPaths.has(node.item.path) || expandedPaths.has(node.item.path)
+                      : expandedPaths.has(node.item.path));
+                  const isSelected = selectedNorm === node.item.path;
+                  const canDrill = canDrillPath(node.item.path);
+
+                  if (hasChildren) {
+                    return (
+                      <div key={node.item.path}>
+                        <div className="flex items-center gap-1.5 border-b border-[var(--border)]/70 py-2">
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandPath(node.item.path)}
+                            className="flex min-w-0 flex-1 items-center gap-2 rounded-xl py-0.5 text-left transition active:opacity-70"
+                            aria-expanded={expanded}
+                          >
+                            {expanded ? (
+                              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--secondary)]" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--secondary)]" />
+                            )}
+                            <div
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+                              style={
+                                isSelected
+                                  ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
+                                  : { backgroundColor: 'var(--theme)', color: 'var(--warm)' }
+                              }
+                            >
+                              {expanded ? <FolderOpen className="h-4 w-4" /> : <Folder className="h-4 w-4" />}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`font-head truncate text-[14px] font-bold ${
+                                    isSelected ? 'text-[var(--accent)]' : 'text-[var(--primary)]'
+                                  }`}
+                                >
+                                  {node.label}
+                                </span>
+                                <span className="shrink-0 rounded-full bg-[var(--code-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--secondary)]">
+                                  {node.descendantCount}
+                                </span>
+                                <WorkspaceStatusBadges item={node.item} />
+                              </div>
+                              {node.depth === 0 && (
+                                <div className="truncate font-mono text-[10.5px] text-[var(--secondary)]">
+                                  {node.item.shortPath}
+                                </div>
+                              )}
+                            </div>
+                            {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelect(node.item.path);
+                              onClose();
+                            }}
+                            className={`h-7 shrink-0 rounded-full px-2.5 text-[11px] font-medium transition active:opacity-75 ${
+                              isSelected
+                                ? 'bg-[var(--accent)] text-[var(--entry)]'
+                                : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            }`}
+                          >
+                            {isSelected ? '已选' : '选定'}
+                          </button>
+                        </div>
+
+                        {expanded && (
+                          <div className="ml-3.5 border-l border-[var(--border)] pl-2.5">
+                            {node.children.map((child) => renderTreeNode(child))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
                   return (
-                    <div key={item.path} className="flex items-center gap-1.5 py-2.5">
+                    <div
+                      key={node.item.path}
+                      className="flex items-center gap-1.5 border-b border-[var(--border)]/70 py-2"
+                    >
                       <button
                         type="button"
                         onClick={() => {
-                          onSelect(item.path);
+                          onSelect(node.item.path);
                           onClose();
                         }}
-                        className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-0.5 text-left transition active:opacity-70"
+                        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-0.5 text-left transition active:opacity-70"
                       >
                         <div
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
                           style={
                             isSelected
                               ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
@@ -422,29 +574,19 @@ export function DirectoryPickerSheet({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className={`font-head truncate text-[15px] font-bold ${
+                              className={`font-head truncate text-[14px] font-bold ${
                                 isSelected ? 'text-[var(--accent)]' : 'text-[var(--primary)]'
                               }`}
                             >
-                              {item.name}
+                              {node.label}
                             </span>
-                            {item.isCurrent && (
-                              <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--accent)]">
-                                当前
-                              </span>
-                            )}
-                            {item.activeAgents > 0 && (
-                              <span
-                                className="shrink-0 rounded-full px-1.5 py-0.5 text-[9.5px] font-medium"
-                                style={{ backgroundColor: 'var(--ok-soft)', color: 'var(--ok)' }}
-                              >
-                                {item.activeAgents} 运行
-                              </span>
-                            )}
+                            <WorkspaceStatusBadges item={node.item} />
                           </div>
-                          <div className="truncate font-mono text-[11px] text-[var(--secondary)]">
-                            {item.parentPath === item.shortPath ? item.shortPath : item.parentPath}
-                          </div>
+                          {(node.depth === 0 || isQuerying) && (
+                            <div className="truncate font-mono text-[10.5px] text-[var(--secondary)]">
+                              {node.item.shortPath}
+                            </div>
+                          )}
                         </div>
                         {isSelected && <Check className="h-4 w-4 shrink-0 text-[var(--accent)]" />}
                       </button>
@@ -452,18 +594,40 @@ export function DirectoryPickerSheet({
                       {canDrill && (
                         <button
                           type="button"
-                          onClick={() => drillIntoPath(item.path)}
+                          onClick={() => drillIntoPath(node.item.path)}
                           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--secondary)] active:bg-[var(--accent-soft)] active:text-[var(--accent)]"
                           title="浏览子目录"
-                          aria-label={`浏览 ${item.name} 子目录`}
+                          aria-label={`浏览 ${node.item.name} 子目录`}
                         >
                           <ChevronRight className="h-4 w-4" />
                         </button>
                       )}
                     </div>
                   );
-                })}
-              </div>
+                };
+
+                return (
+                  <div className="space-y-1">
+                    <section>
+                      <div className="flex items-center justify-between pt-2.5 pb-1">
+                        <span className="text-[11px] font-medium text-[var(--secondary)]">
+                          {isQuerying ? '匹配目录' : '目录层级'}
+                        </span>
+                        {!isQuerying && collapsibleBranchPaths.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={toggleAllBranches}
+                            className="text-[11px] font-medium text-[var(--accent)] active:opacity-75"
+                          >
+                            {allBranchesExpanded ? '收起分组' : '全部展开'}
+                          </button>
+                        )}
+                      </div>
+                      <div>{visibleTreeNodes.map((node) => renderTreeNode(node))}</div>
+                    </section>
+                  </div>
+                );
+              })()
             )}
           </div>
         ) : (

@@ -2,8 +2,9 @@ import type { CliPermissionEngine, CliPermissionKind } from '@pocket-deck/shared
 
 export function resolvePermissionEngine(engine?: string): CliPermissionEngine | null {
   const norm = (engine || '').trim().toLowerCase();
-  if (norm === 'agy' || norm === 'antigravity') return 'agy';
+  if (norm === 'agy' || norm === 'antigravity' || norm === 'antigravity_cli') return 'agy';
   if (norm === 'claude') return 'claude';
+  if (norm === 'codex') return 'codex';
   return null;
 }
 
@@ -42,12 +43,30 @@ const CLAUDE_DENY_PRESETS: PermissionPresetChip[] = [
   { rule: 'Bash(git reset --hard*)', label: 'git reset --hard' },
 ];
 
+const CODEX_ALLOW_PRESETS: PermissionPresetChip[] = [
+  { rule: 'git status', label: 'git status' },
+  { rule: 'git diff', label: 'git diff' },
+  { rule: 'pnpm test', label: 'pnpm test' },
+  { rule: 'pytest', label: 'pytest' },
+  { rule: 'curl', label: 'curl' },
+];
+
+const CODEX_DENY_PRESETS: PermissionPresetChip[] = [
+  { rule: 'rm -rf', label: 'rm -rf' },
+  { rule: 'sudo', label: 'sudo' },
+  { rule: 'git reset --hard', label: 'git reset --hard' },
+  { rule: 'git push --force', label: 'git push --force' },
+];
+
 export function getPermissionPresets(
   engine: CliPermissionEngine,
   kind: CliPermissionKind,
 ): PermissionPresetChip[] {
   if (engine === 'agy') {
     return kind === 'allow' ? AGY_ALLOW_PRESETS : AGY_DENY_PRESETS;
+  }
+  if (engine === 'codex') {
+    return kind === 'allow' ? CODEX_ALLOW_PRESETS : CODEX_DENY_PRESETS;
   }
   return kind === 'allow' ? CLAUDE_ALLOW_PRESETS : CLAUDE_DENY_PRESETS;
 }
@@ -59,6 +78,9 @@ export function getPermissionPresets(
 export function buildWrappedCommandSuggestion(engine: CliPermissionEngine, rawInput: string): string | null {
   const trimmed = rawInput.trim();
   if (!trimmed || trimmed.includes('(') || trimmed.includes(')')) return null;
+  if (engine === 'codex') {
+    return null;
+  }
   if (engine === 'agy') {
     return `command(${trimmed})`;
   }

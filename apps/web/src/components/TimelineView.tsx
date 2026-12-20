@@ -1,13 +1,18 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileText,
   Image as ImageIcon,
+  Loader2,
+  X,
 } from 'lucide-react';
+import { useAndroidBack } from '../lib/android-bridge';
 import type { AssistantStep, TimelineItem, ToolCallBlock, TurnTimelineItem } from '../lib/chat-reducer';
 import {
   buildTurnBlocks,
@@ -30,6 +35,10 @@ interface TimelineViewProps {
   thinkingMode?: ThinkingDisplayMode;
   isActiveStream?: boolean;
   onOpenFileRef?: (filePath: string) => void;
+  resolveImageUrl?: (filePath: string) => string | undefined;
+  hasMoreHistory?: boolean;
+  loadingMoreHistory?: boolean;
+  onLoadMoreHistory?: () => void;
 }
 
 const MAX_INLINE_LINES = 24;
@@ -366,7 +375,7 @@ const STREAM_WINDOW_ITEMS = 5;
 function ActivityTraceBlock({
   items,
   isStreamingBlock,
-  hasProseInTurn,
+  hasProseInTurn: _hasProseInTurn,
   thinkingMode,
 }: {
   items: TurnActivityItem[];
@@ -375,13 +384,7 @@ function ActivityTraceBlock({
   thinkingMode: ThinkingDisplayMode;
 }) {
   const summary = summarizeActivityBlock(items);
-  const keepOpenWithoutProse = !hasProseInTurn && summary.toolCount > 0;
-  const shouldAutoOpen =
-    thinkingMode === 'expanded' ||
-    isStreamingBlock ||
-    summary.hasRunning ||
-    summary.hasError ||
-    keepOpenWithoutProse;
+  const shouldAutoOpen = thinkingMode === 'expanded';
 
   const [expanded, setExpanded] = useState(shouldAutoOpen);
   const [showAllStreaming, setShowAllStreaming] = useState(false);
@@ -390,15 +393,10 @@ function ActivityTraceBlock({
   useEffect(() => {
     if (thinkingMode === 'expanded') {
       setExpanded(true);
-    } else if (thinkingMode === 'collapsed' && !isStreamingBlock && !summary.hasRunning) {
-      setExpanded(false);
-    } else if (isStreamingBlock || summary.hasRunning || summary.hasError || keepOpenWithoutProse) {
-      setExpanded(true);
-    } else {
-      // Settle completed error-free trace into a calm 1-line summary once prose arrives
+    } else if (thinkingMode === 'collapsed') {
       setExpanded(false);
     }
-  }, [thinkingMode, isStreamingBlock, summary.hasRunning, summary.hasError, keepOpenWithoutProse]);
+  }, [thinkingMode]);
 
   // Case 1: Pure single thinking step with zero tools -> ultra-quiet inline toggle
   if (summary.toolCount === 0 && items.length === 1 && items[0]?.kind === 'thinking') {
@@ -648,72 +646,80 @@ const TurnCard = memo(function TurnCard({
     !isStreaming &&
     Boolean(copyableText || metricsLabel || turn.status === 'aborted' || turn.status === 'error');
 
+  const activityBlocks = blocks.filter((b) => b.kind === 'activity');
+  const replyBlocks = blocks.filter((b) => b.kind !== 'activity');
+  const hasReplyBubble =
+    replyBlocks.length > 0 || Boolean(turn.error) || (isStreaming && blocks.length === 0);
+
   return (
-    <div className="min-w-0 space-y-2">
-      <div className="min-w-0 space-y-2.5">
-        {blocks.map((block, idx) => {
-          const isTrailingBlock = idx === blocks.length - 1;
-          if (block.kind === 'activity') {
+    <div className="flex flex-col items-start min-w-0 gap-2">
+      {activityBlocks.map((block, idx) => (
+        <div key={block.id} className="w-full min-w-0 px-1">
+          <ActivityTraceBlock
+            items={block.items}
+            isStreamingBlock={
+              isStreaming && isLatestTurn && idx === activityBlocks.length - 1 && replyBlocks.length === 0
+            }
+            hasProseInTurn={hasProseInTurn}
+            thinkingMode={thinkingMode}
+          />
+        </div>
+      ))}
+
+      {hasReplyBubble && (
+        <div className="pd-assistant-bubble min-w-0 max-w-[94%] space-y-2.5 px-3.5 py-2.5">
+          {replyBlocks.map((block) => {
+            if (block.kind === 'note') {
+              return (
+                <div
+                  key={block.id}
+                  className="rounded-lg px-2.5 py-1.5 text-xs"
+                  style={{
+                    backgroundColor:
+                      block.level === 'error'
+                        ? 'var(--danger-soft)'
+                        : block.level === 'warn'
+                          ? 'var(--warn-soft)'
+                          : 'var(--code-bg)',
+                    color:
+                      block.level === 'error'
+                        ? 'var(--danger)'
+                        : block.level === 'warn'
+                          ? 'var(--warn)'
+                          : 'var(--secondary)',
+                  }}
+                >
+                  {sanitizeDisplayText(block.text)}
+                </div>
+              );
+            }
             return (
-              <ActivityTraceBlock
+              <MarkdownView
                 key={block.id}
-                items={block.items}
-                isStreamingBlock={isStreaming && isLatestTurn && isTrailingBlock}
-                hasProseInTurn={hasProseInTurn}
-                thinkingMode={thinkingMode}
+                text={sanitizeDisplayText(block.text)}
+                onOpenFileRef={onOpenFileRef}
               />
             );
-          }
-          if (block.kind === 'note') {
-            return (
-              <div
-                key={block.id}
-                className="rounded-lg px-2.5 py-1.5 text-xs"
-                style={{
-                  backgroundColor:
-                    block.level === 'error'
-                      ? 'var(--danger-soft)'
-                      : block.level === 'warn'
-                        ? 'var(--warn-soft)'
-                        : 'var(--code-bg)',
-                  color:
-                    block.level === 'error'
-                      ? 'var(--danger)'
-                      : block.level === 'warn'
-                        ? 'var(--warn)'
-                        : 'var(--secondary)',
-                }}
-              >
-                {sanitizeDisplayText(block.text)}
-              </div>
-            );
-          }
-          return (
-            <MarkdownView
-              key={block.id}
-              text={sanitizeDisplayText(block.text)}
-              onOpenFileRef={onOpenFileRef}
-            />
-          );
-        })}
+          })}
 
-        {isStreaming && blocks.length === 0 && (
-          <div className="flex items-center gap-2 py-1 text-xs text-[var(--secondary)]">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
-            <span>思考中…</span>
-          </div>
-        )}
+          {isStreaming && blocks.length === 0 && (
+            <div className="flex items-center gap-2 py-1 text-xs text-[var(--secondary)]">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
+              <span>思考中…</span>
+            </div>
+          )}
 
-        {turn.error && (
-          <div
-            className="flex items-start gap-2 rounded-lg px-2.5 py-2 text-xs"
-            style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
-          >
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span className="break-all">{sanitizeDisplayText(turn.error)}</span>
-          </div>
-        )}
-      </div>
+          {turn.error && (
+            <div
+              className="flex items-start gap-2 rounded-lg px-2.5 py-2 text-xs"
+              style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span className="break-all">{sanitizeDisplayText(turn.error)}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {showFooter && (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] text-[var(--secondary)] opacity-75">
@@ -765,13 +771,246 @@ const TurnCard = memo(function TurnCard({
   );
 }, areTurnCardPropsEqual);
 
+const ATTACHED_FILES_BLOCK_RE = /\n*[ \t]*Attached files:[ \t]*\n((?:[ \t]*- [^\n]+\n?)+)\s*$/;
+const IMAGE_FILE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp|heic|heif|svg)$/i;
+
+function splitUserMessageAttachments(
+  rawText: string,
+  explicitAttachments?: Array<{ name: string; path: string; mimeType: string }>,
+): { displayText: string; badges: Array<{ key: string; path: string; label: string; isImage: boolean }> } {
+  const badges: Array<{ key: string; path: string; label: string; isImage: boolean }> = [];
+  const seenKeys = new Set<string>();
+
+  for (const att of explicitAttachments ?? []) {
+    const isImage = att.mimeType.startsWith('image/') || IMAGE_FILE_EXT_RE.test(att.name || att.path);
+    const key = att.path || att.name;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    badges.push({
+      key,
+      path: att.path,
+      label: att.name || '文件',
+      isImage,
+    });
+  }
+
+  let displayText = rawText;
+  const match = rawText.match(ATTACHED_FILES_BLOCK_RE);
+  if (match?.[1]) {
+    displayText = rawText.slice(0, match.index ?? 0).trimEnd();
+    for (const line of match[1].split('\n')) {
+      const cleaned = line.replace(/^[ \t]*- /, '').trim();
+      if (!cleaned) continue;
+      const sepIdx = cleaned.lastIndexOf(': ');
+      const name = sepIdx >= 0 ? cleaned.slice(0, sepIdx).trim() : cleaned;
+      const filePath = sepIdx >= 0 ? cleaned.slice(sepIdx + 2).trim() : cleaned;
+      const key = filePath || name;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const isImage = IMAGE_FILE_EXT_RE.test(name) || IMAGE_FILE_EXT_RE.test(filePath);
+      badges.push({
+        key,
+        path: filePath,
+        label: name || '文件',
+        isImage,
+      });
+    }
+  }
+
+  return { displayText, badges };
+}
+
+interface LightboxImageState {
+  url: string;
+  label: string;
+  path: string;
+}
+
+function ImageLightboxPortal({
+  image,
+  hostRef,
+  onClose,
+  onOpenFileRef,
+}: {
+  image: LightboxImageState;
+  hostRef: React.RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+  onOpenFileRef?: (filePath: string) => void;
+}) {
+  const [zoomed, setZoomed] = useState(false);
+  const [zoomWidthPx, setZoomWidthPx] = useState<number | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+
+  useAndroidBack(true, onClose);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  // Auto-close lightbox portal if host container becomes hidden (e.g. parent tab switched to display: none)
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+
+    const hadLayoutRect = el.getClientRects().length > 0;
+    const isElementHidden = (target: HTMLElement): boolean => {
+      if (!target.isConnected) return true;
+      if (hadLayoutRect && target.getClientRects().length === 0) return true;
+      let cur: HTMLElement | null = target;
+      while (cur) {
+        if (cur.hidden) return true;
+        if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+          const style = window.getComputedStyle(cur);
+          if (style.display === 'none' || style.visibility === 'hidden') return true;
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
+    const closeIfHidden = () => {
+      if (isElementHidden(el)) {
+        onClose();
+      }
+    };
+
+    closeIfHidden();
+
+    const mutationObservers: MutationObserver[] = [];
+    if (typeof MutationObserver !== 'undefined') {
+      let node: HTMLElement | null = el;
+      while (node && node !== document.body) {
+        const mo = new MutationObserver(closeIfHidden);
+        mo.observe(node, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+        mutationObservers.push(mo);
+        node = node.parentElement;
+      }
+    }
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(closeIfHidden);
+      resizeObserver.observe(el);
+    }
+
+    return () => {
+      for (const mo of mutationObservers) mo.disconnect();
+      resizeObserver?.disconnect();
+    };
+  }, [hostRef, onClose]);
+
+  if (typeof document === 'undefined') return null;
+
+  const handleToggleZoom = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (!zoomed) {
+      const rect = imgRef.current?.getBoundingClientRect();
+      setZoomWidthPx(rect && rect.width > 0 ? Math.round(rect.width * 2) : null);
+      setZoomed(true);
+    } else {
+      setZoomed(false);
+    }
+  };
+
+  return createPortal(
+    <div
+      className="pt-safe pb-safe fixed inset-0 z-[80] flex flex-col bg-black/92 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label={image.label || '图片预览'}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
+        <span className="min-w-0 truncate text-[13px] font-medium text-white/85">
+          {image.label || '图片预览'}
+        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          {onOpenFileRef && image.path && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenFileRef(image.path);
+              }}
+              className="inline-flex h-8 items-center gap-1 rounded-full bg-white/12 px-3 text-[12px] font-medium text-white active:bg-white/20"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>打开文件</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/12 text-white active:bg-white/20"
+            aria-label="关闭图片预览"
+            title="关闭 (Esc)"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <div
+        className={`flex min-h-0 flex-1 overflow-auto p-3 sm:p-6 ${
+          zoomed ? 'items-start justify-start' : 'items-center justify-center'
+        }`}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <button
+          type="button"
+          onClick={handleToggleZoom}
+          aria-label={zoomed ? '缩小图片' : '放大图片'}
+          className={`flex shrink-0 border-0 bg-transparent p-0 focus:outline-none ${
+            zoomed ? 'cursor-zoom-out' : 'max-h-full max-w-full cursor-zoom-in items-center justify-center'
+          }`}
+        >
+          <img
+            ref={imgRef}
+            src={image.url}
+            alt={image.label || '预览图片'}
+            draggable={false}
+            style={zoomed && zoomWidthPx ? { width: `${zoomWidthPx}px` } : undefined}
+            className={`block select-none rounded-lg transition-transform duration-200 ease-out ${
+              zoomed
+                ? zoomWidthPx
+                  ? 'h-auto max-w-none'
+                  : 'h-auto w-[200vw] max-w-none'
+                : 'max-h-[calc(100dvh-6rem)] max-w-full object-contain'
+            }`}
+          />
+        </button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 const UserMessageBubble = memo(function UserMessageBubble({
   item,
+  resolveImageUrl,
+  onOpenFileRef,
 }: {
   item: Extract<TimelineItem, { kind: 'user' }>;
+  resolveImageUrl?: (filePath: string) => string | undefined;
+  onOpenFileRef?: (filePath: string) => void;
 }) {
+  const hostRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
+  const [brokenPaths, setBrokenPaths] = useState<Record<string, true>>({});
+  const [lightbox, setLightbox] = useState<LightboxImageState | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  const handleCloseLightbox = useCallback(() => setLightbox(null), []);
 
   useEffect(() => {
     return () => {
@@ -781,25 +1020,64 @@ const UserMessageBubble = memo(function UserMessageBubble({
     };
   }, []);
 
-  const copyableText = item.text.trim();
+  const { displayText, badges } = splitUserMessageAttachments(item.text, item.attachments);
+  const copyableText = displayText.trim();
+  const imageBadges = badges.filter((b) => b.isImage);
+  const fileBadges = badges.filter((b) => !b.isImage);
 
   return (
-    <div className="flex flex-col items-end">
+    <div ref={hostRef} className="flex flex-col items-end">
       <div className="pd-user-bubble max-w-[86%] px-3.5 py-2 text-[14.5px] leading-relaxed">
-        <div className="whitespace-pre-wrap break-words">{item.text}</div>
-        {item.attachments && item.attachments.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {item.attachments.map((att, i) => (
+        {displayText.trim() && <div className="whitespace-pre-wrap break-words">{displayText}</div>}
+        {imageBadges.length > 0 && (
+          <div className={`${displayText.trim() ? 'mt-2' : ''} flex flex-wrap justify-end gap-1.5`}>
+            {imageBadges.map((badge, i) => {
+              const imgUrl =
+                !brokenPaths[badge.key] && badge.path ? resolveImageUrl?.(badge.path) : undefined;
+              if (imgUrl) {
+                return (
+                  <button
+                    key={`${badge.key}_${i}`}
+                    type="button"
+                    onClick={() => setLightbox({ url: imgUrl, label: badge.label, path: badge.path })}
+                    className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--entry)] active:opacity-85"
+                    aria-label="查看图片"
+                  >
+                    <img
+                      src={imgUrl}
+                      alt=""
+                      loading="lazy"
+                      onError={() => setBrokenPaths((prev) => ({ ...prev, [badge.key]: true }))}
+                      className="block max-h-44 max-w-[200px] object-cover"
+                    />
+                  </button>
+                );
+              }
+              return (
+                <span
+                  key={`${badge.key}_${i}`}
+                  role="img"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--entry)]/90 text-[var(--accent)]"
+                  title={badge.label}
+                  aria-label={badge.label}
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                </span>
+              );
+            })}
+          </div>
+        )}
+        {fileBadges.length > 0 && (
+          <div
+            className={`${displayText.trim() || imageBadges.length > 0 ? 'mt-2' : ''} flex flex-wrap gap-1.5`}
+          >
+            {fileBadges.map((badge, i) => (
               <span
-                key={`${att.path}_${i}`}
-                className="inline-flex items-center gap-1 rounded-md bg-[var(--entry)] px-2 py-0.5 font-mono text-[10px] text-[var(--accent)]"
+                key={`${badge.key}_${i}`}
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--entry)]/90 px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
               >
-                {att.mimeType.startsWith('image/') ? (
-                  <ImageIcon className="h-3 w-3" />
-                ) : (
-                  <FileText className="h-3 w-3" />
-                )}
-                <span className="max-w-[140px] truncate">{att.name}</span>
+                <FileText className="h-3 w-3" />
+                <span className="max-w-[140px] truncate">{badge.label}</span>
               </span>
             ))}
           </div>
@@ -810,7 +1088,7 @@ const UserMessageBubble = memo(function UserMessageBubble({
           <button
             type="button"
             onClick={() => {
-              void copyTextToClipboard(item.text).then((ok) => {
+              void copyTextToClipboard(displayText).then((ok) => {
                 if (!ok) return;
                 setCopied(true);
                 if (copyTimerRef.current !== null) {
@@ -840,21 +1118,49 @@ const UserMessageBubble = memo(function UserMessageBubble({
           </button>
         </div>
       )}
+      {lightbox && (
+        <ImageLightboxPortal
+          image={lightbox}
+          hostRef={hostRef}
+          onClose={handleCloseLightbox}
+          onOpenFileRef={onOpenFileRef}
+        />
+      )}
     </div>
   );
 });
 
 const INITIAL_VISIBLE_ITEMS = 28;
 
-export function TimelineView({
+function getTimelineItemKey(item: TimelineItem | undefined): string {
+  if (!item) return '';
+  return item.kind === 'turn' ? item.turnId : `${item.kind}_${item.seq}`;
+}
+
+export const TimelineView = memo(function TimelineView({
   items,
   emptyTitle = '还没有消息',
   emptySubtitle = '输入指令开始对话',
   thinkingMode = 'auto',
   isActiveStream = true,
   onOpenFileRef,
+  resolveImageUrl,
+  hasMoreHistory = false,
+  loadingMoreHistory = false,
+  onLoadMoreHistory,
 }: TimelineViewProps) {
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_ITEMS);
+  const [prevFirstKey, setPrevFirstKey] = useState(() => getTimelineItemKey(items[0]));
+  const firstKey = getTimelineItemKey(items[0]);
+
+  if (firstKey !== prevFirstKey) {
+    const prevIdx = prevFirstKey ? items.findIndex((it) => getTimelineItemKey(it) === prevFirstKey) : -1;
+    setPrevFirstKey(firstKey);
+    if (prevIdx > 0 && visibleCount < items.length && visibleCount >= items.length - prevIdx) {
+      // Reveal newly prepended history immediately so parent scroll restoration measures true height
+      setVisibleCount(items.length);
+    }
+  }
 
   useEffect(() => {
     if (items.length <= INITIAL_VISIBLE_ITEMS && visibleCount !== INITIAL_VISIBLE_ITEMS) {
@@ -885,7 +1191,7 @@ export function TimelineView({
 
   return (
     <div className="min-w-0 w-full space-y-5">
-      {hiddenCount > 0 && (
+      {hiddenCount > 0 ? (
         <div className="flex items-center justify-center gap-2">
           <button
             type="button"
@@ -904,10 +1210,38 @@ export function TimelineView({
             </button>
           )}
         </div>
+      ) : (
+        hasMoreHistory &&
+        onLoadMoreHistory && (
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              disabled={loadingMoreHistory}
+              onClick={onLoadMoreHistory}
+              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--entry)] px-3 py-1 text-[11px] text-[var(--secondary)] active:text-[var(--accent)] disabled:opacity-60"
+            >
+              {loadingMoreHistory ? (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  <span>加载中…</span>
+                </>
+              ) : (
+                <span>加载更早历史</span>
+              )}
+            </button>
+          </div>
+        )
       )}
       {renderedItems.map((item) => {
         if (item.kind === 'user') {
-          return <UserMessageBubble key={`u_${item.seq}`} item={item} />;
+          return (
+            <UserMessageBubble
+              key={`u_${item.seq}`}
+              item={item}
+              resolveImageUrl={resolveImageUrl}
+              onOpenFileRef={onOpenFileRef}
+            />
+          );
         }
 
         if (item.kind === 'system') {
@@ -942,4 +1276,4 @@ export function TimelineView({
       })}
     </div>
   );
-}
+});

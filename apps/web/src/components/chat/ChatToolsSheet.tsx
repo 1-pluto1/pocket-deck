@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  AgentMode,
+  CliPermissionKind,
+  CliPermissionScope,
+  CliPermissionsResponse,
+} from '@pocket-deck/shared';
 import {
   ArrowLeft,
   ChevronRight,
@@ -12,12 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type {
-  AgentMode,
-  CliPermissionKind,
-  CliPermissionScope,
-  CliPermissionsResponse,
-} from '@pocket-deck/shared';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PocketDeckApi } from '../../lib/api';
 import {
   buildWrappedCommandSuggestion,
@@ -377,7 +377,7 @@ export function ChatToolsSheet({
                     style={{ color: confirmClear ? 'var(--warn)' : 'var(--secondary)' }}
                   />
                   <span className="font-mono text-[10px] text-[var(--secondary)] opacity-75">
-                    {engine === 'codex' ? '/new' : '/clear'}
+                    {engine === 'agy' || engine === 'claude' ? '/clear' : '/new'}
                   </span>
                 </div>
                 <div className="mt-2 min-w-0">
@@ -461,23 +461,23 @@ export function ChatToolsSheet({
         ) : (
           /* Permissions Sub-View */
           <div className="scrollbar-thin flex min-h-0 flex-1 flex-col overflow-hidden px-4 pt-1 pb-4 sm:px-5">
-            {/* Scope Selector (Claude supports global + project; AGY is global) */}
+            {/* Scope Selector (Claude & Codex support global + project; AGY is global) */}
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-              {permEngine === 'claude' && cwd ? (
+              {(permEngine === 'claude' || permEngine === 'codex') && cwd ? (
                 <div className="pd-pill-group !p-0.5">
                   <button
                     type="button"
                     onClick={() => setPermScope('global')}
                     className={`pd-pill-tab !px-2.5 !py-1 !text-[11px] ${permScope === 'global' ? 'is-active' : ''}`}
                   >
-                    全局 (~/.claude)
+                    {permEngine === 'codex' ? '全局 (~/.codex)' : '全局 (~/.claude)'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setPermScope('project')}
                     className={`pd-pill-tab !px-2.5 !py-1 !text-[11px] ${permScope === 'project' ? 'is-active' : ''}`}
                   >
-                    本项目 (.claude)
+                    {permEngine === 'codex' ? '本项目 (.codex)' : '本项目 (.claude)'}
                   </button>
                 </div>
               ) : (
@@ -528,7 +528,9 @@ export function ChatToolsSheet({
                 placeholder={
                   permEngine === 'agy'
                     ? '输入规则，如 command(pytest) 或直接输命令'
-                    : '输入规则，如 Bash(pnpm test*) 或 Edit'
+                    : permEngine === 'codex'
+                      ? '输入命令前缀，如 git status 或 pnpm test'
+                      : '输入规则，如 Bash(pnpm test*) 或 Edit'
                 }
                 disabled={Boolean(permSavingRule)}
                 className="min-h-[38px] min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--theme)] px-3 font-mono text-xs text-[var(--primary)] placeholder:text-[var(--secondary)] focus:border-[var(--accent)] focus:outline-none"

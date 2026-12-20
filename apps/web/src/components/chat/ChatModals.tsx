@@ -1,14 +1,16 @@
-import { Check, Loader2, Plus, Search, X } from 'lucide-react';
 import type {
   AgentEngine,
+  AgentEngineInfo,
   AgentMode,
   ChatSession,
+  HerdrAgentKind,
   NativeSessionEntry,
   ServerInfo,
 } from '@pocket-deck/shared';
+import { Check, Loader2, Plus, Search, X } from 'lucide-react';
 import { getPathBasename, type WorkspaceSuggestion } from '../../lib/workspace-picker';
 import { DirectorySelectorField } from '../DirectoryPicker';
-import { MODE_OPTIONS, getQuickModelSlugs, relativeTime } from './types';
+import { getQuickModelSlugs, MODE_OPTIONS, relativeTime } from './types';
 
 export interface SessionSettingsModalProps {
   open: boolean;
@@ -196,6 +198,10 @@ export function NewSessionModal({
                 { id: 'agy', label: 'AGY', available: true },
                 { id: 'claude', label: 'Claude Code', available: true },
                 { id: 'codex', label: 'Codex', available: true },
+                { id: 'opencode', label: 'OpenCode', available: true },
+                { id: 'pi', label: 'Pi', available: true },
+                { id: 'omp', label: 'OMP', available: true },
+                { id: 'zcode', label: 'ZCode', available: true },
                 { id: 'shell', label: 'Shell', available: true },
               ]
             ).map((eng) => {
@@ -298,15 +304,26 @@ export function NewSessionModal({
   );
 }
 
+const HERDR_SPAWN_KINDS: Array<{ id: HerdrAgentKind; label: string }> = [
+  { id: 'agy', label: 'agy' },
+  { id: 'claude', label: 'claude' },
+  { id: 'codex', label: 'codex' },
+  { id: 'opencode', label: 'opencode' },
+  { id: 'pi', label: 'pi' },
+  { id: 'omp', label: 'omp' },
+  { id: 'zcode', label: 'zcode' },
+];
+
 export interface SpawnHerdrModalProps {
   open: boolean;
-  kind: 'agy' | 'claude' | 'codex' | 'opencode';
+  kind: HerdrAgentKind;
+  engines?: AgentEngineInfo[];
   cwd: string;
   label: string;
   spawning: boolean;
   error: string | null;
   workspaceSuggestions: WorkspaceSuggestion[];
-  onChangeKind: (kind: 'agy' | 'claude' | 'codex' | 'opencode') => void;
+  onChangeKind: (kind: HerdrAgentKind) => void;
   onChangeCwd: (cwd: string) => void;
   onChangeLabel: (label: string) => void;
   onOpenDirBrowser: () => void;
@@ -317,6 +334,7 @@ export interface SpawnHerdrModalProps {
 export function SpawnHerdrModal({
   open,
   kind,
+  engines,
   cwd,
   label,
   spawning,
@@ -330,6 +348,8 @@ export function SpawnHerdrModal({
   onClose,
 }: SpawnHerdrModalProps) {
   if (!open) return null;
+
+  const availabilityMap = new Map((engines ?? []).map((e) => [e.id, e.available]));
 
   return (
     <div
@@ -359,20 +379,27 @@ export function SpawnHerdrModal({
         <div>
           <label className="mb-1.5 block text-xs font-medium text-[var(--secondary)]">CLI 引擎</label>
           <div className="grid grid-cols-4 gap-1.5">
-            {(['agy', 'claude', 'codex', 'opencode'] as const).map((k) => {
-              const selected = kind === k;
+            {HERDR_SPAWN_KINDS.map((item) => {
+              const selected = kind === item.id;
+              const available = availabilityMap.get(item.id);
               return (
                 <button
-                  key={k}
+                  key={item.id}
                   type="button"
-                  onClick={() => onChangeKind(k)}
-                  className={`min-h-[38px] rounded-full border font-mono text-xs font-medium transition ${
+                  onClick={() => onChangeKind(item.id)}
+                  className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-full border px-2 font-mono text-[11.5px] font-medium transition ${
                     selected
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'border-[var(--border)] bg-[var(--theme)] text-[var(--content)]'
                   }`}
                 >
-                  {k}
+                  {available !== undefined && (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: available ? 'var(--ok)' : 'var(--tertiary)' }}
+                    />
+                  )}
+                  <span className="truncate">{item.label}</span>
                 </button>
               );
             })}
@@ -419,15 +446,17 @@ export function SpawnHerdrModal({
   );
 }
 
+export type NativeSessionFilter = 'all' | HerdrAgentKind;
+
 export interface ImportNativeSessionsModalProps {
   open: boolean;
   loading: boolean;
   query: string;
-  filter: 'all' | 'agy' | 'claude' | 'codex';
+  filter: NativeSessionFilter;
   entries: NativeSessionEntry[];
   importingId: string | null;
   onChangeQuery: (query: string) => void;
-  onChangeFilter: (filter: 'all' | 'agy' | 'claude' | 'codex') => void;
+  onChangeFilter: (filter: NativeSessionFilter) => void;
   onImport: (entry: NativeSessionEntry) => void;
   onClose: () => void;
 }
@@ -471,13 +500,13 @@ export function ImportNativeSessionsModal({
               className="min-h-[38px] w-full rounded-full border border-[var(--border)] bg-[var(--theme)] pl-8 pr-3 text-xs text-[var(--primary)]"
             />
           </div>
-          <div className="flex gap-1.5">
-            {(['all', 'agy', 'claude', 'codex'] as const).map((f) => (
+          <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
+            {(['all', 'agy', 'claude', 'codex', 'opencode', 'pi', 'omp', 'zcode'] as const).map((f) => (
               <button
                 key={f}
                 type="button"
                 onClick={() => onChangeFilter(f)}
-                className={`rounded-full px-3 py-1 font-mono text-[11px] uppercase ${
+                className={`shrink-0 rounded-full px-3 py-1 font-mono text-[11px] uppercase ${
                   filter === f
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                     : 'bg-[var(--code-bg)] text-[var(--secondary)]'

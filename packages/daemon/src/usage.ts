@@ -956,6 +956,124 @@ function parseManagedEventsFile(
   return { usageRecords, speedSamples };
 }
 
+function parsePiOrOmpUsageFile(
+  filePath: string,
+  harness: 'Pi' | 'Oh My Pi',
+  fileMtimeMs: number,
+): {
+  usageRecords: ParsedUsageRecord[];
+  speedSamples: ValidatedSpeedSample[];
+} {
+  let rawText: string;
+  try {
+    rawText = fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return { usageRecords: [], speedSamples: [] };
+  }
+
+  const usageRecords: ParsedUsageRecord[] = [];
+  const speedSamples: ValidatedSpeedSample[] = [];
+  let sessionId = path.basename(filePath, '.jsonl');
+  const seenResponseIds = new Set<string>();
+
+  for (const line of rawText.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let obj: Record<string, unknown> | null;
+    try {
+      obj = asRecord(JSON.parse(trimmed));
+    } catch {
+      continue;
+    }
+    if (!obj) continue;
+
+    const otype = asNonEmptyString(obj.type);
+    if (otype === 'session') {
+      const id = asNonEmptyString(obj.id);
+      if (id) sessionId = id;
+      continue;
+    }
+
+    let modelRaw: string | undefined;
+    let usageObj: Record<string, unknown> | null = null;
+    let tsMs = parseTimestampMs(obj.timestamp) ?? fileMtimeMs;
+    let durationMs: number | undefined;
+    let ttftMs: number | undefined;
+    let responseKey: string | undefined;
+
+    if (otype === 'message') {
+      const msg = asRecord(obj.message);
+      if (!msg || msg.role !== 'assistant') continue;
+      modelRaw = asNonEmptyString(msg.model);
+      usageObj = asRecord(msg.usage);
+      tsMs = parseTimestampMs(msg.completedAt) ?? parseTimestampMs(msg.timestamp) ?? tsMs;
+      const dur = nonNegFloat(msg.duration);
+      if (dur > 0) durationMs = dur;
+      const ttft = nonNegFloat(msg.ttft);
+      if (ttft > 0) ttftMs = ttft;
+      responseKey = asNonEmptyString(msg.responseId) ?? asNonEmptyString(obj.id);
+    } else if (otype === 'usage' || otype === 'model_usage') {
+      modelRaw = asNonEmptyString(obj.model);
+      usageObj = asRecord(obj.usage);
+      const dur = nonNegFloat(obj.duration);
+      if (dur > 0) durationMs = dur;
+      const ttft = nonNegFloat(obj.ttft);
+      if (ttft > 0) ttftMs = ttft;
+      responseKey = asNonEmptyString(obj.id);
+    } else {
+      continue;
+    }
+
+    if (!usageObj || !modelRaw) continue;
+    if (responseKey) {
+      if (seenResponseIds.has(responseKey)) continue;
+      seenResponseIds.add(responseKey);
+    }
+
+    const normModel = normalizeModelName(modelRaw);
+    if (!normModel) continue;
+
+    const inp = nonNegInt(usageObj.input);
+    const cr = nonNegInt(usageObj.cacheRead);
+    const cw = nonNegInt(usageObj.cacheWrite);
+    const out = nonNegInt(usageObj.output);
+    if (inp + cr + cw + out <= 0) continue;
+
+    const costObj = asRecord(usageObj.cost);
+    const recordedCost = nonNegFloat(costObj?.total);
+    const costUsd = recordedCost > 0 ? recordedCost : estimateCostUsd(normModel, inp, cr, cw, out);
+
+    usageRecords.push({
+      date: toShanghaiDate(tsMs),
+      tsMs,
+      harness,
+      model: normModel,
+      sessionId,
+      inputTokens: inp,
+      cacheReadTokens: cr,
+      cacheWriteTokens: cw,
+      outputTokens: out,
+      costUsd,
+      turns: 1,
+    });
+
+    if (durationMs && durationMs > 0 && out > 0) {
+      const sample = buildValidatedSpeedSample({
+        tsMs,
+        harness,
+        model: normModel,
+        outputTokens: out,
+        durationMs,
+        ttftMs,
+        source: 'local-log',
+      });
+      if (sample) speedSamples.push(sample);
+    }
+  }
+
+  return { usageRecords, speedSamples };
+}
+
 function colIndex(cols: unknown, name: string, fallback: number): number {
   if (Array.isArray(cols)) {
     const idx = cols.indexOf(name);
@@ -1582,6 +1700,26 @@ export class UsageAnalyticsService {
       const res = this.getOrParseFile(fp, st, () => parseManagedEventsFile(fp, st.mtimeMs));
       allUsage.push(...res.usageRecords);
       allSpeed.push(...res.speedSamples);
+    }
+
+    // 5. Pi & Oh My Pi: ~/.pi*/agent/sessions/**/*.jsonl & ~/.omp*/agent/sessions/**/*.jsonl
+    for (const [prefix, harness] of [
+      ['.pi', 'Pi'],
+      ['.omp', 'Oh My Pi'],
+    ] as const) {
+      for (const entry of safeReaddir(this.homeDir)) {
+        if (!entry.name.startsWith(prefix)) continue;
+        const sessionsDir = path.join(this.homeDir, entry.name, 'agent', 'sessions');
+        if (!safeStat(sessionsDir)?.isDirectory()) continue;
+        for (const fp of walkJsonlFiles(sessionsDir)) {
+          const st = safeStat(fp);
+          if (!st?.isFile()) continue;
+          activeFiles.add(fp);
+          const res = this.getOrParseFile(fp, st, () => parsePiOrOmpUsageFile(fp, harness, st.mtimeMs));
+          allUsage.push(...res.usageRecords);
+          allSpeed.push(...res.speedSamples);
+        }
+      }
     }
 
     // Prune stale cache entries for deleted files

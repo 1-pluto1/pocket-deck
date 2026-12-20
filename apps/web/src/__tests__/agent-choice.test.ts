@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import type { TimelineItem } from '../lib/chat-reducer';
 import {
   buildCursorFocusKeys,
   buildMultiSelectKeys,
@@ -8,6 +7,7 @@ import {
   hasPendingQuestionTool,
   parseTerminalChoicePrompt,
 } from '../lib/agent-choice';
+import type { TimelineItem } from '../lib/chat-reducer';
 
 describe('agent-choice parser and key builder', () => {
   it('parses Claude Code numbered approval menu with cursor and computes arrow+enter keys', () => {
@@ -305,5 +305,11 @@ describe('agent-choice parser and key builder', () => {
     expect(buildCursorFocusKeys(2, 0)).toEqual(['down', 'down']);
     expect(buildCursorFocusKeys(0, 2)).toEqual(['up', 'up']);
     expect(buildCursorFocusKeys(1, 1)).toEqual([]);
+  });
+
+  it('parses [y/n/a] 3-way approval bars for opencode/pi/zcode', () => {
+    const parsed = parseTerminalChoicePrompt('Run `rm build/tmp.txt`? [y/n/a]');
+    expect(parsed).not.toBeNull();
+    expect(parsed!.options.map((o) => o.explicitKey)).toEqual(['y', 'a', 'n']);
   });
 });

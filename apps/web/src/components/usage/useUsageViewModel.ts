@@ -45,6 +45,7 @@ export function useUsageViewModel({
   modelFilter,
   pinnedDate,
 }: UseUsageViewModelParams) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh UTC+8 date when a new data snapshot arrives
   const todayYmd = useMemo(() => getTodayShanghai(), [data?.generatedAt]);
 
   const { rows: machineRows, activeMachine } = useMemo(

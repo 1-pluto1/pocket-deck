@@ -116,6 +116,166 @@ export function buildWorkspaceSuggestions(input: {
   return items;
 }
 
+export interface WorkspaceTreeNode {
+  item: WorkspaceSuggestion;
+  label: string;
+  depth: number;
+  children: WorkspaceTreeNode[];
+  descendantCount: number;
+}
+
+export function getPinnedWorkspaceSuggestions(
+  suggestions: WorkspaceSuggestion[],
+  limit = 5,
+): WorkspaceSuggestion[] {
+  const priority = suggestions.filter((item) => item.isCurrent || item.activeAgents > 0);
+  const recent = suggestions.filter((item) => !item.isCurrent && item.activeAgents === 0 && item.isRecent);
+  const remaining = Math.max(0, limit - priority.length);
+  return [...priority, ...recent.slice(0, remaining)];
+}
+
+function findNearestAncestorPath(dirPath: string, pathSet: Set<string>): string | null {
+  let cur = dirPath;
+  while (true) {
+    const idx = cur.lastIndexOf('/');
+    if (idx < 0) return null;
+    const parent = idx === 0 ? '/' : cur.slice(0, idx);
+    if (parent === cur) return null;
+    if (pathSet.has(parent)) return parent;
+    if (parent === '/') return null;
+    cur = parent;
+  }
+}
+
+export function buildWorkspaceTree(suggestions: WorkspaceSuggestion[]): WorkspaceTreeNode[] {
+  const byPath = new Map<string, WorkspaceSuggestion>();
+  for (const item of suggestions) {
+    const norm = normalizeDirPath(item.path);
+    if (!norm || byPath.has(norm)) continue;
+    byPath.set(norm, { ...item, path: norm });
+  }
+
+  const pathSet = new Set(byPath.keys());
+  const childrenByParent = new Map<string | null, WorkspaceSuggestion[]>();
+
+  for (const item of byPath.values()) {
+    const parentPath = findNearestAncestorPath(item.path, pathSet);
+    const list = childrenByParent.get(parentPath);
+    if (list) {
+      list.push(item);
+    } else {
+      childrenByParent.set(parentPath, [item]);
+    }
+  }
+
+  const buildNodes = (parentPath: string | null, depth: number): WorkspaceTreeNode[] => {
+    const rawChildren = childrenByParent.get(parentPath) ?? [];
+    const prefix = parentPath === null ? '' : parentPath === '/' ? '/' : `${parentPath}/`;
+
+    const built = rawChildren.map((item) => {
+      const label =
+        parentPath !== null && item.path.startsWith(prefix)
+          ? item.path.slice(prefix.length) || item.name
+          : item.name;
+      const children = buildNodes(item.path, depth + 1);
+      const descendantCount = children.reduce((sum, child) => sum + 1 + child.descendantCount, 0);
+      return {
+        item,
+        label,
+        depth,
+        children,
+        descendantCount,
+      };
+    });
+
+    built.sort(
+      (a, b) =>
+        Number(b.children.length > 0) - Number(a.children.length > 0) || a.label.localeCompare(b.label),
+    );
+    return built;
+  };
+
+  return buildNodes(null, 0);
+}
+
+export function getDefaultExpandedTreePaths(nodes: WorkspaceTreeNode[], selectedPath?: string): Set<string> {
+  const expanded = new Set<string>();
+  const target = normalizeDirPath(selectedPath ?? '');
+
+  const walk = (node: WorkspaceTreeNode): boolean => {
+    if (node.depth === 0 && node.children.length > 0) {
+      expanded.add(node.item.path);
+    }
+    let containsTarget = Boolean(target && node.item.path === target);
+    for (const child of node.children) {
+      if (walk(child)) {
+        containsTarget = true;
+        if (node.children.length > 0) {
+          expanded.add(node.item.path);
+        }
+      }
+    }
+    return containsTarget;
+  };
+
+  for (const root of nodes) {
+    walk(root);
+  }
+  return expanded;
+}
+
+export function collectWorkspaceBranchPaths(nodes: WorkspaceTreeNode[], minDepth = 1): string[] {
+  const branches: string[] = [];
+  const walk = (node: WorkspaceTreeNode) => {
+    if (node.children.length > 0 && node.depth >= minDepth) {
+      branches.push(node.item.path);
+    }
+    for (const child of node.children) {
+      walk(child);
+    }
+  };
+  for (const root of nodes) {
+    walk(root);
+  }
+  return branches;
+}
+
+export function filterWorkspaceTree(
+  nodes: WorkspaceTreeNode[],
+  query: string,
+): { nodes: WorkspaceTreeNode[]; autoExpandPaths: Set<string> } {
+  const q = query.trim().toLowerCase();
+  const autoExpandPaths = new Set<string>();
+  if (!q) return { nodes, autoExpandPaths };
+
+  const matchesNode = (node: WorkspaceTreeNode): boolean =>
+    node.label.toLowerCase().includes(q) ||
+    node.item.name.toLowerCase().includes(q) ||
+    node.item.shortPath.toLowerCase().includes(q) ||
+    node.item.path.toLowerCase().includes(q);
+
+  const filterList = (list: WorkspaceTreeNode[]): WorkspaceTreeNode[] => {
+    const out: WorkspaceTreeNode[] = [];
+    for (const node of list) {
+      const selfMatches = matchesNode(node);
+      const filteredChildren = filterList(node.children);
+      if (filteredChildren.length > 0) {
+        autoExpandPaths.add(node.item.path);
+      }
+      if (selfMatches || filteredChildren.length > 0) {
+        out.push({
+          ...node,
+          children: filteredChildren,
+          descendantCount: filteredChildren.reduce((sum, child) => sum + 1 + child.descendantCount, 0),
+        });
+      }
+    }
+    return out;
+  };
+
+  return { nodes: filterList(nodes), autoExpandPaths };
+}
+
 export function loadRecentWorkspaces(): string[] {
   try {
     const raw = window.localStorage.getItem(RECENT_WORKSPACES_KEY);
