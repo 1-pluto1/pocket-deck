@@ -24,7 +24,7 @@
     "@xterm/xterm": "^5.5.0",
     "jsqr": "^1.4.0",
     "katex": "^0.19.1",
-    "lucide-react": "^0.487.0",
+    "lucide-react": "^1.95.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
