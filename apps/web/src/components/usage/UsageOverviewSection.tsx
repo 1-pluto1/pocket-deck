@@ -1,15 +1,15 @@
-import { useMemo, useState } from 'react';
-import { ChevronRight, X } from 'lucide-react';
 import type { ModelPriceRate, UsageMachineFeed, UsageRow } from '@pocket-deck/shared';
+import { ChevronRight, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import {
+  type DailySplitBy,
   fmtInt,
   fmtRatePct,
   fmtTok,
   fmtUsd,
   formatShortMd,
-  machineDisplayLabel,
-  type DailySplitBy,
   type LedgerSummary,
+  machineDisplayLabel,
   type PeriodDelta,
   type StackedDailyChartData,
   type UsageBucket,
@@ -17,9 +17,9 @@ import {
   type UsageRange,
   type YearActivityMode,
 } from '../../lib/usage-analytics';
+import type { MachineUsageSummary } from './types';
 import { StackedDailyChart, YearActivityChart } from './UsageCharts';
 import { UsagePricingSheet } from './UsagePricingSheet';
-import type { MachineUsageSummary } from './types';
 
 function periodTitleLabel(range: UsageRange, pinnedDate: string | null, todayYmd: string): string {
   if (pinnedDate) {
@@ -67,7 +67,7 @@ export interface UsageOverviewSectionProps {
   activeSeriesKey: string | null;
   onToggleSeries: (splitBy: DailySplitBy, key: string) => void;
   onHoverDate: (date: string | null) => void;
-  onSelectDate: (date: string | null, toggle?: boolean) => void;
+  onSelectDate: (date: string, toggle?: boolean) => void;
   machineTotals: MachineUsageSummary[];
   harnessBuckets: UsageBucket[];
 }

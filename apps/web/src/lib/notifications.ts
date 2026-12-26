@@ -146,12 +146,10 @@ function buildNotificationTag(
   return `pocketdeck-${kind}-general`;
 }
 
-function resolveAppBasePath(): string {
-  const raw =
-    typeof import.meta !== 'undefined' &&
-    typeof (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL === 'string'
-      ? (import.meta as { env?: { BASE_URL?: string } }).env!.BASE_URL!
-      : '/';
+export function resolveAppBasePath(rawOverride?: string): string {
+  const meta = import.meta as { env?: { BASE_URL?: string } };
+  /* v8 ignore next */
+  const raw = rawOverride !== undefined ? rawOverride : (meta.env?.BASE_URL ?? '/');
   const trimmed = raw.trim() || '/';
   const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
   return withLeading.endsWith('/') ? withLeading : `${withLeading}/`;

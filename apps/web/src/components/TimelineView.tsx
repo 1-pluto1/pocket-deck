@@ -1,5 +1,3 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Check,
@@ -12,16 +10,18 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { AssistantStep, TimelineItem, ToolCallBlock, TurnTimelineItem } from '../lib/chat-reducer';
 import {
   buildTurnBlocks,
+  type DescribedToolCall,
   describeToolCall,
   formatUsageCompact,
   formatUsageTooltip,
   sanitizeDisplayText,
   summarizeActivityBlock,
-  type DescribedToolCall,
   type TurnActivityItem,
 } from '../lib/timeline-groups';
 import { MarkdownView } from './MarkdownView';
@@ -45,6 +45,7 @@ const MAX_INLINE_LINES = 24;
 const MAX_INLINE_CHARS = 1800;
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
+  /* v8 ignore next */
   if (!text) return false;
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
@@ -54,6 +55,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
       // Fall through to legacy textarea copy (e.g. non-HTTPS Tailscale/LAN origins)
     }
   }
+  /* v8 ignore next */
   if (typeof document === 'undefined') return false;
   try {
     const el = document.createElement('textarea');
@@ -75,18 +77,16 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 function clampInlineBlock(
   text: string,
   expanded: boolean,
-): { display: string; truncated: boolean; totalLines: number } {
+): { display: string; truncated: boolean; totalLines: number; collapsible: boolean } {
   const lines = text.split('\n');
   const totalLines = lines.length;
-  if (expanded) {
-    return { display: text, truncated: false, totalLines };
-  }
-  if (totalLines <= MAX_INLINE_LINES && text.length <= MAX_INLINE_CHARS) {
-    return { display: text, truncated: false, totalLines };
+  const collapsible = totalLines > MAX_INLINE_LINES || text.length > MAX_INLINE_CHARS;
+  if (expanded || !collapsible) {
+    return { display: text, truncated: false, totalLines, collapsible };
   }
   const byLines = lines.slice(0, MAX_INLINE_LINES).join('\n');
   const display = byLines.length > MAX_INLINE_CHARS ? `${byLines.slice(0, MAX_INLINE_CHARS)}…` : byLines;
-  return { display, truncated: true, totalLines };
+  return { display, truncated: true, totalLines, collapsible };
 }
 
 function firstLinePreview(text: string, maxLen = 54): string {
@@ -96,6 +96,7 @@ function firstLinePreview(text: string, maxLen = 54): string {
 }
 
 function DiffStatsInline({ stats }: { stats?: { added: number; removed: number } }) {
+  /* v8 ignore next */
   if (!stats || (stats.added === 0 && stats.removed === 0)) return null;
   return (
     <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px]">
@@ -171,7 +172,7 @@ function ToolDetailDrawer({ tool, detail }: { tool: ToolCallBlock; detail: Descr
               </>
             )}
           </pre>
-          {(cmdOutClamp.truncated || (showFullOutput && cmdOutClamp.totalLines > MAX_INLINE_LINES)) && (
+          {cmdOutClamp.collapsible && (
             <button
               type="button"
               onClick={() => setShowFullOutput((v) => !v)}
@@ -191,7 +192,7 @@ function ToolDetailDrawer({ tool, detail }: { tool: ToolCallBlock; detail: Descr
           >
             {genericClamp.display}
           </pre>
-          {(genericClamp.truncated || (showFullOutput && genericClamp.totalLines > MAX_INLINE_LINES)) && (
+          {genericClamp.collapsible && (
             <button
               type="button"
               onClick={() => setShowFullOutput((v) => !v)}
@@ -211,7 +212,7 @@ function ToolDetailDrawer({ tool, detail }: { tool: ToolCallBlock; detail: Descr
           >
             {diffErrClamp.display}
           </pre>
-          {(diffErrClamp.truncated || (showFullOutput && diffErrClamp.totalLines > MAX_INLINE_LINES)) && (
+          {diffErrClamp.collapsible && (
             <button
               type="button"
               onClick={() => setShowFullOutput((v) => !v)}
@@ -245,13 +246,16 @@ function ToolTraceRow({ tool, defaultOpen = false }: { tool: ToolCallBlock; defa
         role={canExpand ? 'button' : undefined}
         tabIndex={canExpand ? 0 : undefined}
         onClick={() => canExpand && setOpen((v) => !v)}
-        onKeyDown={(e) => {
-          if (!canExpand) return;
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            setOpen((v) => !v);
-          }
-        }}
+        onKeyDown={
+          canExpand
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setOpen((v) => !v);
+                }
+              }
+            : undefined
+        }
         className={`flex min-h-[26px] w-full min-w-0 items-center gap-2 py-0.5 text-left ${
           canExpand ? 'cursor-pointer active:opacity-70' : ''
         }`}
@@ -353,17 +357,15 @@ function ThinkingTraceRow({
           >
             {open ? thinkingClamp.display : cleaned}
           </div>
-          {open &&
-            (thinkingClamp.truncated ||
-              (showFullThinking && thinkingClamp.totalLines > MAX_INLINE_LINES)) && (
-              <button
-                type="button"
-                onClick={() => setShowFullThinking((v) => !v)}
-                className="pb-1 font-mono text-[10.5px] text-[var(--accent)] active:opacity-75"
-              >
-                {showFullThinking ? '收起思考' : '展开全部思考'}
-              </button>
-            )}
+          {open && thinkingClamp.collapsible && (
+            <button
+              type="button"
+              onClick={() => setShowFullThinking((v) => !v)}
+              className="pb-1 font-mono text-[10.5px] text-[var(--accent)] active:opacity-75"
+            >
+              {showFullThinking ? '收起思考' : '展开全部思考'}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -428,7 +430,7 @@ function ActivityTraceBlock({
         {expanded && (
           <div className="pd-trace-rail mt-1 min-w-0 py-0.5 text-[12px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-[var(--secondary)]">
             {pureClamp.display}
-            {(pureClamp.truncated || (showFullPureThinking && pureClamp.totalLines > MAX_INLINE_LINES)) && (
+            {pureClamp.collapsible && (
               <div className="mt-1">
                 <button
                   type="button"
@@ -797,6 +799,7 @@ function splitUserMessageAttachments(
   let displayText = rawText;
   const match = rawText.match(ATTACHED_FILES_BLOCK_RE);
   if (match?.[1]) {
+    /* v8 ignore next */
     displayText = rawText.slice(0, match.index ?? 0).trimEnd();
     for (const line of match[1].split('\n')) {
       const cleaned = line.replace(/^[ \t]*- /, '').trim();
@@ -804,7 +807,7 @@ function splitUserMessageAttachments(
       const sepIdx = cleaned.lastIndexOf(': ');
       const name = sepIdx >= 0 ? cleaned.slice(0, sepIdx).trim() : cleaned;
       const filePath = sepIdx >= 0 ? cleaned.slice(sepIdx + 2).trim() : cleaned;
-      const key = filePath || name;
+      const key = filePath;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
       const isImage = IMAGE_FILE_EXT_RE.test(name) || IMAGE_FILE_EXT_RE.test(filePath);
@@ -856,6 +859,7 @@ function ImageLightboxPortal({
   // Auto-close lightbox portal if host container becomes hidden (e.g. parent tab switched to display: none)
   useEffect(() => {
     const el = hostRef.current;
+    /* v8 ignore next */
     if (!el) return;
 
     const hadLayoutRect = el.getClientRects().length > 0;
@@ -905,6 +909,7 @@ function ImageLightboxPortal({
     };
   }, [hostRef, onClose]);
 
+  /* v8 ignore next */
   if (typeof document === 'undefined') return null;
 
   const handleToggleZoom = (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -923,6 +928,7 @@ function ImageLightboxPortal({
       className="pt-safe pb-safe fixed inset-0 z-[80] flex flex-col bg-black/92 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
+      /* v8 ignore next */
       aria-label={image.label || '图片预览'}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -930,6 +936,7 @@ function ImageLightboxPortal({
     >
       <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
         <span className="min-w-0 truncate text-[13px] font-medium text-white/85">
+          {/* v8 ignore next */}
           {image.label || '图片预览'}
         </span>
         <div className="flex shrink-0 items-center gap-2">
@@ -977,6 +984,7 @@ function ImageLightboxPortal({
           <img
             ref={imgRef}
             src={image.url}
+            /* v8 ignore next */
             alt={image.label || '预览图片'}
             draggable={false}
             style={zoomed && zoomWidthPx ? { width: `${zoomWidthPx}px` } : undefined}

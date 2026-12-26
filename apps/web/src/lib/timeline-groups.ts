@@ -66,7 +66,7 @@ export function sanitizeDisplayText(raw: string): string {
     text = text.replace(
       /(?:\r?\n)?(?:<\s*truncated\s+(\d+)\s+bytes\s*>?|truncated\s+(\d+)\s+bytes\s*>)(?:\r?\n)?/gi,
       (_m, a: string | undefined, b: string | undefined) => {
-        const bytes = a || b || '';
+        const bytes = a || b;
         return `\n…（已省略 ${bytes} 字节）…\n`;
       },
     );
@@ -76,10 +76,13 @@ export function sanitizeDisplayText(raw: string): string {
 }
 
 export function cleanRawToolName(raw: string): string {
-  const name = raw.trim().replace(/^default_api:/, '');
+  const trimmed = raw.trim();
+  const name = trimmed.replace(/^(?:default_api:|functions\.)/, '');
+  const mcpDoubleMatch = name.match(/^mcp__[a-zA-Z0-9-]+__(.+)$/);
+  if (mcpDoubleMatch?.[1]) return mcpDoubleMatch[1];
   const mcpMatch = name.match(/^mcp_[a-zA-Z0-9-]+_([a-zA-Z0-9-]+)_(.+)$/);
   if (mcpMatch?.[2]) return mcpMatch[2];
-  return name.replace(/^mcp_[^_]+_/, '') || raw.trim();
+  return name.replace(/^mcp_[^_]+_/, '') || trimmed;
 }
 
 const READ_TOOLS = new Set([
@@ -102,6 +105,7 @@ const EDIT_TOOLS = new Set([
   'multiedit',
   'apply_edits',
   'apply_patch',
+  'notebookedit',
   'replace_file_content',
   'multi_replace_file_content',
 ]);
@@ -113,6 +117,8 @@ const SHELL_TOOLS = new Set([
   'bash',
   'shell',
   'exec_command',
+  'shell_command',
+  'write_stdin',
   'run_checks',
   'command_status',
   'manage_task',
@@ -125,15 +131,30 @@ const SEARCH_TOOLS = new Set([
   'grep_search',
   'find_by_name',
   'search_web',
+  'web_search',
   'websearch',
   'webfetch',
   'read_url_content',
 ]);
 
-const PLAN_TOOLS = new Set(['update_steps', 'todowrite', 'todoread', 'ask_question']);
+const PLAN_TOOLS = new Set([
+  'update_steps',
+  'update_plan',
+  'todowrite',
+  'todoread',
+  'ask_question',
+  'askuserquestion',
+  'ask_user_question',
+  'request_user_input',
+]);
 
 const AGENT_TOOLS = new Set([
   'task',
+  'agent',
+  'spawn_agent',
+  'send_input',
+  'wait_agent',
+  'close_agent',
   'invoke_subagent',
   'define_subagent',
   'manage_subagents',
@@ -213,6 +234,61 @@ function computeCompactHunk(
   };
 }
 
+function parseApplyPatchPreview(rawPatch: string, verb: string, rawName: string): DescribedToolCall | null {
+  if (!rawPatch.includes('*** Begin Patch')) return null;
+  const files: string[] = [];
+  const hunks: ToolDiffHunk[] = [];
+  let currentFile: string | undefined;
+  let removed: string[] = [];
+  let added: string[] = [];
+  let totalAdded = 0;
+  let totalRemoved = 0;
+
+  const flush = () => {
+    if (removed.length === 0 && added.length === 0) return;
+    hunks.push({
+      file: currentFile,
+      removed: removed.slice(0, MAX_DIFF_LINES_PER_SIDE),
+      added: added.slice(0, MAX_DIFF_LINES_PER_SIDE),
+      truncated: removed.length > MAX_DIFF_LINES_PER_SIDE || added.length > MAX_DIFF_LINES_PER_SIDE,
+    });
+    removed = [];
+    added = [];
+  };
+
+  for (const line of rawPatch.replace(/\r\n/g, '\n').split('\n')) {
+    const fileMatch = line.match(/^\*\*\* (?:Update|Add|Delete) File:\s*(.+)$/);
+    if (fileMatch?.[1]) {
+      flush();
+      const label = shortBasename(fileMatch[1]);
+      currentFile = label || undefined;
+      if (label && !files.includes(label)) files.push(label);
+      continue;
+    }
+    if (line.startsWith('@@')) {
+      flush();
+      continue;
+    }
+    if (line.startsWith('+') && !line.startsWith('+++')) {
+      added.push(line.slice(1));
+      totalAdded += 1;
+    } else if (line.startsWith('-') && !line.startsWith('---')) {
+      removed.push(line.slice(1));
+      totalRemoved += 1;
+    }
+  }
+  flush();
+
+  const target = files.length > 1 ? `${files[0]} 等 ${files.length} 个文件` : files[0] || rawName;
+  return {
+    verb,
+    rawName,
+    target,
+    diffStats: totalAdded > 0 || totalRemoved > 0 ? { added: totalAdded, removed: totalRemoved } : undefined,
+    diffHunks: hunks.length > 0 ? hunks.slice(0, 6) : undefined,
+  };
+}
+
 /**
  * Parse tool call metadata into a Moshi-style human-readable verb, compact
  * target label, and optional mini-diff or shell command preview.
@@ -228,6 +304,14 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
 
   try {
     const obj = JSON.parse(trimmed) as Record<string, unknown>;
+
+    // 0. Codex apply_patch wrapped in JSON
+    const patchText =
+      typeof obj.patch === 'string' ? obj.patch : typeof obj.input === 'string' ? obj.input : '';
+    if (patchText) {
+      const preview = parseApplyPatchPreview(patchText, verb, rawName);
+      if (preview) return preview;
+    }
 
     // 1. Multi-file batched edits (e.g. agy-fast apply_edits)
     if (Array.isArray(obj.edits) && obj.edits.length > 0) {
@@ -271,12 +355,13 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
       }
     }
 
-    // 2. Single-file edit (edit_file / Edit / MultiEdit / replace_file_content)
+    // 2. Single-file edit (edit_file / Edit / MultiEdit / NotebookEdit / replace_file_content)
     const rawPath =
       (typeof obj.Path === 'string' && obj.Path) ||
       (typeof obj.path === 'string' && obj.path) ||
       (typeof obj.file_path === 'string' && obj.file_path) ||
       (typeof obj.filePath === 'string' && obj.filePath) ||
+      (typeof obj.notebook_path === 'string' && obj.notebook_path) ||
       (typeof obj.TargetFile === 'string' && obj.TargetFile) ||
       '';
     const base = rawPath ? shortBasename(rawPath) : '';
@@ -353,13 +438,15 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
       };
     }
 
-    // 3. File creation / write_file / Write
+    // 3. File creation / write_file / Write / NotebookEdit
     const writeContent =
       typeof obj.Content === 'string'
         ? obj.Content
         : typeof obj.content === 'string'
           ? obj.content
-          : undefined;
+          : typeof obj.new_source === 'string'
+            ? obj.new_source
+            : undefined;
     if (writeContent !== undefined && base) {
       const c = computeCompactHunk('', writeContent, base);
       return {
@@ -482,13 +569,35 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
       };
     }
 
-    // 7. Plan / steps / subagent role
-    if (Array.isArray(obj.steps) && obj.steps.length > 0) {
-      const stepsArr = obj.steps as Array<Record<string, unknown>>;
+    // 7. Plan / steps / todos / questions / subagent role
+    const planList = Array.isArray(obj.steps)
+      ? obj.steps
+      : Array.isArray(obj.plan)
+        ? obj.plan
+        : Array.isArray(obj.todos)
+          ? obj.todos
+          : undefined;
+    if (planList && planList.length > 0) {
+      const stepsArr = planList as Array<Record<string, unknown>>;
       const active = stepsArr.find((s) => s.status === 'in_progress') ?? stepsArr[stepsArr.length - 1];
-      const title = active && typeof active.title === 'string' ? active.title : '';
+      const title =
+        active && typeof active.title === 'string'
+          ? active.title
+          : active && typeof active.step === 'string'
+            ? active.step
+            : active && typeof active.content === 'string'
+              ? active.content
+              : '';
       if (title) {
         return { verb, rawName, target: clampInline(title, 46) };
+      }
+    }
+
+    if (Array.isArray(obj.questions) && obj.questions.length > 0) {
+      const firstQ = obj.questions[0] as Record<string, unknown> | undefined;
+      const qTitle = firstQ && typeof firstQ.question === 'string' ? firstQ.question : '';
+      if (qTitle.trim()) {
+        return { verb, rawName, target: clampInline(qTitle, 46) };
       }
     }
 
@@ -496,6 +605,9 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
       (typeof obj.Role === 'string' && obj.Role) ||
       (typeof obj.description === 'string' && obj.description) ||
       (typeof obj.toolSummary === 'string' && obj.toolSummary) ||
+      (typeof obj.task_name === 'string' && obj.task_name) ||
+      (typeof obj.message === 'string' && obj.message) ||
+      (typeof obj.chars === 'string' && obj.chars) ||
       '';
     if (fallbackLabel.trim()) {
       return {
@@ -517,7 +629,9 @@ export function describeToolCall(tool: ToolCallBlock): DescribedToolCall {
       cleanParams: compactPairs.join('\n') || undefined,
     };
   } catch {
-    // Plain text input (e.g. apply_patch or raw shell line)
+    const patchPreview = parseApplyPatchPreview(trimmed, verb, rawName);
+    if (patchPreview) return patchPreview;
+    // Plain text input (e.g. raw shell line)
     return {
       verb,
       rawName,

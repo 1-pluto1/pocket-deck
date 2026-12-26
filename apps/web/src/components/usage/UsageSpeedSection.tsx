@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
-import { X } from 'lucide-react';
 import type { DailyTpsPoint, UsageMachineFeed } from '@pocket-deck/shared';
+import { X } from 'lucide-react';
+import { useMemo } from 'react';
 import {
+  type FilteredSpeedHeadline,
   fmtInt,
   fmtMs,
   fmtTps,
@@ -11,7 +12,6 @@ import {
   machineDisplayLabel,
   resolveSpeedHeadlineForScope,
   speedTierLabel,
-  type FilteredSpeedHeadline,
   type UsageRange,
 } from '../../lib/usage-analytics';
 import { TpsTrendChart } from './UsageCharts';
@@ -49,7 +49,7 @@ export interface UsageSpeedSectionProps {
   onClearAllFilters: () => void;
   tpsSeries: DailyTpsPoint[];
   onHoverDate: (date: string | null) => void;
-  onSelectDate: (date: string | null, toggle?: boolean) => void;
+  onSelectDate: (date: string, toggle?: boolean) => void;
 }
 
 export function UsageSpeedSection({
@@ -223,7 +223,6 @@ export function UsageSpeedSection({
           activeDate={activeChartDate}
           onHoverDate={onHoverDate}
           onSelectDate={onSelectDate}
-          onTogglePinDate={(d) => onSelectDate(d, true)}
         />
       </div>
     </section>

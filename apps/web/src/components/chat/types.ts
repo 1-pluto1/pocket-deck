@@ -1,4 +1,6 @@
 import type { AgentEngine, AgentMode, AttachmentRef } from '@pocket-deck/shared';
+import type { TimelineItem } from '../../lib/chat-reducer';
+import { getModelPresetsForEngine } from '../../lib/slash-commands';
 
 export type QueuedHerdrMessageStatus = 'sending' | 'queued' | 'failed';
 
@@ -9,6 +11,7 @@ export interface QueuedHerdrMessage {
   attachments?: AttachmentRef[];
   createdAt: number;
   baseUserSeq: number;
+  nativeSessionId?: string;
   status: QueuedHerdrMessageStatus;
   error?: string;
 }
@@ -89,4 +92,38 @@ export function getQuickModelSlugs(engine: AgentEngine): string[] {
     return ['glm-5', 'deepseek-v4-pro'];
   }
   return [];
+}
+
+const MODEL_ANSI_RE = /\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])/g;
+const SCREEN_MODEL_LINE_RE = /^\s*(?:[│┃║]\s*)?model\s*:\s*([A-Za-z0-9._:/-]{2,64})(?=\s|$|[│┃║])/im;
+
+export function formatModelLabel(modelId: string, engine?: string): string {
+  const clean = modelId.trim();
+  const match = getModelPresetsForEngine(engine).find((p) => p.id.toLowerCase() === clean.toLowerCase());
+  if (!match) return clean;
+  return match.tier ? `${match.label} (${match.tier})` : match.label;
+}
+
+export function detectModelFromTranscriptOrScreen(
+  items: TimelineItem[],
+  screenText?: string,
+  engine?: string,
+): StoredModelSelection | undefined {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i];
+    if (!item || item.kind !== 'turn') continue;
+    const rawModel = (item.usage?.model ?? item.model ?? '').trim();
+    if (rawModel) {
+      return { id: rawModel, label: formatModelLabel(rawModel, engine) };
+    }
+  }
+  if (screenText) {
+    const cleaned = screenText.replace(MODEL_ANSI_RE, '').replace(/\r/g, '');
+    const match = cleaned.match(SCREEN_MODEL_LINE_RE);
+    if (match?.[1]) {
+      const rawModel = match[1].trim();
+      return { id: rawModel, label: formatModelLabel(rawModel, engine) };
+    }
+  }
+  return undefined;
 }

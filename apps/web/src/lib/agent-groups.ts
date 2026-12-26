@@ -212,7 +212,7 @@ function extractProjectName(cwd: string): string {
   const clean = cwd.replace(/\/+$/, '');
   if (!clean) return 'workspace';
   const parts = clean.split('/').filter(Boolean);
-  return parts[parts.length - 1] || clean;
+  return parts[parts.length - 1]!;
 }
 
 function shortenHomePath(cwd: string): string {
@@ -257,7 +257,7 @@ export function groupHerdrAgentsByProject(
     const first = items[0]!;
     buckets.push({
       projectKey,
-      label: extractProjectName(first.cwd) || first.workspaceLabel || projectKey,
+      label: extractProjectName(first.cwd),
       shortPath: shortenHomePath(first.cwd),
       hasBlocked: items.some((a) => a.agentStatus === 'blocked'),
       hasWorking: items.some((a) => a.agentStatus === 'working'),

@@ -1,5 +1,5 @@
-import { useState } from 'react';
 import type { RecentSpeedSample } from '@pocket-deck/shared';
+import { useState } from 'react';
 import {
   classifySpeedTier,
   fmtInt,

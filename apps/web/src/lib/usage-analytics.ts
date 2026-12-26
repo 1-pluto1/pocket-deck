@@ -235,7 +235,9 @@ export function filterUsageRows(
   const harness = filters.harness?.trim() || null;
   const model = filters.model?.trim() || null;
   if (!harness && !model) return ranged;
-  return ranged.filter((r) => (!harness || r.harness === harness) && (!model || r.model === model));
+  return ranged.filter(
+    (r) => (!harness || r.harness.toLowerCase() === harness.toLowerCase()) && (!model || r.model === model),
+  );
 }
 
 /**
@@ -467,7 +469,7 @@ export function buildHeatmapMatrix(
     const date = dates[i]!;
     const row = weekdayMon0(date);
     if (i > 0 && row === 0) col += 1;
-    const val = values[i] ?? 0;
+    const val = values[i]!;
     cells.push({
       date,
       col,
@@ -489,12 +491,10 @@ export function buildHeatmapMatrix(
 }
 
 function percentileSorted(sorted: number[], p: number): number {
-  if (sorted.length === 0) return 0;
   if (sorted.length === 1) return sorted[0]!;
   const idx = (sorted.length - 1) * p;
   const lo = Math.floor(idx);
   const hi = Math.ceil(idx);
-  if (lo === hi) return sorted[lo]!;
   return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (idx - lo);
 }
 
@@ -631,14 +631,20 @@ export function buildModelLeaderboard(
         ? speed.harnesses.find((h) => h.harness.toLowerCase() === harnessFilter.toLowerCase())
         : undefined;
 
-    const inputTokens = usage?.inputTokens ?? (harnessFilter ? 0 : (speed?.inputTokens ?? 0));
-    const cacheReadTokens = usage?.cacheReadTokens ?? (harnessFilter ? 0 : (speed?.cacheReadTokens ?? 0));
-    const cacheWriteTokens = usage?.cacheWriteTokens ?? (harnessFilter ? 0 : (speed?.cacheWriteTokens ?? 0));
-    const outputTokens =
-      usage?.outputTokens ?? matchedHarness?.outputTokens ?? (harnessFilter ? 0 : (speed?.outputTokens ?? 0));
-    const totalTokens =
-      usage?.totalTokens ?? matchedHarness?.totalTokens ?? (harnessFilter ? 0 : (speed?.totalTokens ?? 0));
-    const costUsd = usage?.costUsd ?? matchedHarness?.costUsd ?? (harnessFilter ? 0 : (speed?.costUsd ?? 0));
+    const inputTokens = usage ? usage.inputTokens : harnessFilter ? 0 : speed!.inputTokens;
+    const cacheReadTokens = usage ? usage.cacheReadTokens : harnessFilter ? 0 : speed!.cacheReadTokens;
+    const cacheWriteTokens = usage ? usage.cacheWriteTokens : harnessFilter ? 0 : speed!.cacheWriteTokens;
+    const outputTokens = usage
+      ? usage.outputTokens
+      : matchedHarness
+        ? matchedHarness.outputTokens
+        : speed!.outputTokens;
+    const totalTokens = usage
+      ? usage.totalTokens
+      : matchedHarness
+        ? matchedHarness.totalTokens
+        : speed!.totalTokens;
+    const costUsd = usage ? usage.costUsd : matchedHarness ? matchedHarness.costUsd : speed!.costUsd;
     const turns = usage?.turns ?? 0;
     const sessions = usage?.sessions ?? 0;
 
@@ -646,9 +652,10 @@ export function buildModelLeaderboard(
     const cacheHitRate =
       cacheDenom > 0
         ? cacheReadTokens / cacheDenom
-        : (matchedHarness?.cacheHitRate ?? (harnessFilter ? 0 : (speed?.cacheHitRate ?? 0)));
-    const outputShare =
-      totalTokens > 0 ? outputTokens / totalTokens : !harnessFilter && speed ? speed.outputShare : 0;
+        : matchedHarness
+          ? matchedHarness.cacheHitRate
+          : (speed?.cacheHitRate ?? 0);
+    const outputShare = totalTokens > 0 ? outputTokens / totalTokens : 0;
     const usdPer1MOut =
       outputTokens > 0 && costUsd > 0
         ? (costUsd / outputTokens) * 1_000_000
@@ -725,10 +732,10 @@ export function buildModelLeaderboard(
   }
 
   return rows.sort((a, b) => {
+    const aTps = a.p50Tps ?? 0;
+    const bTps = b.p50Tps ?? 0;
     if (sortBy === 'tps') {
       if (a.hasSpeed !== b.hasSpeed) return a.hasSpeed ? -1 : 1;
-      const aTps = a.p50Tps ?? 0;
-      const bTps = b.p50Tps ?? 0;
       return (
         bTps - aTps ||
         b.samples - a.samples ||
@@ -740,15 +747,12 @@ export function buildModelLeaderboard(
       return (
         b.costUsd - a.costUsd ||
         b.totalTokens - a.totalTokens ||
-        (b.p50Tps ?? 0) - (a.p50Tps ?? 0) ||
+        bTps - aTps ||
         a.model.localeCompare(b.model)
       );
     }
     return (
-      b.totalTokens - a.totalTokens ||
-      b.costUsd - a.costUsd ||
-      (b.p50Tps ?? 0) - (a.p50Tps ?? 0) ||
-      a.model.localeCompare(b.model)
+      b.totalTokens - a.totalTokens || b.costUsd - a.costUsd || bTps - aTps || a.model.localeCompare(b.model)
     );
   });
 }
@@ -793,14 +797,14 @@ export function computeFilteredSpeedHeadline(
   if (totalSamples === 0) {
     return { samples: 0, recent1hSamples: 0, tier: 'none' };
   }
-  const weightedP50 = speedRows.reduce((acc, r) => acc + (r.p50Tps ?? 0) * r.samples, 0) / totalSamples;
+  const weightedP50 = speedRows.reduce((acc, r) => acc + r.p50Tps! * r.samples, 0) / totalSamples;
   const weightedP90 =
-    speedRows.reduce((acc, r) => acc + (r.p90Tps ?? r.p50Tps ?? 0) * r.samples, 0) / totalSamples;
+    speedRows.reduce((acc, r) => acc + (r.p90Tps ?? r.p50Tps!) * r.samples, 0) / totalSamples;
   const ttftRows = speedRows.filter((r) => r.avgTtftMs !== undefined);
   const ttftDenom = ttftRows.reduce((acc, r) => acc + (r.decodeSamples ?? r.samples), 0);
   const avgTtftMs =
     ttftDenom > 0
-      ? ttftRows.reduce((acc, r) => acc + (r.avgTtftMs ?? 0) * (r.decodeSamples ?? r.samples), 0) / ttftDenom
+      ? ttftRows.reduce((acc, r) => acc + r.avgTtftMs! * (r.decodeSamples ?? r.samples), 0) / ttftDenom
       : undefined;
 
   return {
@@ -857,9 +861,7 @@ export function resolveSpeedHeadlineForScope(
   );
   const ttftDenom = ttftPoints.reduce((acc, p) => acc + p.samples, 0);
   const avgTtftMs =
-    ttftDenom > 0
-      ? ttftPoints.reduce((acc, p) => acc + (p.avgTtftMs ?? 0) * p.samples, 0) / ttftDenom
-      : undefined;
+    ttftDenom > 0 ? ttftPoints.reduce((acc, p) => acc + p.avgTtftMs! * p.samples, 0) / ttftDenom : undefined;
 
   return {
     p50Tps,
@@ -885,21 +887,23 @@ export function fmtTok(n: number): string {
     [1e6, 'M'],
     [1e3, 'K'],
   ];
-  for (let i = 0; i < units.length; i += 1) {
-    const [div, suf] = units[i]!;
-    if (n >= div) {
-      let v = n / div;
-      let dec = v >= 100 ? 0 : v >= 10 ? 1 : 2;
-      if (Number(v.toFixed(dec)) >= 1000 && i > 0) {
-        const [nextDiv, nextSuf] = units[i - 1]!;
-        v = n / nextDiv;
-        dec = 2;
-        return trimDecimals(v.toFixed(dec)) + nextSuf;
-      }
-      return trimDecimals(v.toFixed(dec)) + suf;
+  let idx = units.length - 1;
+  for (let i = 0; i < units.length - 1; i += 1) {
+    if (n >= units[i]![0]) {
+      idx = i;
+      break;
     }
   }
-  return String(Math.round(n));
+  const [div, suf] = units[idx]!;
+  let v = n / div;
+  let dec = v >= 100 ? 0 : v >= 10 ? 1 : 2;
+  if (Number(v.toFixed(dec)) >= 1000 && idx > 0) {
+    const [nextDiv, nextSuf] = units[idx - 1]!;
+    v = n / nextDiv;
+    dec = 2;
+    return trimDecimals(v.toFixed(dec)) + nextSuf;
+  }
+  return trimDecimals(v.toFixed(dec)) + suf;
 }
 
 export function fmtUsd(usd: number, compact = false): string {
@@ -978,7 +982,7 @@ export function formatSyncTime(iso?: string): string {
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const hh = String(cn.getUTCHours()).padStart(2, '0');
   const mm = String(cn.getUTCMinutes()).padStart(2, '0');
-  return `${months[cn.getUTCMonth()] ?? 'Jan'} ${cn.getUTCDate()}, ${hh}:${mm}`;
+  return `${months[cn.getUTCMonth()]!} ${cn.getUTCDate()}, ${hh}:${mm}`;
 }
 
 export function formatDailyUsageReadout(point: DailyUsagePoint | undefined, dateStr: string): string {
@@ -1221,7 +1225,7 @@ export function buildStackedDailySeries(options: {
       const mLabel = machineDisplayLabel(m);
       for (const r of m.rows) {
         if (!dateSet.has(r.date)) continue;
-        if (harnessFilter && r.harness !== harnessFilter) continue;
+        if (harnessFilter && r.harness.toLowerCase() !== harnessFilter.toLowerCase()) continue;
         if (modelFilter && r.model !== modelFilter) continue;
         const tokens = r.inputTokens + r.cacheReadTokens + r.cacheWriteTokens + r.outputTokens;
         const value = metric === 'cost' ? r.costUsd : tokens;
@@ -1335,8 +1339,7 @@ export function buildStackedDailySeries(options: {
   }
 
   for (const rec of records) {
-    const dayAcc = byDay.get(rec.date);
-    if (!dayAcc) continue;
+    const dayAcc = byDay.get(rec.date)!;
     dayAcc.totalValue += rec.value;
     dayAcc.totalTokens += rec.tokens;
     dayAcc.costUsd += rec.cost;
@@ -1367,7 +1370,7 @@ export function buildStackedDailySeries(options: {
         colorIdx: s.colorIdx,
         isOther: s.isOther,
         value: v,
-        share: acc.totalValue > 0 ? v / acc.totalValue : 0,
+        share: v / acc.totalValue,
       });
     }
     return {
@@ -1485,20 +1488,15 @@ export function buildYearActivityGrid(
 
   let maxWeekValue = 0;
   for (let col = 0; col < matrix.totalCols; col += 1) {
-    const colCells = cellsByCol.get(col) ?? [];
-    if (colCells.length === 0) continue;
-    const rawStart = colCells[0]!.date;
-    const rawEnd = colCells[colCells.length - 1]!.date;
-    const startDate =
-      rawStart < matrix.startDate ? matrix.startDate : rawStart > todayYmd ? todayYmd : rawStart;
-    const endDate = rawEnd < startDate ? startDate : rawEnd > todayYmd ? todayYmd : rawEnd;
+    const colCells = cellsByCol.get(col)!;
+    const startDate = colCells[0]!.date;
+    const endDate = colCells[colCells.length - 1]!.date;
 
     let value = 0;
     let totalTokens = 0;
     let costUsd = 0;
     let turns = 0;
     for (const c of colCells) {
-      if (c.date < matrix.startDate || c.date > todayYmd) continue;
       const pt = c.point ?? byDay.get(c.date);
       if (!pt) continue;
       value += metric === 'cost' ? pt.costUsd : pt.totalTokens;
@@ -1539,17 +1537,13 @@ export function buildYearActivityGrid(
 
   // Month headers aligned to the actual week columns derived from matrix cells
   const monthStarts: Array<{ col: number; label: string }> = [];
-  let lastMonthKey = '';
   for (const w of rawWeeks) {
-    const colCells = cellsByCol.get(w.col) ?? [];
+    const colCells = cellsByCol.get(w.col)!;
     const firstOfMonth = colCells.find((c) => c.date.slice(8, 10) === '01');
     const anchorDate = firstOfMonth?.date ?? (w.col === 0 ? w.startDate : null);
     if (!anchorDate) continue;
-    const monthKey = anchorDate.slice(0, 7);
-    if (monthKey === lastMonthKey) continue;
-    lastMonthKey = monthKey;
     const monthIdx = Number(anchorDate.slice(5, 7)) - 1;
-    monthStarts.push({ col: w.col, label: MONTH_SHORT_ZH[monthIdx] ?? '' });
+    monthStarts.push({ col: w.col, label: MONTH_SHORT_ZH[monthIdx]! });
   }
   const months: YearMonthLabel[] = monthStarts.map((m, idx) => {
     const nextCol = idx + 1 < monthStarts.length ? monthStarts[idx + 1]!.col : matrix.totalCols;

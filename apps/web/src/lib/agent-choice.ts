@@ -45,12 +45,12 @@ const RADIO_INACTIVE_RE = /^\s*([○◯◦])\s+(.+)$/;
 const NUMBERED_OPTION_RE = new RegExp(
   `^\\s*([${CURSOR_CHARS}>•*])?\\s*(?:\\[([ xX✓✔])\\]\\s*)?(\\d{1,2})[.)]\\s+(.+)$`,
 );
-const CHECKBOX_OPTION_RE = new RegExp(`^\\s*([${CURSOR_CHARS}>])?\\s*\\[([ xX✓✔])\\]\\s+(.+)$`);
+const CHECKBOX_OPTION_RE = new RegExp(`^\\s*([${CURSOR_CHARS}>])?\\s*(?:\\[([ xX✓✔])\\]|([☐☑☒]))\\s+(.+)$`);
 const YN_PROMPT_RE =
   /^(.+?)\s*(?:\[(y\/n|Y\/n|y\/N|y\/n\/a|Y\/n\/a)\]|\((y\/n|Y\/n|y\/N|yes\/no|y\/n\/a)\))\s*[?:：]?\s*$/i;
 
 const FOOTER_HINT_RE =
-  /(?:esc\s+to\s+(?:cancel|deny|abort|exit)|enter\s+to\s+(?:confirm|select|submit)|confirm\s+or\s+esc|↑\s*\/\s*↓|up\/down|arrow\s+keys|tab\s+to\s+|space\s+to\s+(?:toggle|select)|ctrl\+c\s+to|press\s+enter|use\s+arrows|navigate\s*·|to\s+navigate)/i;
+  /(?:esc\s+to\s+(?:cancel|deny|abort|exit|go\s+back)|enter\s+to\s+(?:confirm|select|submit)|confirm\s+or\s+esc|↑\s*\/\s*↓|up\/down|arrow\s+keys|tab\s+to\s+|space\s+to\s+(?:toggle|select)|ctrl\+c\s+to|press\s+enter|use\s+arrows|navigate\s*·|to\s+navigate)/i;
 
 const OTHER_OPTION_RE =
   /^(?:other\b|type\s+(?:something|here|your|a\s+custom)|custom\b|enter\s+custom|自定义|其他(?:输入|选项)?)/i;
@@ -189,7 +189,7 @@ function extractTitleAndContext(
 ): { title: string; contextLines: string[] } {
   const above: string[] = [];
   for (let i = firstOptionLineIdx - 1; i >= 0 && above.length < 10; i -= 1) {
-    const line = lines[i] ?? '';
+    const line = lines[i]!;
     const trimmed = line.trim();
     if (isDecorativeLine(trimmed)) {
       if (above.length > 0) break;
@@ -323,7 +323,7 @@ export function parseTerminalChoicePrompt(screenText: string): AgentChoicePrompt
         const nextOptLine = bestNumbered[idx + 1]?.lineIdx ?? Math.min(lines.length, hit.lineIdx + 2);
         const descParts: string[] = [];
         for (let li = hit.lineIdx + 1; li < nextOptLine; li += 1) {
-          const dLine = (lines[li] ?? '').trim();
+          const dLine = lines[li]!.trim();
           if (!dLine || isDecorativeLine(dLine) || isFooterHintLine(dLine)) continue;
           descParts.push(dLine);
         }
@@ -375,11 +375,12 @@ export function parseTerminalChoicePrompt(screenText: string): AgentChoicePrompt
     if (isFooterHintLine(line)) continue;
     const m = line.match(CHECKBOX_OPTION_RE);
     if (!m) continue;
+    const marker = m[2] ?? m[3]!;
     checkboxHits.push({
       lineIdx: i,
       cursor: Boolean(m[1]),
-      checked: m[2] !== ' ',
-      text: m[3]!.trim(),
+      checked: marker !== ' ' && marker !== '☐',
+      text: m[4]!.trim(),
     });
   }
 
@@ -469,12 +470,12 @@ export function parseTerminalChoicePrompt(screenText: string): AgentChoicePrompt
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 36); i -= 1) {
     const trimmed = lines[i]!.trim();
     if (isFooterHintLine(trimmed) || isLikelyStatusBarLine(trimmed)) continue;
-    if (STRICT_CURSOR_RE.test(trimmed)) {
+    const m = trimmed.match(STRICT_CURSOR_RE);
+    if (m) {
       // Skip bare markdown blockquotes or shell prompt prefixes like "> Try asking..."
-      const m = trimmed.match(STRICT_CURSOR_RE);
-      const body = m?.[2]?.trim() ?? '';
-      if (!body || body.length > 120) continue;
-      if (m?.[1] === '>' && /^(?:try\s+|ask\s+|type\s+a\s+message|enter\s+a\s+prompt)/i.test(body)) {
+      const body = m[2]!.trim();
+      if (body.length > 120) continue;
+      if (m[1] === '>' && /^(?:try\s+|ask\s+|type\s+a\s+message|enter\s+a\s+prompt)/i.test(body)) {
         continue;
       }
       cursorLineIdx = i;
@@ -485,12 +486,11 @@ export function parseTerminalChoicePrompt(screenText: string): AgentChoicePrompt
   if (cursorLineIdx >= 0) {
     const cursorLine = lines[cursorLineIdx]!;
     const cursorTrim = cursorLine.trim();
-    const cursorMatch = cursorTrim.match(STRICT_CURSOR_RE);
-    const cursorLabel = cursorMatch?.[2]?.trim() ?? '';
+    const cursorLabel = cursorTrim.match(STRICT_CURSOR_RE)![2]!.trim();
     const cursorIndent = cursorLine.length - cursorLine.trimStart().length;
     const textCol = cursorLine.indexOf(cursorLabel);
 
-    if (cursorLabel && cursorLabel.length <= 120) {
+    {
       const menuRows: Array<{ lineIdx: number; cursor: boolean; text: string; description?: string }> = [
         { lineIdx: cursorLineIdx, cursor: true, text: cursorLabel },
       ];
@@ -599,7 +599,7 @@ export function parseTerminalChoicePrompt(screenText: string): AgentChoicePrompt
     if (!line || isDecorativeLine(line) || isFooterHintLine(line)) continue;
     const m = line.match(YN_PROMPT_RE);
     if (m?.[1] && (m[2] || m[3])) {
-      const hint = m[2] || m[3] || '';
+      const hint = (m[2] ?? m[3])!;
       const hasAlways = /\/a$/i.test(hint);
       const defaultYes = hint.startsWith('Y');
       const defaultNo = hint.endsWith('N');
@@ -659,13 +659,11 @@ export function parseTerminalChoicePrompt(screenText: string): AgentChoicePrompt
 
 function findPendingQuestionTool(items: TimelineItem[]): ToolCallBlock | null {
   for (let i = items.length - 1; i >= 0; i -= 1) {
-    const item = items[i];
-    if (!item) continue;
+    const item = items[i]!;
     if (item.kind === 'user') break;
     if (item.kind !== 'turn') continue;
     for (let j = item.steps.length - 1; j >= 0; j -= 1) {
-      const step = item.steps[j];
-      if (!step) continue;
+      const step = item.steps[j]!;
       // If assistant already produced prose after a tool, don't treat an earlier question tool as pending
       if (step.kind === 'text' && step.text.trim()) break;
       if (step.kind !== 'tool') continue;

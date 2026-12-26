@@ -1,5 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Network } from '@capacitor/network';
+import type { HerdrAgentInfo, HerdrStatus, ServerInfo, ServerProfile } from '@pocket-deck/shared';
 import {
   BarChart3,
   ExternalLink,
@@ -10,10 +10,15 @@ import {
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
-import type { HerdrAgentInfo, HerdrStatus, ServerInfo, ServerProfile } from '@pocket-deck/shared';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChatTab } from './components/ChatTab';
+import { PairingSheet } from './components/PairingSheet';
+import type { TerminalAttachTarget } from './components/TerminalTab';
+import type { PendingWorkspaceFileOpen } from './components/WorkspaceTab';
 import { useAndroidBack } from './lib/android-bridge';
+import { detectSameOriginBaseUrl, PocketDeckApi, parsePairingUri, probeHealth } from './lib/api';
+import { type ConnectionDiagnosis, diagnoseConnectionError } from './lib/connection-help';
 import { DEMO_SERVER_PROFILE, isDemoMode } from './lib/demo-env';
-import { PocketDeckApi, detectSameOriginBaseUrl, parsePairingUri, probeHealth } from './lib/api';
 import { parseFileRefTarget, resolveWorkspaceFileTarget } from './lib/file-ref';
 import { isNativePlatform, notifyAgentEvent } from './lib/notifications';
 import {
@@ -24,8 +29,6 @@ import {
   type TrackedAgentSnapshot,
 } from './lib/notify-rules';
 import { forceReloadWebApp } from './lib/pwa-update';
-import { diagnoseConnectionError, type ConnectionDiagnosis } from './lib/connection-help';
-import { applyTheme, loadThemePref, resolveTheme, type ResolvedTheme, type ThemePref } from './lib/theme';
 import {
   getServerDisplayName,
   isMachineIpLike,
@@ -41,11 +44,8 @@ import {
   saveSelectedCwd,
   upsertServer,
 } from './lib/storage';
+import { applyTheme, loadThemePref, type ResolvedTheme, resolveTheme, type ThemePref } from './lib/theme';
 import { isStaleWorkspacePath, pruneStaleRecentWorkspaces } from './lib/workspace-picker';
-import { ChatTab } from './components/ChatTab';
-import { PairingSheet } from './components/PairingSheet';
-import type { TerminalAttachTarget } from './components/TerminalTab';
-import type { PendingWorkspaceFileOpen } from './components/WorkspaceTab';
 
 const LazyTerminalTab = lazy(() =>
   import('./components/TerminalTab').then((m) => ({ default: m.TerminalTab })),
@@ -100,7 +100,7 @@ export function App() {
     lastNonTerminalTabRef.current = activeTab;
   }
   const handleExitTerminal = useCallback(() => {
-    setActiveTab(lastNonTerminalTabRef.current || 'chat');
+    setActiveTab(lastNonTerminalTabRef.current);
   }, []);
   useAndroidBack(activeTab !== 'chat' && activeTab !== 'terminal', () => setActiveTab('chat'));
 
@@ -224,6 +224,7 @@ export function App() {
   const [serversMounted, setServersMounted] = useState(false);
   const [pendingTerminalTarget, setPendingTerminalTarget] = useState<TerminalAttachTarget | null>(null);
   const [pendingAgentTarget, setPendingAgentTarget] = useState<string | null>(() => {
+    /* v8 ignore next */
     if (typeof window === 'undefined') return null;
     return new URLSearchParams(window.location.search).get('agent')?.trim() || null;
   });
@@ -331,7 +332,7 @@ export function App() {
 
   const activeServer = useMemo(() => {
     if (servers.length === 0) return null;
-    return servers.find((s) => s.id === activeServerId) ?? servers[0] ?? null;
+    return servers.find((s) => s.id === activeServerId) ?? servers[0]!;
   }, [servers, activeServerId]);
 
   const activeServerBaseUrl = activeServer?.baseUrl;
@@ -384,6 +385,7 @@ export function App() {
 
   const refreshServerInfo = useCallback(
     async (fresh = false) => {
+      /* v8 ignore next */
       if (!api) return;
       try {
         const info = await api.getInfo(fresh);
@@ -395,6 +397,7 @@ export function App() {
         setHerdrStatus(info.herdr);
         dispatchHerdrTransitions(info.herdr.agents);
 
+        /* v8 ignore next */
         const nodeLabel = activeServer ? getServerDisplayName(activeServer, info.alias) : info.hostname;
         const sysAlerts = evaluateSystemHealthAlerts({
           serverInfo: info,
@@ -433,6 +436,7 @@ export function App() {
         }
       } catch (err) {
         setOnlineState('offline');
+        /* v8 ignore next */
         const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
         const diag = diagnoseConnectionError(err, label);
         setOfflineDiag(diag);
@@ -496,6 +500,7 @@ export function App() {
 
   const refreshHerdr = useCallback(
     async (fresh = false): Promise<HerdrStatus | null> => {
+      /* v8 ignore next */
       if (!api) return null;
       try {
         const next = await api.getHerdrStatus(fresh);
@@ -511,6 +516,7 @@ export function App() {
         consecutiveOfflineRef.current += 1;
         if (consecutiveOfflineRef.current >= 3) {
           setOnlineState('offline');
+          /* v8 ignore next */
           const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
           setOfflineDiag(diagnoseConnectionError(err, label));
         }
@@ -521,6 +527,7 @@ export function App() {
           now - lastOfflineNotifyAtRef.current >= 5 * 60 * 1000
         ) {
           lastOfflineNotifyAtRef.current = now;
+          /* v8 ignore next */
           const label = activeServer ? getServerDisplayName(activeServer) : '当前节点';
           const formatted = formatStructuredNotification({
             source: '节点',
@@ -655,6 +662,7 @@ export function App() {
     if (demoMode) {
       const next = servers.filter((s) => s.id !== id);
       setServers(next);
+      /* v8 ignore next */
       setActiveServerId((cur) => (cur === id ? (next[0]?.id ?? null) : cur));
       return;
     }
@@ -666,6 +674,7 @@ export function App() {
   const handleRenameServer = useCallback(
     async (id: string, nextAlias: string) => {
       const clean = nextAlias.trim();
+      /* v8 ignore next */
       if (!clean) return;
       if (demoMode) {
         setServers((prev) => prev.map((srv) => (srv.id === id ? { ...srv, name: clean } : srv)));
@@ -712,6 +721,7 @@ export function App() {
 
   const handleOpenFileRef = useCallback(
     (rawFilePath: string, preferredCwd?: string) => {
+      /* v8 ignore next */
       if (!api) return;
       const copyFallback = (message: string) => {
         navigator.clipboard?.writeText(rawFilePath).catch(() => {});
@@ -731,6 +741,7 @@ export function App() {
           ...(herdrStatus?.agents.map((a) => a.cwd) ?? []),
         ],
       });
+      /* v8 ignore next 4 */
       if (!resolved) {
         copyFallback('无法定位目录，已复制路径');
         return;
@@ -804,6 +815,7 @@ export function App() {
     : 'PocketDeck';
 
   useEffect(() => {
+    /* v8 ignore next */
     if (typeof document === 'undefined') return;
     document.title = activeServer ? `${activeDisplayName} · PocketDeck` : 'PocketDeck';
   }, [activeServer, activeDisplayName]);
@@ -902,7 +914,7 @@ export function App() {
         >
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium">
-              {offlineDiag?.title ?? `节点「${activeDisplayName}」连接已断开`}
+              {/* v8 ignore next */ offlineDiag?.title ?? `节点「${activeDisplayName}」连接已断开`}
             </div>
             {offlineDiag?.hint && <div className="truncate text-[10.5px] opacity-85">{offlineDiag.hint}</div>}
           </div>

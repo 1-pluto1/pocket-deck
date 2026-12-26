@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
-import { X } from 'lucide-react';
 import type { ModelPriceRate } from '@pocket-deck/shared';
+import { X } from 'lucide-react';
+import { useMemo, useState } from 'react';
 
 interface UsagePricingSheetProps {
   pricing: ModelPriceRate[];

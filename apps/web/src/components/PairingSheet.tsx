@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
 import { Camera, Eye, EyeOff, Link2, Loader2, QrCode, ShieldCheck, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useAndroidBack } from '../lib/android-bridge';
 import { PocketDeckApi, parsePairingUri, probeHealth } from '../lib/api';
 import { isMachineIpLike, normalizeBaseUrl, pickFallbackNodeName } from '../lib/storage';
@@ -180,6 +180,7 @@ export function PairingSheet({
       const jsQRDecoder = detector ? null : (await import('jsqr')).default;
       if (!mountedRef.current || scanSessionRef.current !== sessionId) {
         for (const track of stream.getTracks()) track.stop();
+        /* v8 ignore next 3 */
         if (streamRef.current === stream) {
           streamRef.current = null;
         }

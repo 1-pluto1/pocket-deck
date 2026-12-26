@@ -31,7 +31,6 @@ export function parseFileRefTarget(raw: string): ParsedFileRef | null {
   if (/^file:\/\//i.test(text)) {
     try {
       const parsed = new URL(text);
-      if (parsed.protocol !== 'file:') return null;
       if (parsed.hostname && parsed.hostname !== 'localhost') return null;
       let decoded = parsed.pathname;
       try {
@@ -92,14 +91,11 @@ function splitRelativeToRoot(absFilePath: string, root: string): ResolvedWorkspa
   const normRoot = normalizePosixPath(root.trim());
   if (!normRoot || !normRoot.startsWith('/')) return null;
   if (normRoot === '/') {
-    const rel = absFilePath.slice(1);
-    return rel ? { cwd: '/', rel } : null;
+    return { cwd: '/', rel: absFilePath.slice(1) };
   }
   const prefix = `${normRoot}/`;
   if (!absFilePath.startsWith(prefix)) return null;
-  const rel = absFilePath.slice(prefix.length);
-  if (!rel) return null;
-  return { cwd: normRoot, rel };
+  return { cwd: normRoot, rel: absFilePath.slice(prefix.length) };
 }
 
 /**
@@ -136,11 +132,8 @@ export function resolveWorkspaceFileTarget(
   }
 
   const lastSlash = clean.lastIndexOf('/');
-  if (lastSlash < 0 || lastSlash === clean.length - 1) return null;
   const parentDir = lastSlash === 0 ? '/' : clean.slice(0, lastSlash);
-  const rel = clean.slice(lastSlash + 1);
-  if (!rel) return null;
-  return { cwd: parentDir, rel };
+  return { cwd: parentDir, rel: clean.slice(lastSlash + 1) };
 }
 
 export function getParentRelDir(rel: string): string {

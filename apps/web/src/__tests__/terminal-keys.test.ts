@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_MODIFIERS,
   consumeOneshotModifiers,
   cycleModifier,
+  DEFAULT_MODIFIERS,
   encodePrintableKey,
   encodeSpecialKey,
 } from '../lib/terminal-keys';

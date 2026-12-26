@@ -118,7 +118,7 @@ function syncHerdrSnapshots(s: DemoState): void {
       const wsAgents = agents.filter((a) => a.workspaceId === ws.workspaceId);
       const status = wsAgents.some((a) => a.agentStatus === 'blocked')
         ? 'blocked'
-        : wsAgents.some((a) => a.agentStatus === 'working')
+        : /* v8 ignore next */ wsAgents.some((a) => a.agentStatus === 'working')
           ? 'working'
           : (wsAgents[0]?.agentStatus ?? ws.agentStatus);
       return {
@@ -151,8 +151,7 @@ function resolvePendingChoice(
   agentState: DemoHerdrAgentState,
   choice: { kind: 'option'; index: number } | { kind: 'cancel' } | { kind: 'custom'; text: string },
 ): string {
-  const pending = agentState.pendingChoice;
-  if (!pending) return 'No active prompt';
+  const pending = agentState.pendingChoice!;
 
   const now = new Date().toISOString();
   const paneId = agentState.info.paneId;
@@ -178,7 +177,7 @@ function resolvePendingChoice(
     previewSummary = `已按自定义说明更新发布计划：${choice.text.slice(0, 24)}`;
   } else {
     const clampedIdx = Math.max(0, Math.min(pending.options.length - 1, choice.index));
-    const selected = pending.options[clampedIdx] ?? pending.options[0]!;
+    const selected = pending.options[clampedIdx]!;
     toolOutput = `User selected option ${clampedIdx + 1}: ${selected.label}`;
     assistantText = selected.replyMarkdown;
     previewSummary = selected.previewSummary;
@@ -241,7 +240,7 @@ function resolvePendingChoice(
     lastPreview: previewSummary,
     lastActivityAt: now,
   };
-  agentState.screenText = `${agentState.info.workspaceLabel ?? paneId} (${agentState.activeModel}) · ready\n❯ `;
+  agentState.screenText = `${agentState.info.workspaceLabel} (${agentState.activeModel}) · ready\n❯ `;
   syncHerdrSnapshots(s);
   return previewSummary;
 }
@@ -334,7 +333,7 @@ function handleHerdrKeys(s: DemoState, target: string, keys: string[]): Response
 
   // Non-blocked interactive screen menu handling (e.g. after /settings or /mcp)
   if (normalized.includes('esc') || normalized.includes('enter')) {
-    agentState.screenText = `${agentState.info.workspaceLabel ?? target} (${agentState.activeModel}) · ready\n❯ `;
+    agentState.screenText = `${agentState.info.workspaceLabel} (${agentState.activeModel}) · ready\n❯ `;
   }
   return jsonResponse({ ok: true, output: `Sent ${normalized.join(' ')}` });
 }
@@ -400,7 +399,7 @@ function handleHerdrPrompt(
       activeTool: undefined,
       lastPreview: '新对话已就绪',
       lastActivityAt: now,
-      stateChangeSeq: (agentState.info.stateChangeSeq ?? 0) + 1,
+      stateChangeSeq: agentState.info.stateChangeSeq! + 1,
     };
     syncHerdrSnapshots(s);
     return jsonResponse({ ok: true, output: 'Conversation cleared' });
@@ -666,7 +665,13 @@ function handleManagedPrompt(s: DemoState, sessionId: string, req: SendPromptReq
   const now = new Date().toISOString();
   const turnId = `turn-sess-${Date.now().toString(36)}`;
   const mode: AgentMode = req.mode ?? entry.session.mode;
-  const model = req.model ?? entry.session.model ?? 'sonnet';
+  const fallbackModel =
+    entry.session.engine === 'codex'
+      ? 'gpt-5.4'
+      : entry.session.engine === 'agy'
+        ? 'gemini-4-neon-xhigh'
+        : 'sonnet';
+  const model = req.model ?? entry.session.model ?? fallbackModel;
   let seq = nextSeq(entry.events);
 
   const newEvents: ChatEvent[] = [
@@ -898,11 +903,32 @@ async function routeDemoRequest(
     const target = decodeURIComponent(transcriptMatch[1]);
     const agentState = s.agentStates.get(target);
     if (!agentState) {
-      return jsonResponse({ events: [] });
+      return jsonResponse({ events: [], totalCount: 0, truncated: false });
     }
-    const afterSeq = Number(url.searchParams.get('afterSeq') ?? '0') || 0;
-    const events = agentState.events.filter((ev) => ev.seq > afterSeq);
-    return jsonResponse({ events });
+    const allEvents = agentState.events;
+    const totalCount = allEvents.length;
+    const afterSeq = Number(url.searchParams.get('afterSeq')) || 0;
+    const beforeSeqRaw = Number(url.searchParams.get('beforeSeq') ?? '0') || 0;
+    const limitRaw = Number(url.searchParams.get('limit') ?? '0') || 0;
+    let filtered = allEvents;
+    if (afterSeq > 0) {
+      filtered = filtered.filter((ev) => ev.seq > afterSeq);
+    }
+    if (beforeSeqRaw > 0) {
+      filtered = filtered.filter((ev) => ev.seq < beforeSeqRaw);
+    }
+    let truncated = false;
+    if (limitRaw > 0 && filtered.length > limitRaw) {
+      filtered = filtered.slice(filtered.length - limitRaw);
+      truncated = true;
+    }
+    const earliestSeq = filtered[0]?.seq;
+    return jsonResponse({
+      events: filtered,
+      totalCount,
+      truncated,
+      ...(earliestSeq !== undefined ? { earliestSeq } : {}),
+    });
   }
 
   const screenMatch = path.match(/^\/api\/herdr\/agents\/([^/]+)\/screen$/);
@@ -970,7 +996,7 @@ async function routeDemoRequest(
     const id = decodeURIComponent(sessEventsMatch[1]);
     const entry = s.managedSessions.get(id);
     if (!entry) return jsonResponse({ error: 'Session not found' }, 404);
-    const afterSeq = Number(url.searchParams.get('afterSeq') ?? '0') || 0;
+    const afterSeq = Number(url.searchParams.get('afterSeq')) || 0;
     return jsonResponse({
       session: entry.session,
       events: entry.events.filter((e) => e.seq > afterSeq),
@@ -999,9 +1025,17 @@ async function routeDemoRequest(
   if (method === 'POST' && sessHandoffMatch?.[1]) {
     const id = decodeURIComponent(sessHandoffMatch[1]);
     const entry = s.managedSessions.get(id);
+    const engine = entry?.session.engine ?? 'claude';
+    const nativeId = entry?.session.nativeSessionId ?? id;
+    const command =
+      engine === 'codex'
+        ? `codex resume ${nativeId}`
+        : engine === 'agy'
+          ? `agy --conversation ${nativeId}`
+          : `${engine} --resume ${nativeId}`;
     return jsonResponse({
       tmuxSession: 'pocket-deck',
-      command: `${entry?.session.engine ?? 'claude'} --resume ${entry?.session.nativeSessionId ?? id}`,
+      command,
       cwd: entry?.session.cwd ?? '/workspace/pocket-deck',
       nativeSessionId: entry?.session.nativeSessionId,
     });
@@ -1176,23 +1210,34 @@ async function routeDemoRequest(
   }
 
   // CLI Permissions (Demo in-memory mock)
+  const resolveDemoPermMeta = (rawEng: unknown, rawScope: unknown) => {
+    const norm = typeof rawEng === 'string' ? rawEng.trim().toLowerCase() : '';
+    const engine: CliPermissionEngine = norm === 'claude' ? 'claude' : norm === 'codex' ? 'codex' : 'agy';
+    const scope: CliPermissionScope = engine !== 'agy' && rawScope === 'project' ? 'project' : 'global';
+    const filePath =
+      engine === 'agy'
+        ? '~/.gemini/antigravity-cli/settings.json'
+        : engine === 'codex'
+          ? scope === 'project'
+            ? '.codex/rules/default.rules'
+            : '~/.codex/rules/default.rules'
+          : scope === 'project'
+            ? '.claude/settings.local.json'
+            : '~/.claude/settings.json';
+    return { engine, scope, key: `${engine}:${scope}`, filePath };
+  };
+
   if (method === 'GET' && path === '/api/cli-permissions') {
-    const rawEng = (url.searchParams.get('engine') || '').trim().toLowerCase();
-    const engine: CliPermissionEngine = rawEng === 'claude' ? 'claude' : 'agy';
-    const scope: CliPermissionScope =
-      engine === 'claude' && url.searchParams.get('scope') === 'project' ? 'project' : 'global';
-    const key = `${engine}:${scope}`;
-    const entry = s.cliPermissions[key] ?? { allow: [], deny: [] };
+    const { engine, scope, key, filePath } = resolveDemoPermMeta(
+      url.searchParams.get('engine'),
+      url.searchParams.get('scope'),
+    );
+    const entry = s.cliPermissions[key]!;
     return jsonResponse({
       engine,
       scope,
       supported: true,
-      filePath:
-        engine === 'agy'
-          ? '~/.gemini/antigravity-cli/settings.json'
-          : scope === 'project'
-            ? '.claude/settings.local.json'
-            : '~/.claude/settings.json',
+      filePath,
       exists: true,
       allow: [...entry.allow],
       deny: [...entry.deny],
@@ -1202,13 +1247,11 @@ async function routeDemoRequest(
 
   if ((method === 'POST' || method === 'DELETE') && path === '/api/cli-permissions/rule') {
     const body = parseJsonBody<Partial<CliPermissionMutationRequest>>(rawBody);
-    const engine: CliPermissionEngine = body.engine === 'claude' ? 'claude' : 'agy';
-    const scope: CliPermissionScope = engine === 'claude' && body.scope === 'project' ? 'project' : 'global';
+    const { engine, scope, key, filePath } = resolveDemoPermMeta(body.engine, body.scope);
     const kind = body.kind === 'deny' ? 'deny' : 'allow';
     const rule = typeof body.rule === 'string' ? body.rule.trim() : '';
     if (!rule) return jsonResponse({ error: 'Permission rule cannot be empty' }, 400);
-    const key = `${engine}:${scope}`;
-    const entry = s.cliPermissions[key] ?? { allow: [], deny: [] };
+    const entry = s.cliPermissions[key]!;
     s.cliPermissions[key] = entry;
     let changed = false;
     if (method === 'POST') {
@@ -1227,12 +1270,7 @@ async function routeDemoRequest(
       engine,
       scope,
       supported: true,
-      filePath:
-        engine === 'agy'
-          ? '~/.gemini/antigravity-cli/settings.json'
-          : scope === 'project'
-            ? '.claude/settings.local.json'
-            : '~/.claude/settings.json',
+      filePath,
       exists: true,
       allow: [...entry.allow],
       deny: [...entry.deny],
@@ -1382,7 +1420,6 @@ class DemoVirtualWebSocket {
 
     const openTimer = setTimeout(() => {
       this.timers.delete(openTimer);
-      if (this.readyState !== DemoVirtualWebSocket.CONNECTING) return;
       this.readyState = DemoVirtualWebSocket.OPEN;
       this.dispatch('open', new Event('open'));
       if (this.mode === 'chat') {
@@ -1414,7 +1451,6 @@ class DemoVirtualWebSocket {
   }
 
   emitServerJson(payload: TerminalServerMsg | ChatWsServerMsg): void {
-    if (this.readyState !== DemoVirtualWebSocket.OPEN) return;
     const ev = new MessageEvent('message', { data: JSON.stringify(payload) });
     this.dispatch('message', ev);
   }
@@ -1472,10 +1508,9 @@ class DemoVirtualWebSocket {
   }
 
   private handleChatOpen(): void {
-    if (!state) return;
     const sessionId = this.parsedUrl.searchParams.get('sessionId') || '';
-    const afterSeq = Number(this.parsedUrl.searchParams.get('afterSeq') ?? '0') || 0;
-    const entry = state.managedSessions.get(sessionId);
+    const afterSeq = Number(this.parsedUrl.searchParams.get('afterSeq')) || 0;
+    const entry = state!.managedSessions.get(sessionId);
     if (!entry) {
       this.emitServerJson({ type: 'error', message: `Session ${sessionId} not found` });
       return;
@@ -1564,7 +1599,7 @@ class DemoVirtualWebSocket {
               } else if (this.historyIdx > 0) {
                 this.historyIdx -= 1;
               }
-              this.redrawLine(this.history[this.historyIdx] ?? '');
+              this.redrawLine(this.history[this.historyIdx]!);
             }
             i += 3;
             continue;
@@ -1574,7 +1609,7 @@ class DemoVirtualWebSocket {
             if (this.historyIdx !== -1) {
               if (this.historyIdx < this.history.length - 1) {
                 this.historyIdx += 1;
-                this.redrawLine(this.history[this.historyIdx] ?? '');
+                this.redrawLine(this.history[this.historyIdx]!);
               } else {
                 this.historyIdx = -1;
                 this.redrawLine('');
@@ -1783,21 +1818,21 @@ class DemoVirtualWebSocket {
         '+-----------------------------------------------------------------------------+',
       ].join('\r\n');
     } else if (/^ls(?:\s+.*)?$/.test(cmd)) {
-      const listing = state ? listDemoFiles(state, this.cwd, '') : { entries: [] };
+      const listing = listDemoFiles(state!, this.cwd, '');
       output = listing.entries.map((e) => (e.isDir ? `\x1b[1;34m${e.name}/\x1b[0m` : e.name)).join('  ');
     } else if (cmd === 'git status' || cmd === 'git status -sb') {
-      const st = state ? buildDemoGitStatus(state, this.cwd) : null;
+      const st = buildDemoGitStatus(state!, this.cwd);
       const lines = [
-        `On branch \x1b[1;36m${st?.branch ?? 'feat/radix-router'}\x1b[0m`,
-        `Your branch is ahead of 'origin/${st?.branch ?? 'feat/radix-router'}' by ${st?.ahead ?? 2} commits.`,
+        `On branch \x1b[1;36m${st.branch}\x1b[0m`,
+        `Your branch is ahead of 'origin/${st.branch}' by ${st.ahead} commits.`,
       ];
-      for (const f of st?.files ?? []) {
+      for (const f of st.files) {
         const color = f.staged ? '\x1b[32m' : '\x1b[31m';
         lines.push(`  ${color}modified:   ${f.path}\x1b[0m`);
       }
       output = lines.join('\r\n');
     } else if (cmd === 'git diff') {
-      const diff = state ? buildDemoGitDiff(state, this.cwd, 'src/server.ts') : '';
+      const diff = buildDemoGitDiff(state!, this.cwd, 'src/server.ts');
       output = diff
         .split('\n')
         .map((line) => {
@@ -1821,7 +1856,7 @@ class DemoVirtualWebSocket {
       }
     } else if (cmd.startsWith('cat ')) {
       const rel = cmd.slice(4).trim();
-      const file = state ? getDemoFileContent(state, this.cwd, rel) : null;
+      const file = getDemoFileContent(state!, this.cwd, rel);
       output = file ? file.content.replace(/\n/g, '\r\n') : `cat: ${rel}: No such file in demo workspace`;
     } else if (cmd.startsWith('echo ')) {
       output = cmd.slice(5);

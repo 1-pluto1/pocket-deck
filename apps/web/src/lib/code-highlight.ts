@@ -20,7 +20,7 @@ export type CodeLanguage =
   | 'plain';
 
 export function detectCodeLanguage(filePath: string): CodeLanguage {
-  const name = filePath.split('/').pop()?.toLowerCase() ?? '';
+  const name = filePath.split('/').pop()!.toLowerCase();
   if (
     name === 'dockerfile' ||
     name === 'makefile' ||
@@ -362,7 +362,6 @@ const KEYWORDS: Record<CodeLanguage, Set<string>> = {
 };
 
 function pushToken(tokens: SyntaxToken[], kind: SyntaxTokenKind, text: string): void {
-  if (!text) return;
   const last = tokens[tokens.length - 1];
   if (last && last.kind === kind) {
     last.text += text;
@@ -413,8 +412,8 @@ export function highlightCodeLines(code: string, lang: CodeLanguage): SyntaxToke
       if (m && !line.trimStart().startsWith('#')) {
         if (m[1]) pushToken(tokens, 'plain', m[1]);
         pushToken(tokens, 'prop', m[2]!);
-        pushToken(tokens, 'plain', m[3]! + (m[4] || ''));
-        i = m[1]!.length + m[2]!.length + m[3]!.length + (m[4]?.length ?? 0);
+        pushToken(tokens, 'plain', m[3]! + m[4]!);
+        i = m[1]!.length + m[2]!.length + m[3]!.length + m[4]!.length;
       }
     }
 

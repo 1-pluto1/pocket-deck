@@ -1,5 +1,5 @@
-import { Bot, X } from 'lucide-react';
 import type { HerdrStatus } from '@pocket-deck/shared';
+import { Bot, X } from 'lucide-react';
 import type { TerminalAttachTarget } from '../TerminalTab';
 
 export interface TerminalTargetPickerModalProps {
@@ -111,7 +111,7 @@ export function TerminalPasteModal({
       <div className="pd-surface max-h-[86dvh] w-full max-w-md overflow-y-auto rounded-2xl p-4 shadow-xl">
         <div className="mb-2 flex items-center justify-between">
           <div className="font-head text-base font-bold text-[var(--primary)]">粘贴到终端</div>
-          <button type="button" onClick={onClose} className="p-1 text-[var(--secondary)]">
+          <button type="button" onClick={onClose} className="p-1 text-[var(--secondary)]" aria-label="关闭">
             <X className="h-4 w-4" />
           </button>
         </div>

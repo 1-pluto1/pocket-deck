@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -9,11 +8,12 @@ import {
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import {
-  buildCursorFocusKeys,
-  buildMultiSelectKeys,
   type AgentChoiceOption,
   type AgentChoicePrompt,
+  buildCursorFocusKeys,
+  buildMultiSelectKeys,
 } from '../lib/agent-choice';
 
 interface AgentChoiceModalProps {

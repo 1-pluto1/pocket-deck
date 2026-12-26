@@ -483,6 +483,7 @@ export function ImportNativeSessionsModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="关闭"
             className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--secondary)]"
           >
             <X className="h-4 w-4" />

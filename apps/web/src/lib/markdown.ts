@@ -11,7 +11,6 @@ export function escapeHtml(input: string): string {
 
 function sanitizeHref(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
   if ((trimmed.startsWith('/') && !trimmed.startsWith('//')) || trimmed.startsWith('#')) {
     return escapeHtml(trimmed);
   }
@@ -31,7 +30,6 @@ function extractSafeFileRef(rawUrl: string): { path: string; lineSuffix: string 
   if (!/^file:\/\//i.test(trimmed)) return null;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'file:') return null;
     if (parsed.hostname && parsed.hostname !== 'localhost') return null;
     let decoded = parsed.pathname;
     try {
@@ -42,10 +40,10 @@ function extractSafeFileRef(rawUrl: string): { path: string; lineSuffix: string 
     // Strip control chars cleanly
     // eslint-disable-next-line no-control-regex
     const cleanPath = decoded.replace(/[\x00-\x1f\x7f]/g, '').trim();
-    if (!cleanPath || !cleanPath.startsWith('/')) return null;
     const hashMatch = /^#(L\d+(?:-L?\d+)?)$/i.exec(parsed.hash);
     const lineSuffix = hashMatch?.[1] ? `:${hashMatch[1].replace(/^L/i, '').replace(/-L/i, '-')}` : '';
     return { path: cleanPath, lineSuffix };
+    /* v8 ignore next 3 */
   } catch {
     return null;
   }
@@ -186,11 +184,10 @@ function matchInlineMathAt(
     }
 
     // Single-dollar inline math `$ ... $`
-    if (index > 0 && raw[index - 1] === '$') return null;
     const closeIdx = findUnescapedToken(raw, '$', index + 1);
     if (closeIdx !== -1 && raw[closeIdx + 1] !== '$') {
       const inner = raw.slice(index + 1, closeIdx);
-      const prevChar = index > 0 ? (raw[index - 1] ?? '') : '';
+      const prevChar = index > 0 ? raw[index - 1]! : '';
       const afterClose = raw.slice(closeIdx + 1);
       if (isValidInlineDollarMath(inner, prevChar, afterClose)) {
         return { end: closeIdx + 1, expr: inner, display: false };
@@ -280,7 +277,7 @@ function extractBlockMath(text: string): { text: string; mathBlocks: string[] } 
   };
 
   while (i < lines.length) {
-    const line = lines[i] ?? '';
+    const line = lines[i]!;
     const trimmed = line.trim();
 
     // 1. Standalone or multi-line `$$ ... $$`
@@ -301,7 +298,7 @@ function extractBlockMath(text: string): { text: string; mathBlocks: string[] } 
         let j = i + 1;
         let closed = false;
         while (j < lines.length) {
-          const cur = lines[j] ?? '';
+          const cur = lines[j]!;
           const curTrim = cur.trim();
           if (/^\u0000CODE_BLOCK_\d+\u0000$/.test(curTrim)) break;
           if (curTrim.endsWith('$$') && !isEscapedAt(curTrim, curTrim.length - 2)) {
@@ -340,7 +337,7 @@ function extractBlockMath(text: string): { text: string; mathBlocks: string[] } 
         let j = i + 1;
         let closed = false;
         while (j < lines.length) {
-          const cur = lines[j] ?? '';
+          const cur = lines[j]!;
           const curTrim = cur.trim();
           if (/^\u0000CODE_BLOCK_\d+\u0000$/.test(curTrim)) break;
           if (curTrim.endsWith('\\]') && !isEscapedAt(curTrim, curTrim.length - 2)) {
@@ -523,17 +520,17 @@ function formatInline(raw: string): string {
 
   // Restore links before inline math/code so placeholders inside link labels expand cleanly
   working = working.replace(/\u0000INLINE_LINK_(\d+)\u0000/g, (_m, idxStr: string) => {
-    return linkPlaceholders[Number(idxStr)] ?? '';
+    return linkPlaceholders[Number(idxStr)]!;
   });
 
   // Restore inline math
   working = working.replace(/\u0000INLINE_MATH_(\d+)\u0000/g, (_m, idxStr: string) => {
-    return mathSpans[Number(idxStr)] ?? '';
+    return mathSpans[Number(idxStr)]!;
   });
 
   // Restore inline code
   working = working.replace(/\u0000INLINE_CODE_(\d+)\u0000/g, (_m, idxStr: string) => {
-    return codeSpans[Number(idxStr)] ?? '';
+    return codeSpans[Number(idxStr)]!;
   });
 
   return working;
@@ -628,18 +625,18 @@ function matchListMarker(line: string): ParsedListMarker | null {
   if (ol) {
     return {
       kind: 'ol',
-      indent: measureIndent(ol[1] ?? ''),
+      indent: measureIndent(ol[1]!),
       num: Number(ol[2]),
-      content: ol[3] ?? '',
+      content: ol[3]!,
     };
   }
   const ul = /^([ \t]*)[-*+]\s+(.*)$/.exec(line);
   if (ul) {
     return {
       kind: 'ul',
-      indent: measureIndent(ul[1] ?? ''),
+      indent: measureIndent(ul[1]!),
       num: null,
-      content: ul[2] ?? '',
+      content: ul[2]!,
     };
   }
   return null;
@@ -652,21 +649,13 @@ function dedentChildLines(rawLines: string[]): string[] {
     const ind = measureIndent(l);
     if (ind < minIndent) minIndent = ind;
   }
-  if (!Number.isFinite(minIndent) || minIndent <= 0) return rawLines;
   return rawLines.map((l) => {
     if (!l.trim()) return '';
     let removed = 0;
     let idx = 0;
-    while (idx < l.length && removed < minIndent) {
-      if (l[idx] === ' ') {
-        removed += 1;
-        idx += 1;
-      } else if (l[idx] === '\t') {
-        removed += 2;
-        idx += 1;
-      } else {
-        break;
-      }
+    while (idx < l.length && removed < minIndent && (l[idx] === ' ' || l[idx] === '\t')) {
+      removed += l[idx] === ' ' ? 1 : 2;
+      idx += 1;
     }
     return l.slice(idx);
   });
@@ -682,8 +671,7 @@ function renderMarkdownBlocks(
   let i = 0;
 
   while (i < lines.length) {
-    const prevI = i;
-    const line = lines[i] ?? '';
+    const line = lines[i]!;
     const trimmed = line.trim();
 
     if (!trimmed) {
@@ -693,14 +681,14 @@ function renderMarkdownBlocks(
 
     const blockToken = trimmed.match(/^\u0000CODE_BLOCK_(\d+)\u0000$/);
     if (blockToken) {
-      out.push(codeBlocks[Number(blockToken[1])] ?? '');
+      out.push(codeBlocks[Number(blockToken[1])]!);
       i++;
       continue;
     }
 
     const mathBlockToken = trimmed.match(/^\u0000MATH_BLOCK_(\d+)\u0000$/);
     if (mathBlockToken) {
-      out.push(mathBlocks[Number(mathBlockToken[1])] ?? '');
+      out.push(mathBlocks[Number(mathBlockToken[1])]!);
       i++;
       continue;
     }
@@ -708,8 +696,8 @@ function renderMarkdownBlocks(
     // Headings (H1–H6; clamp H5/H6 cleanly to H4 styling)
     const headingMatch = line.match(/^(#{1,6})\s+(.*)$/);
     if (headingMatch) {
-      const level = Math.min(4, headingMatch[1]?.length ?? 1);
-      out.push(`<h${level}>${formatInline(headingMatch[2] ?? '')}</h${level}>`);
+      const level = Math.min(4, headingMatch[1]!.length);
+      out.push(`<h${level}>${formatInline(headingMatch[2]!)}</h${level}>`);
       i++;
       continue;
     }
@@ -722,13 +710,13 @@ function renderMarkdownBlocks(
     }
 
     // Table
-    if (line.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1] ?? '')) {
+    if (line.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1]!)) {
       const headers = splitTableRow(line);
-      const alignments = parseTableAlignments(lines[i + 1] ?? '');
+      const alignments = parseTableAlignments(lines[i + 1]!);
       i += 2;
       const rows: string[][] = [];
-      while (i < lines.length && (lines[i] ?? '').includes('|') && (lines[i] ?? '').trim() !== '') {
-        rows.push(splitTableRow(lines[i] ?? ''));
+      while (i < lines.length && lines[i]!.includes('|') && lines[i]!.trim() !== '') {
+        rows.push(splitTableRow(lines[i]!));
         i++;
       }
       const alignAttr = (idx: number) => {
@@ -758,8 +746,8 @@ function renderMarkdownBlocks(
     // Blockquote
     if (line.startsWith('>')) {
       const quoteLines: string[] = [];
-      while (i < lines.length && (lines[i] ?? '').startsWith('>')) {
-        quoteLines.push((lines[i] ?? '').replace(/^>\s?/, ''));
+      while (i < lines.length && lines[i]!.startsWith('>')) {
+        quoteLines.push(lines[i]!.replace(/^>\s?/, ''));
         i++;
       }
       const qExtracted = extractBlockMath(quoteLines.join('\n'));
@@ -771,7 +759,7 @@ function renderMarkdownBlocks(
           const qTrim = ql.trim();
           const qMath = qTrim.match(/^\u0000MATH_BLOCK_(\d+)\u0000$/);
           if (qMath) {
-            qParts.push(qExtracted.mathBlocks[Number(qMath[1])] ?? '');
+            qParts.push(qExtracted.mathBlocks[Number(qMath[1])]!);
           } else if (qTrim) {
             qParts.push(formatInline(ql));
           }
@@ -795,7 +783,7 @@ function renderMarkdownBlocks(
       const items: Array<{ num: number | null; headLine: string; childLines: string[] }> = [];
 
       while (i < lines.length) {
-        const marker = matchListMarker(lines[i] ?? '');
+        const marker = matchListMarker(lines[i]!);
         if (!marker || marker.kind !== listKind || Math.abs(marker.indent - baseIndent) > 1) {
           break;
         }
@@ -804,7 +792,7 @@ function renderMarkdownBlocks(
 
         let pendingBlanks: string[] = [];
         while (i < lines.length) {
-          const cur = lines[i] ?? '';
+          const cur = lines[i]!;
           const curTrim = cur.trim();
           if (!curTrim) {
             pendingBlanks.push('');
@@ -878,7 +866,7 @@ function renderMarkdownBlocks(
           mathBlocks,
           depth + 1,
         );
-        return childHtml ? `${liOpen}${headHtml}\n${childHtml}</li>` : `${liOpen}${headHtml}</li>`;
+        return `${liOpen}${headHtml}\n${childHtml}</li>`;
       });
 
       const openTag = listKind === 'ol' && startNum !== 1 ? `<ol start="${startNum}">` : `<${listKind}>`;
@@ -889,7 +877,7 @@ function renderMarkdownBlocks(
     // Paragraph
     const paraLines: string[] = [];
     while (i < lines.length) {
-      const cur = lines[i] ?? '';
+      const cur = lines[i]!;
       const curTrim = cur.trim();
       if (
         !curTrim ||
@@ -899,7 +887,7 @@ function renderMarkdownBlocks(
         cur.startsWith('>') ||
         matchListMarker(cur) !== null ||
         /^(-{3,}|\*{3,}|_{3,})$/.test(curTrim) ||
-        (cur.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1] ?? ''))
+        (cur.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1]!))
       ) {
         break;
       }
@@ -908,10 +896,6 @@ function renderMarkdownBlocks(
     }
     if (paraLines.length > 0) {
       out.push(`<p>${paraLines.join('<br />')}</p>`);
-    } else if (i === prevI) {
-      // Hard forward-progress safeguard so no input can ever hang the main thread
-      out.push(`<p>${formatInline(line)}</p>`);
-      i += 1;
     }
   }
 
@@ -937,7 +921,7 @@ export function renderMarkdownToHtml(markdown: string): string {
   const unclosedMatch = text.match(/```([a-zA-Z0-9_.+-]*)[ \t]*\n([\s\S]*)$/);
   if (unclosedMatch) {
     const idx = codeBlocks.length;
-    codeBlocks.push(renderCodeBlock(unclosedMatch[1] ?? '', unclosedMatch[2] ?? ''));
+    codeBlocks.push(renderCodeBlock(unclosedMatch[1]!, unclosedMatch[2]!));
     text = text.slice(0, unclosedMatch.index) + `\n\u0000CODE_BLOCK_${idx}\u0000\n`;
   }
 

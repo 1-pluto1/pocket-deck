@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
-import { Check, ChevronDown } from 'lucide-react';
 import type { UsageMachineFeed } from '@pocket-deck/shared';
+import { Check, ChevronDown } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import {
   fmtTok,
   formatSyncTime,

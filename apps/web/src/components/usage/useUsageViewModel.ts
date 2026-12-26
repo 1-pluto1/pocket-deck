@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
 import type { HerdrStatus, UsageDashboardResponse } from '@pocket-deck/shared';
+import { useMemo } from 'react';
 import {
   aggregateUsageRows,
   buildDailyTpsSeries,
@@ -7,14 +7,14 @@ import {
   buildStackedDailySeries,
   computeFilteredSpeedHeadline,
   computePeriodDelta,
+  type DailySplitBy,
   filterRowsByDate,
   filterUsageRows,
   getTodayShanghai,
+  type LeaderboardSort,
   machineDisplayLabel,
   resolveSpeedHeadlineForScope,
   selectMachineRows,
-  type DailySplitBy,
-  type LeaderboardSort,
   type UsageMetric,
   type UsageRange,
 } from '../../lib/usage-analytics';
@@ -181,6 +181,7 @@ export function useUsageViewModel({
         model: modelFilter,
       });
     }
+    /* v8 ignore next -- canSplitByMachine guarantees data is defined */
     return filterUsageRows(data?.feed.rows ?? [], {
       range: chartRange,
       todayYmd,
@@ -305,7 +306,7 @@ export function useUsageViewModel({
     const list = data?.speed.recentSamples ?? [];
     return list.filter((s) => {
       if (modelFilter && s.model !== modelFilter) return false;
-      if (harnessFilter && s.harness !== harnessFilter) return false;
+      if (harnessFilter && s.harness.toLowerCase() !== harnessFilter.toLowerCase()) return false;
       if (pinnedDate && s.date !== pinnedDate) return false;
       return true;
     });

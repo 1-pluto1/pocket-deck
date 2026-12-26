@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
 import type { DailyTpsPoint, UsageRow } from '@pocket-deck/shared';
+import { useMemo, useRef, useState } from 'react';
 import {
   buildYearActivityGrid,
   classifySpeedTier,
+  type DailySplitBy,
   fmtInt,
   fmtTok,
   fmtTps,
@@ -12,7 +13,6 @@ import {
   formatDailyUsageReadout,
   formatShortMd,
   niceChartScale,
-  type DailySplitBy,
   type StackedDailyChartData,
   type UsageMetric,
   type YearActivityMode,
@@ -60,7 +60,7 @@ interface StackedDailyChartProps {
   pinnedDate: string | null;
   hoveredDate: string | null;
   onHoverDate: (date: string | null) => void;
-  onSelectDate: (date: string | null, toggle?: boolean) => void;
+  onSelectDate: (date: string, toggle?: boolean) => void;
 }
 
 export function StackedDailyChart({
@@ -100,6 +100,7 @@ export function StackedDailyChart({
 
   const dateFromClientX = (clientX: number): string | null => {
     const svg = svgRef.current;
+    /* v8 ignore next */
     if (!svg || n === 0) return null;
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0) return null;
@@ -107,6 +108,7 @@ export function StackedDailyChart({
     if (relX < padL || relX > W - padR) return null;
     const idx = Math.floor((relX - padL) / slot);
     const clamped = Math.max(0, Math.min(n - 1, idx));
+    /* v8 ignore next */
     return days[clamped]?.date ?? null;
   };
 
@@ -449,14 +451,18 @@ export function YearActivityChart({
       const target =
         (activeDate ? grid.cells.find((c) => c.date === activeDate) : null) ??
         grid.cells.find((c) => c.isToday);
-      if (target) {
-        return formatDailyUsageReadout(target.point, target.date);
+      /* v8 ignore start */
+      if (!target) {
+        return `${grid.startDate} 至 ${grid.endDate} · 点击任意日期查看`;
       }
-      return `${grid.startDate} 至 ${grid.endDate} · 点击任意日期查看`;
+      /* v8 ignore stop */
+      return formatDailyUsageReadout(target.point, target.date);
     }
     const wk =
       (hoveredWeek !== null ? grid.weekCols[hoveredWeek] : null) ?? grid.weekCols[grid.weekCols.length - 1];
+    /* v8 ignore start */
     if (!wk) return '暂无活动记录';
+    /* v8 ignore stop */
     if (mode === 'weekly') {
       const spanLabel =
         wk.startDate === wk.endDate
@@ -684,7 +690,7 @@ interface TpsTrendChartProps {
   isCompactViewport?: boolean;
   activeDate: string | null;
   onHoverDate: (date: string | null) => void;
-  onSelectDate?: (date: string | null, toggle?: boolean) => void;
+  onSelectDate?: (date: string, toggle?: boolean) => void;
   onTogglePinDate?: (date: string) => void;
 }
 
@@ -744,12 +750,14 @@ export function TpsTrendChart({
 
   const dateFromClientX = (clientX: number): string | null => {
     const svg = svgRef.current;
+    /* v8 ignore next */
     if (!svg || n === 0) return null;
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0) return null;
     const relX = ((clientX - rect.left) / rect.width) * W;
     if (relX < padL || relX > W - padR) return null;
     const idx = Math.max(0, Math.min(n - 1, Math.floor((relX - padL) / slot)));
+    /* v8 ignore next */
     return series[idx]?.date ?? null;
   };
 

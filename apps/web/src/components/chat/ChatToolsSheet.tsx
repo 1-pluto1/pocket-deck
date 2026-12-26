@@ -1,5 +1,6 @@
 import type {
   AgentMode,
+  CliPermissionEngine,
   CliPermissionKind,
   CliPermissionScope,
   CliPermissionsResponse,
@@ -41,7 +42,7 @@ export interface ChatToolsSheetProps {
   sending?: boolean;
   onClose: () => void;
   onOpenModelPicker: () => void;
-  onRunCompact: () => void;
+  onRunCompact?: () => void;
   onRunClear: () => void;
   onSelectSlashCommand: (cmd: SlashCommandDef) => void;
   onSwitchManagedMode?: (mode: AgentMode) => void;
@@ -49,6 +50,7 @@ export interface ChatToolsSheetProps {
 }
 
 const MANAGED_MODE_OPTIONS: Array<{ id: AgentMode; label: string; desc: string }> = [
+  { id: 'default', label: '默认', desc: 'default' },
   { id: 'accept-edits', label: '自动改文件', desc: 'accept-edits' },
   { id: 'plan', label: '规划模式', desc: 'plan' },
   { id: 'auto', label: '全自动', desc: 'auto' },
@@ -92,19 +94,20 @@ export function ChatToolsSheet({
     setConfirmClear(false);
     setPermScope('global');
     setPermKind('allow');
+    setPermData(null);
     setPermError(null);
     setRuleInput('');
   }, [open, initialView, permEngine]);
 
   const loadPermissions = useCallback(
-    async (scopeOverride?: CliPermissionScope) => {
-      if (!permEngine) return;
-      const targetScope = permEngine === 'agy' ? 'global' : (scopeOverride ?? permScope);
+    async (targetEngine: CliPermissionEngine) => {
+      const targetScope = targetEngine === 'agy' ? 'global' : permScope;
+      setPermData(null);
       setPermLoading(true);
       setPermError(null);
       try {
         const res = await api.getCliPermissions(
-          permEngine,
+          targetEngine,
           targetScope,
           targetScope === 'project' ? cwd : undefined,
         );
@@ -115,13 +118,13 @@ export function ChatToolsSheet({
         setPermLoading(false);
       }
     },
-    [api, permEngine, permScope, cwd],
+    [api, permScope, cwd],
   );
 
   useEffect(() => {
     if (!open || !permEngine) return;
-    void loadPermissions(permScope);
-  }, [open, permEngine, permScope, loadPermissions]);
+    void loadPermissions(permEngine);
+  }, [open, permEngine, loadPermissions]);
 
   useEffect(() => {
     if (!open) return;
@@ -146,6 +149,16 @@ export function ChatToolsSheet({
     ? getPermissionPresets(permEngine, permKind).filter((p) => !currentRules.includes(p.rule))
     : [];
   const wrappedSuggestion = permEngine ? buildWrappedCommandSuggestion(permEngine, ruleInput) : null;
+  const defaultPermPath =
+    permEngine === 'codex'
+      ? permScope === 'project'
+        ? '.codex/rules/default.rules'
+        : '~/.codex/rules/default.rules'
+      : permEngine === 'claude'
+        ? permScope === 'project'
+          ? '.claude/settings.local.json'
+          : '~/.claude/settings.json'
+        : '~/.gemini/antigravity-cli/settings.json';
 
   const handleAddRule = async (rawRule: string) => {
     if (!permEngine || permSavingRule) return;
@@ -200,7 +213,7 @@ export function ChatToolsSheet({
       setView('permissions');
       return;
     }
-    // Codex uses interactive `/approvals` TUI menu
+    // Fallback for engines without structured permission files (interactive `/approvals` TUI menu)
     const approvalsCmd: SlashCommandDef = {
       command: '/approvals',
       label: '审批权限',
@@ -315,7 +328,7 @@ export function ChatToolsSheet({
                   disabled={sending}
                   onClick={() => {
                     onClose();
-                    onRunCompact();
+                    onRunCompact!();
                   }}
                   className="flex min-h-[76px] flex-col justify-between rounded-2xl border border-[var(--border)] bg-[var(--theme)] p-3 text-left transition active:scale-[0.99] active:border-[var(--accent)] disabled:opacity-50"
                 >
@@ -398,7 +411,7 @@ export function ChatToolsSheet({
             {mode === 'managed' && onSwitchManagedMode && engine !== 'shell' && (
               <div>
                 <div className="mb-2 text-[11.5px] font-medium text-[var(--secondary)]">执行模式</div>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                   {MANAGED_MODE_OPTIONS.map((opt) => {
                     const active = currentManagedMode === opt.id;
                     return (
@@ -482,7 +495,7 @@ export function ChatToolsSheet({
                 </div>
               ) : (
                 <span className="truncate font-mono text-[11px] text-[var(--secondary)]">
-                  {permData?.filePath || '~/.gemini/antigravity-cli/settings.json'}
+                  {permData?.filePath || defaultPermPath}
                 </span>
               )}
 
@@ -632,7 +645,7 @@ export function ChatToolsSheet({
             </div>
 
             <div className="mt-2.5 shrink-0 text-center text-[10.5px] text-[var(--secondary)] opacity-75">
-              修改后直接原子写入 {permData?.filePath || 'settings.json'}，无需切终端
+              修改后直接原子写入 {permData?.filePath || defaultPermPath}，无需切终端
             </div>
           </div>
         )}

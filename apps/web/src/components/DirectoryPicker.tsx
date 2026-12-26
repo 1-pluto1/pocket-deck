@@ -127,10 +127,9 @@ export function DirectorySelectorField({
 
 interface WorkspaceStatusBadgesProps {
   item: WorkspaceSuggestion;
-  showRecentBadge?: boolean;
 }
 
-function WorkspaceStatusBadges({ item, showRecentBadge = false }: WorkspaceStatusBadgesProps) {
+function WorkspaceStatusBadges({ item }: WorkspaceStatusBadgesProps) {
   return (
     <>
       {item.isCurrent && (
@@ -144,11 +143,6 @@ function WorkspaceStatusBadges({ item, showRecentBadge = false }: WorkspaceStatu
           style={{ backgroundColor: 'var(--ok-soft)', color: 'var(--ok)' }}
         >
           {item.activeAgents} 运行
-        </span>
-      )}
-      {showRecentBadge && !item.isCurrent && item.activeAgents === 0 && item.isRecent && (
-        <span className="shrink-0 rounded-full bg-[var(--code-bg)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--secondary)]">
-          最近
         </span>
       )}
     </>
@@ -469,9 +463,7 @@ export function DirectoryPickerSheet({
                   const hasChildren = node.children.length > 0;
                   const expanded =
                     hasChildren &&
-                    (isQuerying
-                      ? autoExpandPaths.has(node.item.path) || expandedPaths.has(node.item.path)
-                      : expandedPaths.has(node.item.path));
+                    (isQuerying ? autoExpandPaths.has(node.item.path) : expandedPaths.has(node.item.path));
                   const isSelected = selectedNorm === node.item.path;
                   const canDrill = canDrillPath(node.item.path);
 
@@ -742,7 +734,7 @@ export function DirectoryPickerSheet({
               <div className="border-t border-[var(--border)] bg-[var(--theme)]/85 px-4 py-3 pb-safe">
                 <div className="mb-2 flex items-baseline justify-between gap-2">
                   <span className="font-head truncate text-sm font-bold text-[var(--primary)]">
-                    {getPathBasename(currentBrowseFullPath) || '/'}
+                    {getPathBasename(currentBrowseFullPath)}
                   </span>
                   <span className="truncate font-mono text-[10.5px] text-[var(--secondary)]">
                     {currentBrowseShort}

@@ -5,6 +5,8 @@ const ATTACHMENT_ONLY_FALLBACK_TEXT = '请查看附件内容';
 
 export const QUEUED_HERDR_STORAGE_KEY = 'pocketdeck_herdr_queue_v1';
 export const QUEUED_HERDR_TTL_MS = 12 * 60 * 60 * 1000;
+export const QUEUED_HERDR_PENDING_TTL_MS = 30 * 60 * 1000;
+const QUEUED_TAIL_WINDOW_GRACE_MS = 60_000;
 
 export type QueuedHerdrStatus = 'sending' | 'queued' | 'failed';
 
@@ -13,6 +15,13 @@ export interface ReconcilableQueuedMessage {
   baseUserSeq: number;
   status: QueuedHerdrStatus;
   createdAt: number;
+  nativeSessionId?: string;
+}
+
+export interface ReconcileQueuedOptions {
+  nowMs?: number;
+  activeSessionId?: string;
+  earliestLoadedTsMs?: number;
 }
 
 function isValidStoredEntry(value: unknown): value is { createdAt: number; status: QueuedHerdrStatus } {
@@ -47,7 +56,8 @@ export function loadQueuedHerdrMsgs<T extends { createdAt: number; status: Queue
       const valid: T[] = [];
       for (const entry of list) {
         if (!isValidStoredEntry(entry)) continue;
-        if (nowMs - entry.createdAt > QUEUED_HERDR_TTL_MS) continue;
+        const ttlMs = entry.status === 'failed' ? QUEUED_HERDR_TTL_MS : QUEUED_HERDR_PENDING_TTL_MS;
+        if (nowMs - entry.createdAt > ttlMs) continue;
         valid.push(entry.status === 'sending' ? ({ ...entry, status: 'queued' } as T) : (entry as T));
       }
       if (valid.length > 0) {
@@ -100,12 +110,40 @@ function isQueuedTextMatch(entryNorm: string, itemNorm: string): boolean {
   return false;
 }
 
+function parseReconcileOptions(optionsOrNowMs?: number | ReconcileQueuedOptions): ReconcileQueuedOptions {
+  if (typeof optionsOrNowMs === 'number') {
+    return { nowMs: optionsOrNowMs };
+  }
+  return optionsOrNowMs ?? {};
+}
+
+function getEarliestLoadedTsMs(items: TimelineItem[]): number | undefined {
+  if (items.length < 2) return undefined;
+  let earliest = Number.POSITIVE_INFINITY;
+  for (const item of items) {
+    const parsed = Date.parse(item.timestamp);
+    if (Number.isFinite(parsed) && parsed < earliest) {
+      earliest = parsed;
+    }
+  }
+  return Number.isFinite(earliest) ? earliest : undefined;
+}
+
 export function reconcileQueuedMessages<T extends ReconcilableQueuedMessage>(
   queued: T[],
   items: TimelineItem[],
-  _nowMs?: number,
+  optionsOrNowMs?: number | ReconcileQueuedOptions,
 ): T[] {
-  if (queued.length === 0 || items.length === 0) return queued;
+  if (queued.length === 0) return queued;
+
+  const options = parseReconcileOptions(optionsOrNowMs);
+  const nowMs =
+    typeof options.nowMs === 'number' && Number.isFinite(options.nowMs) ? options.nowMs : undefined;
+  const activeSessionId = options.activeSessionId;
+  const earliestLoadedTsMs =
+    typeof options.earliestLoadedTsMs === 'number' && Number.isFinite(options.earliestLoadedTsMs)
+      ? options.earliestLoadedTsMs
+      : getEarliestLoadedTsMs(items);
 
   const userCandidates: Array<{ seq: number; norm: string }> = [];
   for (const item of items) {
@@ -113,7 +151,6 @@ export function reconcileQueuedMessages<T extends ReconcilableQueuedMessage>(
       userCandidates.push({ seq: item.seq, norm: normalizeQueuedText(item.text) });
     }
   }
-  if (userCandidates.length === 0) return queued;
 
   // Consume the earliest qualifying seq first so staggered identical messages match cleanly.
   userCandidates.sort((a, b) => a.seq - b.seq);
@@ -124,6 +161,24 @@ export function reconcileQueuedMessages<T extends ReconcilableQueuedMessage>(
   for (const entry of queued) {
     if (entry.status === 'failed') {
       next.push(entry);
+      continue;
+    }
+
+    if (activeSessionId && entry.nativeSessionId && entry.nativeSessionId !== activeSessionId) {
+      removed = true;
+      continue;
+    }
+
+    if (
+      earliestLoadedTsMs !== undefined &&
+      earliestLoadedTsMs > entry.createdAt + QUEUED_TAIL_WINDOW_GRACE_MS
+    ) {
+      removed = true;
+      continue;
+    }
+
+    if (nowMs !== undefined && nowMs - entry.createdAt > QUEUED_HERDR_PENDING_TTL_MS) {
+      removed = true;
       continue;
     }
 

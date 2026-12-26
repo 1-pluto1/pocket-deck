@@ -174,10 +174,6 @@ export function __resetBackBridgeForTests(): void {
 
 export function registerAndroidBackHandler(handler: BackHandler): () => void {
   ensureGlobalBackDispatcher();
-  if (cleanupTimer) {
-    clearTimeout(cleanupTimer);
-    cleanupTimer = null;
-  }
   backStack.push(handler);
   // Synchronously push a user-activated history guard for each nested layer
   // so Android Chrome's Back-gesture interception always honors multi-step back.

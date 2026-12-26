@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { UsageMachineFeed } from '@pocket-deck/shared';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { useState } from 'react';
 import {
+  type BreakdownTab,
   fmtInt,
   fmtMs,
   fmtPct,
@@ -9,9 +10,8 @@ import {
   fmtTps,
   fmtUsd,
   formatSyncTime,
-  speedTierLabel,
-  type BreakdownTab,
   type ModelLeaderboardRow,
+  speedTierLabel,
   type UsageBucket,
   type UsageMetric,
 } from '../../lib/usage-analytics';
@@ -153,7 +153,7 @@ export function UsageBreakdownSection({
                 let barPct = 0;
                 let barCls = 'pd-usage-row-bar';
                 if (isSpeedMode) {
-                  barPct = row.hasSpeed && row.p50Tps ? Math.max(2, (row.p50Tps / maxLbTps) * 100) : 0;
+                  barPct = row.p50Tps ? Math.max(2, (row.p50Tps / maxLbTps) * 100) : 0;
                   barCls = `pd-usage-row-bar tier-${row.tier}`;
                 } else if (metric === 'cost') {
                   barPct = row.costUsd > 0 ? Math.max(1.5, (row.costUsd / maxLbCost) * 100) : 0;
@@ -165,8 +165,8 @@ export function UsageBreakdownSection({
                 let shareTag = '';
                 const subParts: string[] = [];
                 if (isSpeedMode) {
-                  primaryMetric = row.hasSpeed ? fmtTps(row.p50Tps) : '—';
-                  shareTag = row.hasSpeed ? 'P50' : '';
+                  primaryMetric = fmtTps(row.p50Tps);
+                  shareTag = 'P50';
                   const ttft = row.p50TtftMs ?? row.avgTtftMs;
                   if (ttft !== undefined) subParts.push(`TTFT ${fmtMs(ttft)}`);
                   if (row.p90Tps !== undefined) subParts.push(`P90 ${fmtInt(Math.round(row.p90Tps))}`);

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import { FileText, ImagePlus, Loader2, Send, SlidersHorizontal, Square, X } from 'lucide-react';
 import type { AttachmentRef } from '@pocket-deck/shared';
+import { FileText, ImagePlus, Loader2, Send, SlidersHorizontal, Square, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { filterSlashCommands, type SlashCommandDef } from '../../lib/slash-commands';
 
 export interface ComposerBarProps {

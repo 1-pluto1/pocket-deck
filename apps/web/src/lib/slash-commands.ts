@@ -181,6 +181,21 @@ const CLAUDE_MODEL_PRESETS: ModelPresetDef[] = [
     description: '极速轻量问答与简单任务',
   },
   {
+    id: 'fable',
+    label: 'Claude Fable',
+    description: '新一代创意与长程推理模型',
+  },
+  {
+    id: 'claude-opus-4-6',
+    label: 'Claude Opus 4.6',
+    description: '显式指定 Opus 4.6 版本',
+  },
+  {
+    id: 'claude-sonnet-4-6',
+    label: 'Claude Sonnet 4.6',
+    description: '显式指定 Sonnet 4.6 版本',
+  },
+  {
     id: 'default',
     label: 'Default',
     description: '恢复 Claude Code 默认模型',
@@ -198,6 +213,16 @@ const CODEX_MODEL_PRESETS: ModelPresetDef[] = [
     id: 'gpt-5.3-codex',
     label: 'GPT-5.3 Codex',
     description: '代码工程专项优化',
+  },
+  {
+    id: 'gpt-6-astra',
+    label: 'GPT-6 Astra',
+    description: '下一代旗舰编程与多步推理',
+  },
+  {
+    id: 'gpt-6.1-sol',
+    label: 'GPT-6.1 Sol',
+    description: '高速精准工程协作模型',
   },
   {
     id: 'o3',
@@ -441,10 +466,17 @@ const CLAUDE_COMMANDS: SlashCommandDef[] = [
   {
     command: '/model',
     label: '切换模型',
-    description: '直接点选切换 Sonnet / Opus / Haiku',
+    description: '直接点选切换 Sonnet / Opus / Haiku / Fable',
     category: 'settings',
     directAction: 'open_model_picker',
     managedAction: 'open_settings',
+  },
+  {
+    command: '/effort',
+    label: '推理强度',
+    description: '调整思考预算（low / medium / high / max）',
+    category: 'settings',
+    takesArgs: true,
   },
   {
     command: '/compact',
@@ -492,10 +524,35 @@ const CLAUDE_COMMANDS: SlashCommandDef[] = [
     directAction: 'clear_chat',
   },
   {
+    command: '/fast',
+    label: '极速模式',
+    description: '切换快速输出模式',
+    category: 'settings',
+  },
+  {
+    command: '/context',
+    label: '上下文占用',
+    description: '查看当前上下文窗口分布与占用',
+    category: 'session',
+  },
+  {
+    command: '/cost',
+    label: '费用统计',
+    description: '查看当前会话 Token 与费用',
+    category: 'session',
+  },
+  {
     command: '/mcp',
     label: 'MCP 服务',
     description: '查看与管理 MCP 连接状态',
     category: 'settings',
+    opensInteractiveMenu: true,
+  },
+  {
+    command: '/agents',
+    label: '子代理',
+    description: '查看或管理自定义子代理配置',
+    category: 'workflow',
     opensInteractiveMenu: true,
   },
   {
@@ -506,15 +563,15 @@ const CLAUDE_COMMANDS: SlashCommandDef[] = [
     opensInteractiveMenu: true,
   },
   {
-    command: '/cost',
-    label: '费用统计',
-    description: '查看当前会话 Token 与费用',
-    category: 'session',
-  },
-  {
     command: '/status',
     label: '状态',
     description: '查看当前模型、登录与环境状态',
+    category: 'session',
+  },
+  {
+    command: '/diff',
+    label: '查看 Diff',
+    description: '查看当前工作区变更差异',
     category: 'session',
   },
   {
@@ -529,6 +586,19 @@ const CLAUDE_COMMANDS: SlashCommandDef[] = [
     description: '选择并恢复历史会话',
     category: 'session',
     opensInteractiveMenu: true,
+  },
+  {
+    command: '/fork',
+    label: '分叉会话',
+    description: '从当前节点分叉出独立会话',
+    category: 'workflow',
+    opensInteractiveMenu: true,
+  },
+  {
+    command: '/doctor',
+    label: '环境诊断',
+    description: '检查安装、认证与运行时健康状态',
+    category: 'session',
   },
   {
     command: '/help',
@@ -592,11 +662,38 @@ const CODEX_COMMANDS: SlashCommandDef[] = [
     managedAction: 'mode_plan',
   },
   {
+    command: '/fast',
+    label: '极速模式',
+    description: '切换 Fast 输出加速档位',
+    category: 'settings',
+  },
+  {
     command: '/new',
     label: '新对话',
     description: '清空当前上下文开始新任务',
     category: 'session',
     directAction: 'clear_chat',
+  },
+  {
+    command: '/resume',
+    label: '恢复会话',
+    description: '选择并恢复历史 Codex 会话',
+    category: 'session',
+    opensInteractiveMenu: true,
+  },
+  {
+    command: '/fork',
+    label: '分叉会话',
+    description: '从当前节点创建分支会话',
+    category: 'workflow',
+    opensInteractiveMenu: true,
+  },
+  {
+    command: '/agent',
+    label: '切换代理',
+    description: '查看或切换协作中的子代理线程',
+    category: 'workflow',
+    opensInteractiveMenu: true,
   },
   {
     command: '/diff',
@@ -921,7 +1018,9 @@ const INTERACTIVE_SLASH_SET = new Set([
   '/fork',
   '/mode',
   '/thinking',
+  '/effort',
   '/theme',
+  '/agent',
   '/agents',
   '/skills',
 ]);
@@ -943,8 +1042,8 @@ const QUICK_TOOL_ALLOWLIST: Record<
   string[]
 > = {
   agy: ['/plan', '/boost', '/goal', '/grill-me', '/status'],
-  claude: ['/plan', '/review', '/cost', '/status', '/memory'],
-  codex: ['/plan', '/review', '/diff', '/status', '/mcp'],
+  claude: ['/plan', '/effort', '/review', '/context', '/cost', '/status', '/memory'],
+  codex: ['/plan', '/review', '/diff', '/resume', '/status', '/mcp', '/fast'],
   opencode: ['/sessions', '/undo', '/redo', '/status'],
   pi: ['/thinking', '/tree', '/fork', '/session', '/reload'],
   zcode: ['/mode', '/expert', '/rewind', '/goal', '/skill'],

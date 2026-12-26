@@ -4,6 +4,7 @@ import {
   getMaxUserSeq,
   loadQueuedHerdrMsgs,
   normalizeQueuedText,
+  QUEUED_HERDR_PENDING_TTL_MS,
   QUEUED_HERDR_STORAGE_KEY,
   QUEUED_HERDR_TTL_MS,
   type ReconcilableQueuedMessage,
@@ -15,20 +16,23 @@ interface TestQueuedMsg extends ReconcilableQueuedMessage {
   id: string;
 }
 
-function userItem(seq: number, text: string): TimelineItem {
+const DEFAULT_TEST_TS = '2026-12-20T00:00:00.000Z';
+const DEFAULT_TEST_TS_MS = Date.parse(DEFAULT_TEST_TS);
+
+function userItem(seq: number, text: string, timestamp = DEFAULT_TEST_TS): TimelineItem {
   return {
     kind: 'user',
     seq,
-    timestamp: '2026-12-20T00:00:00.000Z',
+    timestamp,
     text,
   };
 }
 
-function systemItem(seq: number, text: string): TimelineItem {
+function systemItem(seq: number, text: string, timestamp = DEFAULT_TEST_TS): TimelineItem {
   return {
     kind: 'system',
     seq,
-    timestamp: '2026-12-20T00:00:00.000Z',
+    timestamp,
     level: 'info',
     text,
   };
@@ -39,13 +43,15 @@ function queuedMsg(
   text: string,
   baseUserSeq: number,
   status: TestQueuedMsg['status'] = 'queued',
+  overrides?: Partial<Pick<TestQueuedMsg, 'createdAt' | 'nativeSessionId'>>,
 ): TestQueuedMsg {
   return {
     id,
     text,
     baseUserSeq,
     status,
-    createdAt: 1_700_000_000_000,
+    createdAt: DEFAULT_TEST_TS_MS,
+    ...overrides,
   };
 }
 
@@ -134,6 +140,103 @@ describe('herdr-queue helpers', () => {
     const empty: TestQueuedMsg[] = [];
     expect(reconcileQueuedMessages(empty, [userItem(1, 'ok')])).toBe(empty);
   });
+
+  it('drops queued entries strictly older than the loaded tail window (04:06Z vs 06:55Z..07:05Z)', () => {
+    const stale = queuedMsg('q-1948', 'already answered long ago', 1947, 'queued', {
+      createdAt: Date.parse('2026-12-22T04:06:00.000Z'),
+    });
+    const failed = queuedMsg('f-old', 'draft to retry', 1947, 'failed', {
+      createdAt: Date.parse('2026-12-22T04:06:00.000Z'),
+    });
+    const tailItems = [
+      userItem(2100, 'later turn', '2026-12-22T06:55:00.000Z'),
+      systemItem(2200, 'done', '2026-12-22T07:05:00.000Z'),
+    ];
+
+    expect(reconcileQueuedMessages([stale, failed], tailItems)).toEqual([failed]);
+
+    // Explicit earliestLoadedTsMs also evicts even when items is sparse or empty.
+    const explicitBoundary = Date.parse('2026-12-22T04:07:00.000Z');
+    const atGraceBoundary = reconcileQueuedMessages([stale], [], {
+      earliestLoadedTsMs: explicitBoundary,
+    });
+    expect(atGraceBoundary).toEqual([stale]);
+    expect(reconcileQueuedMessages([stale], [], { earliestLoadedTsMs: explicitBoundary + 1 })).toEqual([]);
+  });
+
+  it('does not drop fresh queued entries newer than the loaded tail window or when items.length < 2', () => {
+    const tailItems = [
+      userItem(2100, 'recent turn', '2026-12-22T06:55:00.000Z'),
+      systemItem(2200, 'working', '2026-12-22T07:05:00.000Z'),
+    ];
+    const fresh = queuedMsg('q-fresh', 'follow up', 2100, 'queued', {
+      createdAt: Date.parse('2026-12-22T07:06:00.000Z'),
+    });
+    const withinGrace = queuedMsg('q-grace', 'near start', 2100, 'queued', {
+      createdAt: Date.parse('2026-12-22T06:54:00.000Z'),
+    });
+    const queued = [fresh, withinGrace];
+
+    expect(reconcileQueuedMessages(queued, tailItems)).toBe(queued);
+
+    // A single loaded item does not trigger implicit tail-window eviction.
+    const olderThanSingle = queuedMsg('q-single', 'wait', 100, 'queued', {
+      createdAt: Date.parse('2026-12-22T04:06:00.000Z'),
+    });
+    const singleList = [olderThanSingle];
+    expect(
+      reconcileQueuedMessages(singleList, [userItem(2100, 'only item', '2026-12-22T06:55:00.000Z')]),
+    ).toBe(singleList);
+  });
+
+  it('drops queued/sending entries when activeSessionId differs from entry.nativeSessionId', () => {
+    const oldSessionQueued = queuedMsg('q-old', '继续', 1, 'queued', {
+      nativeSessionId: 'session-old',
+    });
+    const oldSessionSending = queuedMsg('s-old', 'hi', 1, 'sending', {
+      nativeSessionId: 'session-old',
+    });
+    const oldSessionFailed = queuedMsg('f-old', 'keep draft', 1, 'failed', {
+      nativeSessionId: 'session-old',
+    });
+    const currentQueued = queuedMsg('q-cur', '继续', 1, 'queued', {
+      nativeSessionId: 'session-new',
+    });
+    const untaggedQueued = queuedMsg('q-none', 'untagged', 1, 'queued');
+
+    // Old-session entry must be dropped without consuming the newer "继续" belonging to currentQueued.
+    const result = reconcileQueuedMessages(
+      [oldSessionQueued, oldSessionSending, oldSessionFailed, currentQueued, untaggedQueued],
+      [userItem(2, '继续')],
+      { activeSessionId: 'session-new' },
+    );
+    expect(result).toEqual([oldSessionFailed, untaggedQueued]);
+
+    // Keeping matching/untagged entries when nothing matches returns same array reference.
+    const stable = [currentQueued, untaggedQueued];
+    expect(reconcileQueuedMessages(stable, [userItem(1, 'other')], { activeSessionId: 'session-new' })).toBe(
+      stable,
+    );
+  });
+
+  it('evicts pending entries past QUEUED_HERDR_PENDING_TTL_MS when nowMs is supplied (number or options)', () => {
+    const base = DEFAULT_TEST_TS_MS;
+    const expired = queuedMsg('q-exp', 'stale', 5, 'queued', {
+      createdAt: base - QUEUED_HERDR_PENDING_TTL_MS - 1,
+    });
+    const boundary = queuedMsg('q-edge', 'edge', 5, 'queued', {
+      createdAt: base - QUEUED_HERDR_PENDING_TTL_MS,
+    });
+    const failedOld = queuedMsg('f-old', 'draft', 5, 'failed', {
+      createdAt: base - QUEUED_HERDR_PENDING_TTL_MS - 60_000,
+    });
+
+    expect(reconcileQueuedMessages([expired, boundary, failedOld], [], base)).toEqual([boundary, failedOld]);
+    expect(reconcileQueuedMessages([expired, boundary, failedOld], [], { nowMs: base })).toEqual([
+      boundary,
+      failedOld,
+    ]);
+  });
 });
 
 describe('herdr-queue persistence', () => {
@@ -200,26 +303,50 @@ describe('herdr-queue persistence', () => {
     });
   });
 
-  it('prunes entries older than the 12-hour TTL and retains entries right at the boundary', () => {
-    const expired: TestQueuedMsg = {
-      id: 'old',
-      text: 'expired',
+  it('prunes queued/sending older than 30 min while keeping failed drafts up to 12 hours', () => {
+    const expiredQueued: TestQueuedMsg = {
+      id: 'q-exp',
+      text: 'stale queued',
       baseUserSeq: 1,
       status: 'queued',
-      createdAt: BASE_NOW - QUEUED_HERDR_TTL_MS - 1,
+      createdAt: BASE_NOW - QUEUED_HERDR_PENDING_TTL_MS - 1,
     };
-    const boundary: TestQueuedMsg = {
-      id: 'edge',
-      text: 'still valid',
+    const expiredSending: TestQueuedMsg = {
+      id: 's-exp',
+      text: 'stale sending',
       baseUserSeq: 2,
-      status: 'queued',
+      status: 'sending',
+      createdAt: BASE_NOW - QUEUED_HERDR_PENDING_TTL_MS - 1,
+    };
+    const boundarySending: TestQueuedMsg = {
+      id: 's-edge',
+      text: 'edge sending',
+      baseUserSeq: 3,
+      status: 'sending',
+      createdAt: BASE_NOW - QUEUED_HERDR_PENDING_TTL_MS,
+    };
+    const failedWithin12h: TestQueuedMsg = {
+      id: 'f-keep',
+      text: 'failed draft',
+      baseUserSeq: 4,
+      status: 'failed',
       createdAt: BASE_NOW - QUEUED_HERDR_TTL_MS,
     };
+    const failedExpired: TestQueuedMsg = {
+      id: 'f-exp',
+      text: 'expired failed draft',
+      baseUserSeq: 5,
+      status: 'failed',
+      createdAt: BASE_NOW - QUEUED_HERDR_TTL_MS - 1,
+    };
 
-    saveQueuedHerdrMsgs({ '%1': [expired, boundary], '%2': [expired] });
+    saveQueuedHerdrMsgs({
+      '%1': [expiredQueued, expiredSending, boundarySending, failedWithin12h, failedExpired],
+      '%2': [expiredQueued],
+    });
 
     expect(loadQueuedHerdrMsgs<TestQueuedMsg>(BASE_NOW)).toEqual({
-      '%1': [boundary],
+      '%1': [{ ...boundarySending, status: 'queued' }, failedWithin12h],
     });
   });
 

@@ -414,7 +414,7 @@ export function ServersTab({
       ? remoteGpuMap[selectedGpuOption.sshAlias]
       : undefined;
   const displayedGpus =
-    selectedGpuOption?.kind === 'local' ? (sys?.gpus ?? []) : (selectedRemoteGpu?.gpus ?? []);
+    selectedGpuOption?.kind === 'local' && sys ? sys.gpus : (selectedRemoteGpu?.gpus ?? []);
   const isSelectedGpuLoading =
     selectedGpuOption?.kind === 'ssh' &&
     Boolean(selectedGpuOption.sshAlias) &&
@@ -688,11 +688,33 @@ export function ServersTab({
           )}
 
           {/* Unified Pluto GPU Machine Selector + Telemetry Grid */}
-          {gpuTargetOptions.length > 0 && selectedGpuOption && (
+          {serverInfo && serverInfo.engines.length > 0 && (
+            <div role="group" className="flex flex-wrap gap-1.5" aria-label="可用引擎">
+              {serverInfo.engines.map((eng) => (
+                <span
+                  key={eng.id}
+                  title={eng.path || eng.label}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--entry)] px-2.5 py-1 text-[11px] font-medium"
+                  style={{ color: eng.available ? 'var(--primary)' : 'var(--tertiary)' }}
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: eng.available ? 'var(--ok)' : 'var(--tertiary)' }}
+                  />
+                  <span>{eng.label}</span>
+                  {eng.available && eng.version && (
+                    <span className="font-mono text-[10px] text-[var(--secondary)]">{eng.version}</span>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {gpuTargetOptions.length > 0 && selectedGpuOption && sys && (
             <GpuSection
               options={gpuTargetOptions}
               selected={selectedGpuOption}
-              localGpus={sys?.gpus ?? []}
+              localGpus={sys.gpus}
               displayedGpus={displayedGpus}
               remoteGpuMap={remoteGpuMap}
               selectedRemoteGpu={selectedRemoteGpu}
@@ -980,12 +1002,12 @@ export function ServersTab({
       )}
 
       {/* GPU Machine Picker Modal */}
-      {selectedGpuOption && (
+      {selectedGpuOption && sys && (
         <GpuMachinePickerModal
           open={visible && gpuPickerOpen}
           options={gpuTargetOptions}
           selectedId={selectedGpuOption.id}
-          localGpus={sys?.gpus ?? []}
+          localGpus={sys.gpus}
           remoteGpuMap={remoteGpuMap}
           loadingAlias={remoteGpuLoading}
           onSelect={handleSelectGpuTarget}

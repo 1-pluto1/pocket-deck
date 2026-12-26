@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import type { HerdrStatus, UsageDashboardResponse } from '@pocket-deck/shared';
-import type { PocketDeckApi } from '../lib/api';
+import { Loader2, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAndroidBack } from '../lib/android-bridge';
-import { formatSyncTime, type DailySplitBy, type UsageMetric, type UsageRange } from '../lib/usage-analytics';
+import type { PocketDeckApi } from '../lib/api';
+import { type DailySplitBy, formatSyncTime, type UsageMetric, type UsageRange } from '../lib/usage-analytics';
 import { UsageBreakdownSection } from './usage/UsageBreakdownSection';
 import { UsageControlsBar } from './usage/UsageControlsBar';
 import { UsageFeedSettingsDrawer } from './usage/UsageFeedSettingsDrawer';
@@ -211,11 +211,7 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
     setHoveredDate(null);
   }, []);
 
-  const handleSelectDate = useCallback((date: string | null, toggle = true) => {
-    if (!date) {
-      setPinnedDate(null);
-      return;
-    }
+  const handleSelectDate = useCallback((date: string, toggle = true) => {
     setPinnedDate((cur) => (toggle && cur === date ? null : date));
   }, []);
 
@@ -224,8 +220,8 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
       setModelFilter((cur) => (cur === key ? null : key));
     } else if (split === 'harness') {
       setHarnessFilter((cur) => (cur === key ? null : key));
-    } else if (split === 'machine') {
-      setMachineFilter((cur) => (cur === key ? null : key));
+    } else {
+      setMachineFilter(key);
     }
   }, []);
 
@@ -460,8 +456,8 @@ export function UsageTab({ api, herdrStatus, visible, onOpenChat, onToast }: Usa
             />
 
             <UsageLivePaceSection
-              recent1hSamples={data?.speed.recent1hSamples}
-              recent1hP50Tps={data?.speed.recent1hP50Tps}
+              recent1hSamples={speedHeadline.recent1hSamples}
+              recent1hP50Tps={speedHeadline.recent1hP50Tps}
               filteredRecentSamples={filteredRecentSamples}
             />
 

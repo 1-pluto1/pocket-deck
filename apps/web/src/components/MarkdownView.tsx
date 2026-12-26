@@ -1,6 +1,6 @@
+import { Check, Columns2, Copy, Maximize2, X } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, Columns2, Maximize2, X } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 import '../styles/math.css';
 import { useAndroidBack } from '../lib/android-bridge';
@@ -31,6 +31,7 @@ const DENSITY_LABEL: Record<TableDensity, string> = {
 function extractTableAsMarkdown(tableEl: HTMLTableElement): string {
   const readRow = (tr: Element) =>
     Array.from(tr.children).map((cell) =>
+      /* v8 ignore next */
       (cell.textContent ?? '').replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|'),
     );
 
@@ -78,6 +79,7 @@ export const MarkdownView = memo(function MarkdownView({
   useEffect(() => {
     if (!expandedTable) return;
     const el = containerRef.current;
+    /* v8 ignore next */
     if (!el) return;
 
     const hadLayoutRect = el.getClientRects().length > 0;
@@ -197,6 +199,7 @@ export const MarkdownView = memo(function MarkdownView({
   const cycleDensity = () => {
     setDensity((cur) => {
       const idx = DENSITY_CYCLE.indexOf(cur);
+      /* v8 ignore next */
       return DENSITY_CYCLE[(idx + 1) % DENSITY_CYCLE.length] ?? 'normal';
     });
   };

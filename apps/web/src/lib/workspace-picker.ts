@@ -34,7 +34,7 @@ export function getPathBasename(fullPath: string): string {
   if (!clean) return '';
   if (clean === '/' || clean === '~') return clean;
   const parts = clean.split('/').filter(Boolean);
-  return parts[parts.length - 1] || clean;
+  return parts[parts.length - 1]!;
 }
 
 export function getParentDisplayPath(fullPath: string): string {
@@ -89,11 +89,11 @@ export function buildWorkspaceSuggestions(input: {
     ordered.push(norm);
   };
 
-  add(input.activeCwd);
-  for (const cwd of input.recentCwds ?? []) add(cwd);
-  for (const cwd of input.agentCwds ?? []) add(cwd);
-  add(input.defaultCwd);
   for (const cwd of input.workspaces ?? []) add(cwd);
+  add(input.defaultCwd);
+  for (const cwd of input.agentCwds ?? []) add(cwd);
+  for (const cwd of input.recentCwds ?? []) add(cwd);
+  add(input.activeCwd);
 
   const items: WorkspaceSuggestion[] = ordered.map((dirPath) => ({
     path: dirPath,
@@ -174,9 +174,7 @@ export function buildWorkspaceTree(suggestions: WorkspaceSuggestion[]): Workspac
 
     const built = rawChildren.map((item) => {
       const label =
-        parentPath !== null && item.path.startsWith(prefix)
-          ? item.path.slice(prefix.length) || item.name
-          : item.name;
+        parentPath !== null && item.path.startsWith(prefix) ? item.path.slice(prefix.length) : item.name;
       const children = buildNodes(item.path, depth + 1);
       const descendantCount = children.reduce((sum, child) => sum + 1 + child.descendantCount, 0);
       return {

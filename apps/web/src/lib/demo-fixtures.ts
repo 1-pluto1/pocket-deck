@@ -1171,6 +1171,14 @@ export function createInitialDemoState(): DemoState {
         allow: ['Bash(vitest run*)'],
         deny: [],
       },
+      'codex:global': {
+        allow: ['git status', 'git diff', 'pnpm test'],
+        deny: ['rm -rf', 'sudo'],
+      },
+      'codex:project': {
+        allow: ['pytest'],
+        deny: [],
+      },
     },
     workspaces: createInitialWorkspaces(),
   };
@@ -1399,7 +1407,7 @@ export function listDemoFiles(
   // Browsing allowedRoot (/workspace) for DirectoryPickerSheet
   if (cleanCwd === '/workspace' && !cleanRel) {
     const entries: FileEntry[] = Array.from(state.workspaces.keys()).map((wsPath) => {
-      const name = wsPath.split('/').pop() ?? wsPath;
+      const name = wsPath.split('/').pop()!;
       return {
         name,
         path: name,
@@ -1430,7 +1438,6 @@ export function listDemoFiles(
   for (const file of ws.files) {
     if (prefix && !file.rel.startsWith(prefix)) continue;
     const remainder = prefix ? file.rel.slice(prefix.length) : file.rel;
-    if (!remainder) continue;
     const slashIdx = remainder.indexOf('/');
     if (slashIdx >= 0) {
       const dirName = remainder.slice(0, slashIdx);

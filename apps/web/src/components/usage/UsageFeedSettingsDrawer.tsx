@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { PocketDeckApi } from '../../lib/api';
 
 export interface UsageFeedSettingsDrawerProps {

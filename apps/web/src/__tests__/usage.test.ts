@@ -1,6 +1,3 @@
-import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   DailyTpsPoint,
   LocalSpeedSummary,
@@ -10,6 +7,9 @@ import type {
   UsageFeedSnapshot,
   UsageRow,
 } from '@pocket-deck/shared';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UsageTab } from '../components/UsageTab';
 import { __resetBackBridgeForTests } from '../lib/android-bridge';
 import { PocketDeckApi } from '../lib/api';
@@ -33,7 +33,6 @@ import {
   filterRowsByDate,
   filterRowsByRange,
   filterUsageRows,
-  niceChartScale,
   fmtInt,
   fmtMs,
   fmtPct,
@@ -47,6 +46,7 @@ import {
   formatSyncTime,
   getTodayShanghai,
   machineDisplayLabel,
+  niceChartScale,
   resolveSpeedHeadlineForScope,
   selectMachineRows,
   speedTierLabel,

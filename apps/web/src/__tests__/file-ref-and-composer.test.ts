@@ -1,11 +1,11 @@
 import { act, createElement, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MarkdownView } from '../components/MarkdownView';
-import { TimelineView } from '../components/TimelineView';
 import { ConversationNoticePills } from '../components/chat/ChatTimelineChrome';
 import { ChatToolsSheet } from '../components/chat/ChatToolsSheet';
 import { ComposerBar } from '../components/chat/ComposerBar';
+import { MarkdownView } from '../components/MarkdownView';
+import { TimelineView } from '../components/TimelineView';
 import { FilePreviewView } from '../components/workspace/FilePreviewView';
 import type { PocketDeckApi } from '../lib/api';
 import { buildWrappedCommandSuggestion } from '../lib/cli-permissions';

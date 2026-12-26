@@ -7,8 +7,8 @@ import {
   fmtTps,
   fmtTpsNum,
   fmtUsd,
-  speedTierLabel,
   type ModelLeaderboardRow,
+  speedTierLabel,
 } from '../../lib/usage-analytics';
 
 export interface ModelDetailPanelProps {

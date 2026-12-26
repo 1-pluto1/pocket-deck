@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ClipboardPaste, CornerDownLeft, Delete, Eraser, Keyboard } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  DEFAULT_MODIFIERS,
   consumeOneshotModifiers,
   cycleModifier,
+  DEFAULT_MODIFIERS,
   encodePrintableKey,
   encodeSpecialKey,
   isModifierActive,

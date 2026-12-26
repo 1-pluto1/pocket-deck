@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
 import type { ChatEvent } from '@pocket-deck/shared';
+import { describe, expect, it } from 'vitest';
 import { parsePairingUri } from '../lib/api';
 import {
   appendEventsToTimeline,
@@ -7,13 +7,8 @@ import {
   mergeChatEvents,
   reduceChatEvents,
 } from '../lib/chat-reducer';
-import { escapeHtml, renderMarkdownToHtml } from '../lib/markdown';
 import { detectCodeLanguage, highlightCodeLines } from '../lib/code-highlight';
-import {
-  isStaleWorkspacePath,
-  pruneStaleRecentWorkspaces,
-  recordRecentWorkspace,
-} from '../lib/workspace-picker';
+import { escapeHtml, renderMarkdownToHtml } from '../lib/markdown';
 import { dedupeSshHosts, getGpuHostCandidates } from '../lib/ssh-hosts';
 import {
   getServerDisplayName,
@@ -21,6 +16,11 @@ import {
   normalizeBaseUrl,
   pickFallbackNodeName,
 } from '../lib/storage';
+import {
+  isStaleWorkspacePath,
+  pruneStaleRecentWorkspaces,
+  recordRecentWorkspace,
+} from '../lib/workspace-picker';
 
 describe('chat-reducer', () => {
   it('reduces full turn lifecycle with thinking, text, tools, and usage', () => {

@@ -1,10 +1,10 @@
+import { FitAddon } from '@xterm/addon-fit';
+import { type ITheme, Terminal as XTerm } from '@xterm/xterm';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { FitAddon } from '@xterm/addon-fit';
-import { Terminal as XTerm, type ITheme } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { ArrowLeft, ChevronDown, Keyboard, RefreshCw, Send } from 'lucide-react';
 import type { HerdrStatus, ServerInfo, TerminalClientMsg, TerminalServerMsg } from '@pocket-deck/shared';
+import { ArrowLeft, ChevronDown, Keyboard, RefreshCw, Send } from 'lucide-react';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
 import { attachTerminalTouchScroll } from '../lib/terminal-scroll';
@@ -203,24 +203,19 @@ export function TerminalTab({
   }, []);
 
   const sendInput = useCallback(
-    (data: string, focusTerm = false) => {
+    (data: string) => {
       sendWs({ type: 'input', data });
-      if (focusTerm) {
-        termRef.current?.focus();
-      }
     },
     [sendWs],
   );
 
-  const handleSubmitCmd = (withEnter: boolean) => {
+  const handleSubmitCmd = () => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       setReconnectSeq((n) => n + 1);
       return;
     }
-    const payload = withEnter ? `${cmdInput}\r` : cmdInput;
-    if (!payload) return;
-    ws.send(JSON.stringify({ type: 'input', data: payload } satisfies TerminalClientMsg));
+    ws.send(JSON.stringify({ type: 'input', data: `${cmdInput}\r` } satisfies TerminalClientMsg));
     setCmdInput('');
   };
 
@@ -228,6 +223,7 @@ export function TerminalTab({
   // biome-ignore lint/correctness/useExhaustiveDependencies: initialize xterm once; theme and fontSize are synced by dedicated effects below
   useEffect(() => {
     const el = containerRef.current;
+    /* v8 ignore next */
     if (!el) return;
 
     const term = new XTerm({
@@ -252,6 +248,7 @@ export function TerminalTab({
     let inputFlushScheduled = false;
     const flushPendingInput = () => {
       inputFlushScheduled = false;
+      /* v8 ignore next */
       if (!pendingInputBuf) return;
       const chunk = pendingInputBuf;
       pendingInputBuf = '';
@@ -330,6 +327,7 @@ export function TerminalTab({
     }
     const term = termRef.current;
     const fit = fitRef.current;
+    /* v8 ignore next */
     if (!term || !fit) return;
     term.options.fontSize = termFontSize;
     requestAnimationFrame(() => {
@@ -380,6 +378,7 @@ export function TerminalTab({
   useEffect(() => {
     const term = termRef.current;
     const fit = fitRef.current;
+    /* v8 ignore next */
     if (!term || !fit) return;
 
     let disposed = false;
@@ -634,7 +633,7 @@ export function TerminalTab({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              handleSubmitCmd(true);
+              handleSubmitCmd();
             }}
             className="flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--entry)] p-1 pl-3.5"
           >

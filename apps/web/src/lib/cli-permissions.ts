@@ -35,12 +35,16 @@ const CLAUDE_ALLOW_PRESETS: PermissionPresetChip[] = [
   { rule: 'Bash(git diff*)', label: 'git diff' },
   { rule: 'Read', label: 'Read' },
   { rule: 'Edit', label: 'Edit' },
+  { rule: 'Write', label: 'Write' },
+  { rule: 'Glob', label: 'Glob' },
+  { rule: 'Grep', label: 'Grep' },
 ];
 
 const CLAUDE_DENY_PRESETS: PermissionPresetChip[] = [
   { rule: 'Bash(rm -rf*)', label: 'rm -rf' },
   { rule: 'Bash(sudo*)', label: 'sudo' },
   { rule: 'Bash(git reset --hard*)', label: 'git reset --hard' },
+  { rule: 'Bash(git push --force*)', label: 'git push --force' },
 ];
 
 const CODEX_ALLOW_PRESETS: PermissionPresetChip[] = [
@@ -49,6 +53,8 @@ const CODEX_ALLOW_PRESETS: PermissionPresetChip[] = [
   { rule: 'pnpm test', label: 'pnpm test' },
   { rule: 'pytest', label: 'pytest' },
   { rule: 'curl', label: 'curl' },
+  { rule: 'git log', label: 'git log' },
+  { rule: 'make', label: 'make' },
 ];
 
 const CODEX_DENY_PRESETS: PermissionPresetChip[] = [
@@ -84,7 +90,11 @@ export function buildWrappedCommandSuggestion(engine: CliPermissionEngine, rawIn
   if (engine === 'agy') {
     return `command(${trimmed})`;
   }
-  if (/^(?:Read|Edit|Write|Glob|Grep|WebFetch|WebSearch)$/i.test(trimmed)) {
+  if (
+    /^(?:Read|Edit|Write|Glob|Grep|WebFetch|WebSearch|NotebookEdit|TodoWrite|Task|Agent|Bash|Skill)$/i.test(
+      trimmed,
+    )
+  ) {
     return null;
   }
   return `Bash(${trimmed})`;

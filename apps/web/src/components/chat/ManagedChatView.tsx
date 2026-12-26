@@ -152,14 +152,25 @@ export function ManagedChatView({
                   {session?.title || '会话加载中…'}
                 </span>
                 {session && session.engine !== 'shell' && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenSettings(session)}
-                    className="max-w-[130px] shrink-0 truncate rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--accent)] active:opacity-75"
-                    title="点击切换模型或权限模式"
-                  >
-                    {session.model || session.engine}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onOpenSettings(session)}
+                      className="max-w-[130px] shrink-0 truncate rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--accent)] active:opacity-75"
+                      title="点击切换模型或权限模式"
+                    >
+                      {session.model || session.engine}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenTools('main')}
+                      className="max-w-[88px] shrink-0 truncate rounded-full bg-[var(--code-bg)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--secondary)] active:opacity-75"
+                      title="点击切换执行模式"
+                      aria-label={`当前模式 ${session.mode}`}
+                    >
+                      {session.mode}
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -249,7 +260,6 @@ export function ManagedChatView({
           sending={sending}
           onClose={onCloseTools}
           onOpenModelPicker={() => onOpenSettings(session)}
-          onRunCompact={() => {}}
           onRunClear={onRunClear}
           onSelectSlashCommand={onSelectSlashCommand}
           onSwitchManagedMode={onSwitchManagedMode}
