@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import type { GitStatusResponse } from '@pocket-deck/shared';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -8,7 +8,7 @@ import {
   MessageSquare,
   WrapText,
 } from 'lucide-react';
-import type { GitStatusResponse } from '@pocket-deck/shared';
+import { type CSSProperties, useEffect, useMemo, useState } from 'react';
 import { parseUnifiedDiff } from './diff-utils';
 
 export interface GitStatusListProps {

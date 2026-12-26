@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, FolderGit2, RefreshCw } from 'lucide-react';
 import type { FileEntry, GitStatusResponse, HerdrStatus, ServerInfo, Snippet } from '@pocket-deck/shared';
+import { ChevronDown, FolderGit2, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
 import { getParentRelDir } from '../lib/file-ref';
@@ -18,14 +18,14 @@ import { DirectoryPickerSheet } from './DirectoryPicker';
 import {
   loadCodeFontSize,
   loadCodeWrap,
+  type PreviewFile,
   saveCodeFontSize,
   saveCodeWrap,
-  type PreviewFile,
 } from './workspace/diff-utils';
 import { FileBrowserView } from './workspace/FileBrowserView';
 import { FilePreviewView } from './workspace/FilePreviewView';
 import { GitDiffReader, GitStatusList } from './workspace/GitDiffView';
-import { SnippetsView, type SnippetResultEntry } from './workspace/SnippetsView';
+import { type SnippetResultEntry, SnippetsView } from './workspace/SnippetsView';
 
 export interface PendingWorkspaceFileOpen {
   id: number;
@@ -183,6 +183,7 @@ export function WorkspaceTab({
 
   const openFileDiff = useCallback(
     async (filePath?: string) => {
+      /* v8 ignore next */
       if (!cwd) return;
       setSelectedDiffFile(filePath ?? '__ALL__');
       setDiffLoading(true);
@@ -230,6 +231,7 @@ export function WorkspaceTab({
   );
 
   const openFile = async (entry: FileEntry) => {
+    /* v8 ignore next */
     if (!cwd) return;
     if (entry.isDir) {
       await loadDir(entry.path);

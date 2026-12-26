@@ -19,11 +19,13 @@
     "format:check": "biome format .",
     "check": "biome check .",
     "test": "pnpm --filter @pocket-deck/daemon test && pnpm --filter @pocket-deck/web test",
+    "test:coverage": "pnpm --filter @pocket-deck/daemon test:coverage && pnpm --filter @pocket-deck/web test:coverage",
     "start": "node packages/daemon/dist/cli.js start",
     "pack:npm": "node scripts/pack-npm.mjs",
     "android:sync": "pnpm --filter @pocket-deck/web android:sync"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10"
+    "@biomejs/biome": "^2.6.10",
+    "@vitest/coverage-v8": "3.2.7"
   }
 }

@@ -1,6 +1,6 @@
-import { useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
-import { ChevronDown, ChevronRight, Loader2, Play, Plus, Trash2 } from 'lucide-react';
 import type { Snippet, SnippetRunResult } from '@pocket-deck/shared';
+import { ChevronDown, ChevronRight, Loader2, Play, Plus, Trash2 } from 'lucide-react';
+import { type Dispatch, type FormEvent, type SetStateAction, useState } from 'react';
 import type { PocketDeckApi } from '../../lib/api';
 
 export interface SnippetResultEntry {

@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Copy, MessageSquare, WrapText } from 'lucide-react';
-import { TOKEN_COLOR_VAR, detectCodeLanguage, highlightCodeLines } from '../../lib/code-highlight';
+import { ArrowLeft, Check, Copy, ExternalLink, Loader2, MessageSquare, WrapText } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { detectCodeLanguage, highlightCodeLines, TOKEN_COLOR_VAR } from '../../lib/code-highlight';
 import { MarkdownView } from '../MarkdownView';
-import { INITIAL_LINE_LIMIT, PROSE_DOC_RE, formatBytes, type PreviewFile } from './diff-utils';
+import { formatBytes, INITIAL_LINE_LIMIT, PROSE_DOC_RE, type PreviewFile } from './diff-utils';
+
+const LazyPdfPreviewView = lazy(() =>
+  import('./PdfPreviewView').then((m) => ({ default: m.PdfPreviewView })),
+);
 
 export interface FilePreviewViewProps {
   file: PreviewFile;
@@ -64,6 +68,7 @@ export function FilePreviewView({
     const targetLine = file.focusLine;
     const rafId = window.requestAnimationFrame(() => {
       const container = readerBodyRef.current;
+      /* v8 ignore next */
       if (!container) return;
       const row = container.querySelector<HTMLElement>(`[data-line-no="${targetLine}"]`);
       row?.scrollIntoView?.({ block: 'center', behavior: 'auto' });
@@ -101,12 +106,14 @@ export function FilePreviewView({
     }
   };
   const isImg = file.mimeType.startsWith('image/');
+  const isPdf = file.mimeType.toLowerCase() === 'application/pdf' || /\.pdf$/i.test(file.rel);
   const fileName = file.rel.split('/').pop() || file.rel;
   const totalLines = rawCodeLines.length;
   const shownLines = highlightedLines.slice(0, visibleLinesLimit);
   const remainingLines = Math.max(0, totalLines - visibleLinesLimit);
 
   const handleAskWithLine = () => {
+    /* v8 ignore next */
     if (!onAskAgent) return;
     if (selectedLine !== null && rawCodeLines[selectedLine - 1] !== undefined) {
       const snippet = rawCodeLines[selectedLine - 1]!.trim();
@@ -165,7 +172,7 @@ export function FilePreviewView({
 
         <div className="flex items-center justify-between gap-2 px-3 pb-2 text-[11px] text-[var(--secondary)]">
           <span className="truncate font-mono text-[10.5px]">
-            {!isImg && !file.isBinary ? `${totalLines} 行 · ` : ''}
+            {!isImg && !isPdf && !file.isBinary ? `${totalLines} 行 · ` : ''}
             {formatBytes(file.sizeBytes)}
           </span>
 
@@ -186,7 +193,7 @@ export function FilePreviewView({
                 {effectiveRenderMd ? '源码' : '排版'}
               </button>
             )}
-            {!isImg && !file.isBinary && !effectiveRenderMd && (
+            {!isImg && !isPdf && !file.isBinary && !effectiveRenderMd && (
               <>
                 <button
                   type="button"
@@ -220,7 +227,19 @@ export function FilePreviewView({
                 </button>
               </>
             )}
-            {file.content !== undefined && (
+            {isPdf && (
+              <a
+                href={file.rawUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-6 items-center gap-1 rounded-full bg-[var(--code-bg)] px-2 text-[11px] font-medium text-[var(--content)] active:opacity-80"
+                aria-label="在新窗口打开或下载 PDF"
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>新窗口</span>
+              </a>
+            )}
+            {!isPdf && file.content !== undefined && (
               <button
                 type="button"
                 onClick={handleCopyFile}
@@ -239,14 +258,16 @@ export function FilePreviewView({
       {/* Full-Viewport Reader Body (strictly bounded within viewport width) */}
       <div
         ref={readerBodyRef}
-        className={`scrollbar-thin min-h-0 w-full min-w-0 max-w-full flex-1 overflow-y-auto ${
-          !isImg && !file.isBinary && !effectiveRenderMd && !activeWrap
-            ? 'overflow-x-auto'
-            : 'overflow-x-hidden'
+        className={`scrollbar-thin min-h-0 w-full min-w-0 max-w-full flex-1 ${
+          isPdf
+            ? 'flex flex-col overflow-hidden'
+            : !isImg && !file.isBinary && !effectiveRenderMd && !activeWrap
+              ? 'overflow-y-auto overflow-x-auto'
+              : 'overflow-y-auto overflow-x-hidden'
         }`}
         style={{
           backgroundColor:
-            !isImg && !file.isBinary && !effectiveRenderMd ? 'var(--code-view-bg)' : 'transparent',
+            !isImg && !isPdf && !file.isBinary && !effectiveRenderMd ? 'var(--code-view-bg)' : 'transparent',
           WebkitOverflowScrolling: 'touch',
         }}
       >
@@ -258,6 +279,17 @@ export function FilePreviewView({
               className="max-h-full max-w-full rounded-xl border border-[var(--border)] object-contain"
             />
           </div>
+        ) : isPdf ? (
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center gap-2 p-6 text-xs text-[var(--secondary)]">
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+                加载 PDF 查看器…
+              </div>
+            }
+          >
+            <LazyPdfPreviewView rawUrl={file.rawUrl} fileName={fileName} sizeBytes={file.sizeBytes} />
+          </Suspense>
         ) : file.isBinary ? (
           <div className="flex h-full items-center justify-center p-6 text-xs text-[var(--secondary)]">
             二进制文件（{formatBytes(file.sizeBytes)}）暂不支持文本预览

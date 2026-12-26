@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import type { FileEntry } from '@pocket-deck/shared';
 import {
   ChevronRight,
   Code2,
@@ -8,7 +8,7 @@ import {
   Loader2,
   Search,
 } from 'lucide-react';
-import type { FileEntry } from '@pocket-deck/shared';
+import { useMemo } from 'react';
 import { formatBytes } from './diff-utils';
 
 export interface FileBrowserViewProps {
