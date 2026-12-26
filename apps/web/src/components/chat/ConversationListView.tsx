@@ -1,26 +1,27 @@
-import { memo } from 'react';
+import type { ChatSession, HerdrAgentInfo, HerdrStatus } from '@pocket-deck/shared';
 import {
   Check,
   ChevronDown,
   ChevronRight,
   Download,
   FolderGit2,
+  MessageCircle,
   Plus,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
-import type { ChatSession, HerdrAgentInfo, HerdrStatus } from '@pocket-deck/shared';
+import { memo } from 'react';
 import {
   CONVERSATION_GROUP_META,
+  type ConversationGroupId,
+  type ConversationGroupMeta,
   classifyHerdrAgentGroup,
   isAgentUnreadDone,
   isGroupCollapsedByDefault,
-  type ConversationGroupId,
-  type ConversationGroupMeta,
   type ProjectGroupBucket,
 } from '../../lib/agent-groups';
-import { buildConversationDraftKey, type AgentGroupByMode } from '../../lib/drafts';
+import { type AgentGroupByMode, buildConversationDraftKey } from '../../lib/drafts';
 import { formatToolVerb, sanitizeDisplayText } from '../../lib/timeline-groups';
 import { relativeTime } from './types';
 
@@ -49,6 +50,7 @@ export interface ConversationListViewProps {
   onToggleAgentSearch: () => void;
   onChangeAgentQuery: (q: string) => void;
   onCloseAgentSearch: () => void;
+  onOpenQuickChat?: () => void;
   onOpenNew: () => void;
   onChangeAgentGroupBy: (mode: AgentGroupByMode) => void;
   onChangeAgentGroupFilter: (filter: ConversationGroupId | 'all') => void;
@@ -87,6 +89,7 @@ export const ConversationListView = memo(function ConversationListView({
   onToggleAgentSearch,
   onChangeAgentQuery,
   onCloseAgentSearch,
+  onOpenQuickChat,
   onOpenNew,
   onChangeAgentGroupBy,
   onChangeAgentGroupFilter,
@@ -207,12 +210,12 @@ export const ConversationListView = memo(function ConversationListView({
               <span className="font-mono text-xs text-[var(--secondary)]">{liveAgents.length}</span>
             )}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
             {liveAgents.length >= 4 && (
               <button
                 type="button"
                 onClick={onToggleAgentSearch}
-                className="flex h-8 w-8 items-center justify-center rounded-full transition"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition"
                 style={
                   agentSearchOpen
                     ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }
@@ -223,12 +226,24 @@ export const ConversationListView = memo(function ConversationListView({
                 <Search className="h-3.5 w-3.5" />
               </button>
             )}
+            {onOpenQuickChat && (
+              <button
+                type="button"
+                onClick={onOpenQuickChat}
+                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[var(--border)] bg-[var(--entry)] px-2.5 text-xs font-medium text-[var(--primary)] transition active:border-[var(--accent)] active:text-[var(--accent)]"
+                aria-label="随口聊聊"
+                title="随口聊聊（用完即焚）"
+              >
+                <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>聊聊</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onOpenNew}
-              className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--accent)] px-3 text-xs font-medium text-[var(--entry)] active:opacity-85"
+              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--accent)] px-3 text-xs font-medium text-[var(--entry)] active:opacity-85"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5 shrink-0" />
               <span>新建</span>
             </button>
           </div>
@@ -581,7 +596,8 @@ export const ConversationListView = memo(function ConversationListView({
                                   )}
                                 </div>
                                 <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--secondary)]">
-                                  {s.engine} · {relativeTime(s.updatedAt)}
+                                  {s.engine}
+                                  {s.model ? ` · ${s.model}` : ''} · {relativeTime(s.updatedAt)}
                                 </div>
                               </button>
 

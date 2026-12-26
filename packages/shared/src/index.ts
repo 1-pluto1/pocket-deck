@@ -637,3 +637,21 @@ export interface CliPermissionMutationRequest {
   kind: CliPermissionKind;
   rule: string;
 }
+
+export type QuickChatEngine = 'agy' | 'claude' | 'codex';
+
+export interface QuickChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export interface QuickChatRequest {
+  engine: QuickChatEngine;
+  model?: string;
+  messages: QuickChatMessage[];
+}
+
+export type QuickChatStreamEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'done' }
+  | { type: 'error'; message: string };

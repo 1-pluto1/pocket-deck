@@ -6,9 +6,9 @@ import { WorkspaceFileError } from './files.js';
 import { dispatchNotification } from './notify.js';
 import { AuthRateLimiter, createAuthGuard, isLoopbackAddress, resolveClientIp } from './server/auth.js';
 import {
-  HttpError,
   buildPairingInfo,
   getNodeLabel,
+  HttpError,
   parseRequestUrl,
   sendJson,
   sendText,
@@ -18,6 +18,7 @@ import { notifySessionTurnComplete, startHerdrNotificationWatcher } from './serv
 import { NotifyInbox } from './server/notify-inbox.js';
 import type { ApiRouteContext, ApiRouteHandler } from './server/routes/context.js';
 import { handleHerdrRoutes } from './server/routes/herdr.js';
+import { handleQuickChatRoutes } from './server/routes/quick-chat.js';
 import { handleSessionRoutes } from './server/routes/sessions.js';
 import { handleSystemRoutes } from './server/routes/system.js';
 import { handleWorkspaceRoutes } from './server/routes/workspace.js';
@@ -27,7 +28,7 @@ import { SessionStore } from './store.js';
 import { UsageAnalyticsService } from './usage.js';
 import { DAEMON_VERSION } from './version.js';
 
-export { AuthRateLimiter, HttpError, buildPairingInfo, isLoopbackAddress, resolveClientIp };
+export { AuthRateLimiter, buildPairingInfo, HttpError, isLoopbackAddress, resolveClientIp };
 
 export interface PocketDeckServerHandle {
   server: http.Server;
@@ -43,6 +44,7 @@ const API_ROUTE_HANDLERS: ApiRouteHandler[] = [
   handleSessionRoutes,
   handleHerdrRoutes,
   handleWorkspaceRoutes,
+  handleQuickChatRoutes,
 ];
 
 export function createPocketDeckServer(

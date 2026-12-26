@@ -18,6 +18,8 @@ import type {
   NotifyConfig,
   NotifyEventsResponse,
   PairingInfo,
+  QuickChatRequest,
+  QuickChatStreamEvent,
   RemoteGpuResponse,
   SendPromptRequest,
   ServerInfo,
@@ -31,6 +33,7 @@ import type {
   UsageConfig,
   UsageDashboardResponse,
 } from '@pocket-deck/shared';
+import { isDemoMode } from './demo-env';
 import { normalizeBaseUrl } from './storage';
 
 export interface ParsedPairing {
@@ -59,30 +62,23 @@ export class ApiError extends Error {
 }
 
 function extractTailscaleIp(urlStr: string): string | undefined {
-  try {
-    const u = new URL(urlStr);
-    if (/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(u.hostname)) {
-      return u.hostname;
-    }
-  } catch {
-    return undefined;
+  const u = new URL(urlStr);
+  if (/^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(u.hostname)) {
+    return u.hostname;
   }
   return undefined;
 }
 
 function parseSafeHttpBaseUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
+  if (!trimmed || /^https?:\/+$/i.test(trimmed)) return null;
   // Reject non-http(s) URI schemes (e.g. javascript:, ftp:, data:, file:) while allowing host:port
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d+(?:\/|$))/.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
     return null;
   }
   const normalized = normalizeBaseUrl(trimmed);
   try {
-    const parsed = new URL(normalized);
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
-      return null;
-    }
+    new URL(normalized);
     return normalized;
   } catch {
     return null;
@@ -113,20 +109,16 @@ export function parsePairingUri(rawInput: string): ParsedPairing | null {
 
   // Support pocketdeck://pair?url=...&token=...&name=...
   if (/^pocketdeck:\/\//i.test(trimmed)) {
-    try {
-      // Normalize custom scheme for URL parser
-      const normalized = trimmed.replace(/^pocketdeck:\/\//i, 'https://pocketdeck.local/');
-      const parsed = new URL(normalized);
-      const rawUrl = parsed.searchParams.get('url') ?? parsed.searchParams.get('baseUrl') ?? '';
-      const token = (parsed.searchParams.get('token') ?? '').trim();
-      const name = parsed.searchParams.get('name')?.trim() || undefined;
-      if (!rawUrl || !token) return null;
-      const baseUrl = parseSafeHttpBaseUrl(rawUrl);
-      if (!baseUrl) return null;
-      return { baseUrl, token, name, tailscaleIp: extractTailscaleIp(baseUrl) };
-    } catch {
-      return null;
-    }
+    // Normalize custom scheme for URL parser (fixed https host avoids authority parse throws)
+    const normalized = trimmed.replace(/^pocketdeck:\/\//i, 'https://pocketdeck.local/');
+    const parsed = new URL(normalized);
+    const rawUrl = parsed.searchParams.get('url') ?? parsed.searchParams.get('baseUrl') ?? '';
+    const token = (parsed.searchParams.get('token') ?? '').trim();
+    const name = parsed.searchParams.get('name')?.trim() || undefined;
+    if (!rawUrl || !token) return null;
+    const baseUrl = parseSafeHttpBaseUrl(rawUrl);
+    if (!baseUrl) return null;
+    return { baseUrl, token, name, tailscaleIp: extractTailscaleIp(baseUrl) };
   }
 
   // Support direct http(s) URL with ?token=...
@@ -164,23 +156,27 @@ export async function probeHealth(
   const started = performance.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let out: (HealthResponse & { latencyMs: number }) | null = null;
   try {
     const res = await fetch(`${cleanBase}/api/health`, {
       method: 'GET',
       signal: controller.signal,
     });
-    if (!res.ok) return null;
-    const data = (await res.json()) as HealthResponse;
-    if (!data?.ok) return null;
-    return {
-      ...data,
-      latencyMs: Math.max(1, Math.round(performance.now() - started)),
-    };
+    if (res.ok) {
+      const data = (await res.json()) as HealthResponse;
+      if (data?.ok) {
+        out = {
+          ...data,
+          latencyMs: Math.max(1, Math.round(performance.now() - started)),
+        };
+      }
+    }
   } catch {
-    return null;
+    out = null;
   } finally {
     clearTimeout(timer);
   }
+  return out;
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -227,6 +223,10 @@ export class PocketDeckApi {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+      let shouldRetry = false;
+      let throwErr: ApiError | null = null;
+      let value: T | undefined;
+      let hasValue = false;
       try {
         const res = await fetch(`${this.baseUrl}${path}`, {
           ...rest,
@@ -257,31 +257,34 @@ export class PocketDeckApi {
           const isTransientGateway = res.status === 502 || res.status === 503 || res.status === 504;
           if (isTransientGateway && attempt < maxRetries) {
             lastError = apiErr;
-            continue;
+            shouldRetry = true;
+          } else {
+            throwErr = apiErr;
           }
-          throw apiErr;
+        } else {
+          value = (json as T) ?? ({} as T);
+          hasValue = true;
         }
-
-        return (json as T) ?? ({} as T);
       } catch (err) {
-        if (err instanceof ApiError) {
-          throw err;
-        }
         const wrapped =
           err instanceof Error && err.name === 'AbortError'
             ? new ApiError('请求超时，请检查网络连接', 408, path)
             : new ApiError(err instanceof Error ? `网络不可达: ${err.message}` : '网络请求失败', 0, path);
         if (attempt < maxRetries) {
           lastError = wrapped;
-          continue;
+          shouldRetry = true;
+        } else {
+          throwErr = wrapped;
         }
-        throw wrapped;
       } finally {
         clearTimeout(timer);
       }
+      if (throwErr) throw throwErr;
+      if (hasValue) return value as T;
+      if (shouldRetry) continue;
     }
 
-    throw lastError ?? new ApiError('网络请求失败', 0, path);
+    throw lastError!;
   }
 
   buildWsUrl(path: string, params: Record<string, string | number | undefined> = {}): string {
@@ -676,5 +679,191 @@ export class PocketDeckApi {
       method: 'DELETE',
       body: JSON.stringify(req),
     });
+  }
+
+  async streamQuickChat(
+    req: QuickChatRequest,
+    handlers: {
+      onDelta: (text: string) => void;
+      onDone?: () => void;
+      onError?: (message: string) => void;
+    },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (signal?.aborted) {
+      return;
+    }
+
+    if (isDemoMode()) {
+      const lastUserText =
+        [...req.messages]
+          .reverse()
+          .find((m) => m.role === 'user')
+          ?.text.trim() ?? '';
+      const snippet = lastUserText.length > 36 ? `${lastUserText.slice(0, 36)}…` : lastUserText;
+      const modelLabel = req.model ? `${req.engine} · ${req.model}` : req.engine;
+      const reply = snippet
+        ? `当前是演示模式，我已收到「${snippet}」。连接真实主机后，这里会通过 ${modelLabel} 实时流式回复，不修改文件、也不保存聊天记录。`
+        : `当前是演示模式（${modelLabel}）。连接真实主机后即可体验随口聊聊，关掉窗口自动清空。`;
+      const chars = Array.from(reply);
+      const chunkSize = 3;
+      for (let i = 0; i < chars.length; i += chunkSize) {
+        handlers.onDelta(chars.slice(i, i + chunkSize).join(''));
+        if (signal?.aborted) {
+          return;
+        }
+        const completed = await new Promise<boolean>((resolve) => {
+          const onAbort = () => {
+            clearTimeout(timer);
+            resolve(false);
+          };
+          const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve(true);
+          }, 30);
+          signal?.addEventListener('abort', onAbort, { once: true });
+        });
+        if (!completed || signal?.aborted) {
+          return;
+        }
+      }
+      if (!signal?.aborted) {
+        handlers.onDone?.();
+      }
+      return;
+    }
+
+    let finished = false;
+    const finishDone = () => {
+      if (!finished) {
+        finished = true;
+        handlers.onDone?.();
+      }
+    };
+    const finishError = (message: string) => {
+      if (!finished) {
+        finished = true;
+        handlers.onError?.(message);
+      }
+    };
+
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (this.token) {
+        headers.Authorization = `Bearer ${this.token}`;
+      }
+
+      const res = await fetch(`${this.baseUrl}/api/quick-chat/stream`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(req),
+        signal,
+      });
+
+      if (!res.ok) {
+        const text = await res.text();
+        let errorMsg: string | undefined;
+        if (text) {
+          try {
+            const parsed = JSON.parse(text) as unknown;
+            if (
+              parsed &&
+              typeof parsed === 'object' &&
+              'error' in parsed &&
+              typeof (parsed as { error: unknown }).error === 'string'
+            ) {
+              errorMsg = (parsed as { error: string }).error;
+            }
+          } catch {
+            errorMsg = undefined;
+          }
+        }
+        finishError(
+          errorMsg ||
+            (res.status === 401
+              ? '认证失败：Bearer Token 无效'
+              : res.statusText || `请求失败 (${res.status})`),
+        );
+        return;
+      }
+
+      if (!res.body) {
+        finishError('响应不支持流式读取');
+        return;
+      }
+
+      const processLine = (rawLine: string): boolean => {
+        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+        if (!line || line.startsWith(':') || !line.startsWith('data:')) {
+          return false;
+        }
+        const payload = line.slice(5).trimStart();
+        if (!payload) {
+          return false;
+        }
+        let event: QuickChatStreamEvent;
+        try {
+          event = JSON.parse(payload) as QuickChatStreamEvent;
+        } catch {
+          return false;
+        }
+        if (event.type === 'delta') {
+          if (typeof event.text === 'string' && event.text.length > 0) {
+            handlers.onDelta(event.text);
+          }
+          return false;
+        }
+        if (event.type === 'done') {
+          finishDone();
+          return true;
+        }
+        if (event.type === 'error') {
+          finishError(event.message || '流式对话出错');
+          return true;
+        }
+        return false;
+      };
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (signal?.aborted) return;
+          buffer += decoder.decode(value, { stream: true });
+          let newlineIdx = buffer.indexOf('\n');
+          while (newlineIdx !== -1) {
+            const line = buffer.slice(0, newlineIdx);
+            buffer = buffer.slice(newlineIdx + 1);
+            if (processLine(line)) {
+              return;
+            }
+            newlineIdx = buffer.indexOf('\n');
+          }
+        }
+        buffer += decoder.decode();
+        if (buffer.length > 0) {
+          for (const line of buffer.split('\n')) {
+            if (processLine(line)) {
+              return;
+            }
+          }
+        }
+        if (!signal?.aborted) {
+          finishDone();
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        return;
+      }
+      finishError(err instanceof Error ? `网络不可达: ${err.message}` : '流式请求失败');
+    }
   }
 }

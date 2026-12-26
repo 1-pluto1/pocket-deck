@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketdeck-shell-v126';
+const CACHE_NAME = 'pocketdeck-shell-v140';
 const FONT_CACHE_NAME = 'pocketdeck-fonts-v1';
 const SHELL_URLS = [
   '/',

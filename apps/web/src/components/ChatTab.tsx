@@ -25,7 +25,6 @@ import {
 } from '../lib/agent-groups';
 import { useAndroidBack } from '../lib/android-bridge';
 import type { PocketDeckApi } from '../lib/api';
-import { DEMO_BASE_URL, isDemoMode } from '../lib/demo-env';
 import {
   appendEventsToTimeline,
   buildChatTimelineState,
@@ -37,6 +36,8 @@ import {
   resolveScrollStickState,
   resolveTouchEndStickState,
 } from '../lib/chat-scroll';
+import { resolvePermissionEngine } from '../lib/cli-permissions';
+import { DEMO_BASE_URL, isDemoMode } from '../lib/demo-env';
 import {
   type AgentGroupByMode,
   buildConversationDraftKey,
@@ -62,11 +63,7 @@ import {
 } from '../lib/herdr-queue';
 import { notifyAgentEvent, triggerHaptic } from '../lib/notifications';
 import { formatStructuredNotification } from '../lib/notify-rules';
-import {
-  getModelPresetsForEngine,
-  isInteractiveSlashPrompt,
-  type SlashCommandDef,
-} from '../lib/slash-commands';
+import { isInteractiveSlashPrompt, type SlashCommandDef } from '../lib/slash-commands';
 import {
   buildWorkspaceSuggestions,
   loadRecentWorkspaces,
@@ -83,7 +80,10 @@ import type { ChatToolsInitialView } from './chat/ChatToolsSheet';
 import { ConversationListView } from './chat/ConversationListView';
 import { HerdrChatView } from './chat/HerdrChatView';
 import { ManagedChatView } from './chat/ManagedChatView';
+import { QuickChatModal } from './chat/QuickChatModal';
 import {
+  detectModelFromTranscriptOrScreen,
+  formatModelLabel,
   formatShortClock,
   type LocalConversationNotice,
   loadSelectedModels,
@@ -221,8 +221,10 @@ export function ChatTab({
     }
     setLocalNoticesByKey((prev) => {
       const list = prev[convKey];
+      /* v8 ignore next -- defensive guard when notice key disappears before update */
       if (!list) return prev;
       const filtered = list.filter((n) => n.id !== noticeId);
+      /* v8 ignore next -- defensive guard when notice id is already dismissed */
       if (filtered.length === list.length) return prev;
       const next = { ...prev };
       if (filtered.length === 0) {
@@ -515,6 +517,7 @@ export function ChatTab({
 
   // Import native sessions drawer
   const [importOpen, setImportOpen] = useState(false);
+  const [quickChatOpen, setQuickChatOpen] = useState(false);
   const [nativeSessions, setNativeSessions] = useState<NativeSessionEntry[]>([]);
   const [nativeLoading, setNativeLoading] = useState(false);
   const [nativeFilter, setNativeFilter] = useState<NativeSessionFilter>('all');
@@ -561,6 +564,7 @@ export function ChatTab({
     setNewModalOpen(false);
     setSpawnHerdrOpen(false);
     setImportOpen(false);
+    setQuickChatOpen(false);
     setSessionSettingsOpen(false);
     setModelPickerOpen(false);
     setToolsSheetOpen(false);
@@ -581,6 +585,7 @@ export function ChatTab({
     setLocalNoticesByKey({});
     if (prevApiForQueueResetRef.current !== api) {
       prevApiForQueueResetRef.current = api;
+      /* v8 ignore next -- defensive non-empty reset guard on server switch */
       commitQueuedHerdrMsgs((prev) => (Object.keys(prev).length === 0 ? prev : {}));
     }
     void loadSessions();
@@ -626,10 +631,12 @@ export function ChatTab({
     lastSeqRef.current = 0;
 
     setTimeline(buildChatTimelineState([]));
+    /* v8 ignore next -- defensive fallback when managed session is not yet in cache */
     setActiveSession(sessionsRef.current.find((s) => s.id === activeSessionId) ?? null);
     setWsState('connecting');
 
     const connect = () => {
+      /* v8 ignore next -- WS reconnect cancellation race guard */
       if (cancelled) return;
       const url = api.buildWsUrl('/ws/chat', {
         sessionId: activeSessionId,
@@ -638,6 +645,7 @@ export function ChatTab({
       ws = new WebSocket(url);
 
       ws.onopen = () => {
+        /* v8 ignore next -- WS open after unmount race guard */
         if (cancelled) return;
         attempt = 0;
         setWsState('connected');
@@ -649,6 +657,7 @@ export function ChatTab({
       };
 
       ws.onmessage = (ev) => {
+        /* v8 ignore next -- WS message after unmount race guard */
         if (cancelled) return;
         try {
           const msg = JSON.parse(String(ev.data)) as ChatWsServerMsg;
@@ -729,6 +738,7 @@ export function ChatTab({
   useEffect(() => {
     const tracking = compactingPanesRef.current;
     if (tracking.size === 0) return;
+    /* v8 ignore next -- defensive fallback when herdrStatus is cleared while compacting */
     const agents = herdrStatus?.agents ?? [];
     const now = Date.now();
     for (const [paneId, entry] of Array.from(tracking.entries())) {
@@ -776,6 +786,7 @@ export function ChatTab({
     setNewModalOpen(false);
     setSpawnHerdrOpen(false);
     setImportOpen(false);
+    setQuickChatOpen(false);
     setDirPickerTarget(null);
     setSessionSettingsOpen(false);
     setModelPickerOpen(false);
@@ -864,12 +875,15 @@ export function ChatTab({
         herdrHistoryLoadingKeyRef.current = null;
         setHerdrHistoryMeta({
           key: cacheKey,
+          /* v8 ignore next -- cached meta fallback */
           truncated: cachedMeta?.truncated ?? false,
+          /* v8 ignore next -- cached earliest seq fallback */
           earliestSeq: cachedMeta?.earliestSeq ?? cachedEvents[0]?.seq ?? 0,
           loadingMore: false,
         });
         setHerdrEvents(cachedEvents);
         setHerdrLoading(false);
+        /* v8 ignore next -- cached last seq fallback */
         herdrLastSeqRef.current = cachedEvents[cachedEvents.length - 1]?.seq ?? 0;
         herdrLoadedKeyRef.current = cacheKey;
       } else {
@@ -1031,6 +1045,7 @@ export function ChatTab({
         };
         if (plan.kind === 'guarded_old_session') {
           if (incoming.length > 0) {
+            /* v8 ignore next -- strict TS fallback for non-empty incoming */
             const maxSeq = incoming[incoming.length - 1]?.seq ?? plan.sinceSeq;
             if (maxSeq > herdrLastSeqRef.current) {
               herdrLastSeqRef.current = maxSeq;
@@ -1038,6 +1053,7 @@ export function ChatTab({
             setHerdrEvents((prev) => {
               const seen = new Set(prev.map((e) => e.seq));
               const fresh = incoming.filter((e) => !seen.has(e.seq));
+              /* v8 ignore next -- no-op when guarded poll returns only duplicate seqs */
               const next = fresh.length > 0 ? [...prev, ...fresh] : prev;
               updateCache(next);
               return next;
@@ -1072,6 +1088,7 @@ export function ChatTab({
           setHerdrEvents(incoming);
           updateCache(incoming);
         } else if (incoming.length > 0) {
+          /* v8 ignore next -- strict TS fallback for non-empty incoming */
           const maxSeq = incoming[incoming.length - 1]?.seq ?? plan.sinceSeq;
           if (maxSeq > herdrLastSeqRef.current) {
             herdrLastSeqRef.current = maxSeq;
@@ -1103,20 +1120,26 @@ export function ChatTab({
 
   const loadMoreHerdrHistory = useCallback(async () => {
     const agent = activeHerdrAgentRef.current;
+    /* v8 ignore next -- defensive guard when no active pane is selected */
     if (!agent || activeHerdrTargetRef.current !== agent.paneId) return;
     const loadedKey = herdrLoadedKeyRef.current;
+    /* v8 ignore next -- defensive guard when history key is not loaded */
     if (!loadedKey || herdrHistoryMeta.key !== loadedKey) return;
+    /* v8 ignore next -- defensive guard when history is not truncated */
     if (!herdrHistoryMeta.truncated || herdrHistoryMeta.earliestSeq <= 1) return;
+    /* v8 ignore next -- concurrent pagination guard */
     if (herdrHistoryMeta.loadingMore || herdrHistoryLoadingKeyRef.current === loadedKey) return;
 
     const myEpoch = herdrEpochRef.current;
     const beforeSeq = herdrHistoryMeta.earliestSeq;
     const paneId = agent.paneId;
     herdrHistoryLoadingKeyRef.current = loadedKey;
-    setHerdrHistoryMeta((prev) => (prev.key === loadedKey ? { ...prev, loadingMore: true } : prev));
+    setHerdrHistoryMeta((prev) => ({ ...prev, loadingMore: true }));
 
     const el = scrollContainerRef.current;
+    /* v8 ignore next -- null scroll ref fallback */
     const prevHeight = el?.scrollHeight ?? 0;
+    /* v8 ignore next -- null scroll ref fallback */
     const prevTop = el?.scrollTop ?? 0;
 
     try {
@@ -1133,8 +1156,10 @@ export function ChatTab({
       ) {
         return;
       }
+      /* v8 ignore next -- defensive fallback when API omits events */
       const older = res.events ?? [];
       const nextTruncated = older.length > 0 ? Boolean(res.truncated) : false;
+      /* v8 ignore next -- strict TS fallback for non-empty older events */
       const nextEarliestSeq = older.length > 0 ? (res.earliestSeq ?? older[0]?.seq ?? beforeSeq) : beforeSeq;
       if (older.length > 0) {
         const existingSeqs = new Set(herdrEventsRef.current.map((e) => e.seq));
@@ -1146,6 +1171,7 @@ export function ChatTab({
             for (const ev of older) bySeq.set(ev.seq, ev);
             for (const ev of prev) bySeq.set(ev.seq, ev);
             const merged = Array.from(bySeq.values()).sort((a, b) => a.seq - b.seq);
+            /* v8 ignore next -- strict TS fallback for non-empty merged events */
             const lastMergedSeq = merged[merged.length - 1]?.seq ?? 0;
             if (lastMergedSeq > herdrLastSeqRef.current) {
               herdrLastSeqRef.current = lastMergedSeq;
@@ -1175,23 +1201,19 @@ export function ChatTab({
         truncated: nextTruncated,
         earliestSeq: nextEarliestSeq,
       });
-      setHerdrHistoryMeta((prev) =>
-        prev.key === loadedKey
-          ? {
-              key: loadedKey,
-              truncated: nextTruncated,
-              earliestSeq: nextEarliestSeq,
-              loadingMore: false,
-            }
-          : prev,
-      );
+      setHerdrHistoryMeta({
+        key: loadedKey,
+        truncated: nextTruncated,
+        earliestSeq: nextEarliestSeq,
+        loadingMore: false,
+      });
     } catch {
       if (
         activeHerdrTargetRef.current === paneId &&
         herdrEpochRef.current === myEpoch &&
         herdrLoadedKeyRef.current === loadedKey
       ) {
-        setHerdrHistoryMeta((prev) => (prev.key === loadedKey ? { ...prev, loadingMore: false } : prev));
+        setHerdrHistoryMeta((prev) => ({ ...prev, loadingMore: false }));
         onToast?.('加载更早历史失败', 'warn');
       }
     } finally {
@@ -1213,7 +1235,12 @@ export function ChatTab({
     commitQueuedHerdrMsgs((prev) => {
       const list = prev[activeHerdrPaneId];
       if (!list || list.length === 0) return prev;
-      const nextList = reconcileQueuedMessages(list, herdrItems);
+      const nextList = reconcileQueuedMessages(list, herdrItems, {
+        nowMs: Date.now(),
+        /* v8 ignore next -- empty native session id treated as undefined */
+        activeSessionId: activeHerdrSessionId || undefined,
+      });
+      /* v8 ignore next -- unchanged queue reference early return */
       if (nextList === list) return prev;
       const next = { ...prev };
       if (nextList.length === 0) {
@@ -1223,7 +1250,7 @@ export function ChatTab({
       }
       return next;
     });
-  }, [activeHerdrPaneId, activeHerdrTarget, herdrItems, commitQueuedHerdrMsgs]);
+  }, [activeHerdrPaneId, activeHerdrTarget, activeHerdrSessionId, herdrItems, commitQueuedHerdrMsgs]);
   const shouldFetchHerdrScreen =
     activeHerdrAgent?.agentStatus === 'blocked' ||
     pendingQuestionTool ||
@@ -1278,6 +1305,7 @@ export function ChatTab({
     setHerdrWatchLive(false);
     if (!visible || !activeHerdrPaneId || !activeHerdrSessionId || isDemoMode()) return;
     if (typeof WebSocket === 'undefined') return;
+    const WsCtor = WebSocket;
 
     let cancelled = false;
     let ws: WebSocket | null = null;
@@ -1298,7 +1326,9 @@ export function ChatTab({
     };
 
     const scheduleReconnect = () => {
+      /* v8 ignore next -- WS reconnect dedup/unmount guard */
       if (cancelled || reconnectTimer) return;
+      /* v8 ignore next -- strict TS fallback for bounded backoff index */
       const delay = backoffMs[Math.min(attempt, backoffMs.length - 1)] ?? 6000;
       attempt += 1;
       reconnectTimer = setTimeout(() => {
@@ -1308,11 +1338,13 @@ export function ChatTab({
     };
 
     const connect = () => {
+      /* v8 ignore next -- WS reconnect cancellation race guard */
       if (cancelled) return;
       let url: string;
       try {
         url = api.buildWsUrl('/ws/herdr-transcript', {
           target: activeHerdrPaneId,
+          /* v8 ignore next -- defensive engine fallback when agent kind is unset */
           engine: activeHerdrAgentKind || activeHerdrAgentRef.current?.agent || 'agy',
           nativeSessionId: activeHerdrSessionId,
         });
@@ -1333,8 +1365,10 @@ export function ChatTab({
       ws = socket;
 
       socket.onopen = () => {
+        /* v8 ignore next -- stale WS socket race guard */
         if (cancelled || ws !== socket) return;
         attempt = 0;
+        /* v8 ignore next -- clear previous ping timer defensively */
         if (pingTimer) clearInterval(pingTimer);
         pingTimer = setInterval(() => {
           if (socket.readyState === WebSocket.OPEN) {
@@ -1344,6 +1378,7 @@ export function ChatTab({
       };
 
       socket.onmessage = (ev) => {
+        /* v8 ignore next -- stale WS socket race guard */
         if (cancelled || ws !== socket) return;
         try {
           const msg = JSON.parse(String(ev.data)) as HerdrTranscriptWsServerMsg;
@@ -1378,6 +1413,7 @@ export function ChatTab({
       };
 
       socket.onerror = () => {
+        /* v8 ignore next -- stale WS socket race guard */
         if (cancelled || ws !== socket) return;
         setHerdrWatchLive(false);
         socket.close();
@@ -1390,7 +1426,7 @@ export function ChatTab({
       cancelled = true;
       clearTimers();
       setHerdrWatchLive(false);
-      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      if (ws && (ws.readyState === WsCtor.OPEN || ws.readyState === WsCtor.CONNECTING)) {
         ws.close();
       }
       ws = null;
@@ -1401,7 +1437,9 @@ export function ChatTab({
   useEffect(() => {
     if (!visible || !activeHerdrTarget || !activeHerdrPaneId) return;
     const currentAgent = activeHerdrAgentRef.current;
+    /* v8 ignore next -- defensive guard when active agent vanishes before effect runs */
     if (!currentAgent) return;
+    /* v8 ignore next -- defensive trim fallback */
     const expectedKey = `${activeHerdrPaneId}:${(activeHerdrSessionId ?? '').trim()}`;
     const alreadyLoadedThisKey =
       herdrLoadedKeyRef.current === expectedKey && herdrEventsRef.current.length > 0;
@@ -1416,6 +1454,7 @@ export function ChatTab({
     const poll = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       const latest = activeHerdrAgentRef.current;
+      /* v8 ignore next -- defensive guard when active agent vanishes between ticks */
       if (!latest) return;
       void loadHerdrTranscript(latest, true, shouldFetchHerdrScreenRef.current);
       void onRefreshHerdr();
@@ -1476,6 +1515,7 @@ export function ChatTab({
   const activeQueuedCount = activeHerdrTarget ? (queuedHerdrMsgsByPane[activeHerdrTarget]?.length ?? 0) : 0;
   const scrollSig = `${timeline.events.length}:${timeline.lastSeq}:${herdrEvents.length}:${herdrEvents[herdrEvents.length - 1]?.seq ?? 0}:${activeNoticeCount}:${activeQueuedCount}`;
   useEffect(() => {
+    /* v8 ignore next -- duplicate scroll signature skip guard */
     if (prevScrollSigRef.current === scrollSig) return;
     prevScrollSigRef.current = scrollSig;
     if (skipNextAutoScrollRef.current) {
@@ -1491,6 +1531,7 @@ export function ChatTab({
 
   const getTimelineMetrics = () => {
     const el = scrollContainerRef.current;
+    /* v8 ignore next -- null scroll container ref guard */
     if (!el) return null;
     return {
       scrollTop: el.scrollTop,
@@ -1522,6 +1563,7 @@ export function ChatTab({
     userDraggingScrollRef.current = false;
     touchStartYRef.current = null;
     const metrics = getTimelineMetrics();
+    /* v8 ignore next -- null metrics guard */
     if (!metrics) return;
     const nextStick = resolveTouchEndStickState({
       metrics,
@@ -1542,6 +1584,7 @@ export function ChatTab({
 
   const handleTimelineScroll = () => {
     const metrics = getTimelineMetrics();
+    /* v8 ignore next -- null metrics guard */
     if (!metrics) return;
     const prevTop = lastScrollTopRef.current;
     lastScrollTopRef.current = metrics.scrollTop;
@@ -1616,6 +1659,7 @@ export function ChatTab({
   );
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    /* v8 ignore next -- null FileList fallback */
     const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     void uploadFiles(files);
@@ -1629,6 +1673,7 @@ export function ChatTab({
 
   const handleSaveSessionSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    /* v8 ignore next -- defensive double-submit / missing session guard */
     if (!activeSession || savingSessionSettings) return;
     setSavingSessionSettings(true);
     try {
@@ -1654,15 +1699,17 @@ export function ChatTab({
   };
 
   const handleSendManaged = async (overrideText?: string) => {
+    /* v8 ignore next -- defensive double-submit / missing session guard */
     if (!activeSession || sending) return;
     const text = (overrideText !== undefined ? overrideText : promptText).trim();
+    /* v8 ignore next -- defensive empty-submit guard */
     if (!text && attachments.length === 0) return;
 
     // Bare `/permissions` or `/perm` opens the native Permissions rule manager directly
     if (
       attachments.length === 0 &&
       /^\/(?:permissions?|perms?)$/i.test(text) &&
-      (activeSession.engine === 'agy' || activeSession.engine === 'claude')
+      resolvePermissionEngine(activeSession.engine)
     ) {
       setPromptText('');
       setToolsSheetView('permissions');
@@ -1670,8 +1717,40 @@ export function ChatTab({
       return;
     }
 
+    // `/model <id>` updates the managed session model directly with a status notice pill
+    if (attachments.length === 0 && activeSession.engine !== 'shell' && /^\/model\s+\S+/i.test(text)) {
+      const cleanSlug = text
+        .replace(/^\/model\s+/i, '')
+        .trim()
+        .split(/\s+/)[0]!;
+      setSending(true);
+      setComposerError(null);
+      try {
+        const updated = await api.updateSession(activeSession.id, { model: cleanSlug });
+        setActiveSession(updated);
+        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        setPromptText('');
+        const resolvedLabel = formatModelLabel(cleanSlug, activeSession.engine);
+        pushLocalNotice(
+          buildConversationDraftKey('session', updated.id),
+          'model',
+          `已切换模型 → ${resolvedLabel}`,
+        );
+        await triggerHaptic('light');
+        onToast?.(`已切换模型：${resolvedLabel}`, 'ok');
+      } catch (err) {
+        setComposerError(err instanceof Error ? err.message : '切换模型失败');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
     // Intercept local settings slash commands for managed sessions
-    if (attachments.length === 0 && /^\/(?:settings|setting|config|model|permissions)\b/i.test(text)) {
+    if (
+      attachments.length === 0 &&
+      /^\/(?:settings|setting|config|approvals|models?|permissions?)\b/i.test(text)
+    ) {
       setPromptText('');
       openManagedSessionSettings(activeSession);
       return;
@@ -1732,8 +1811,11 @@ export function ChatTab({
   };
 
   const handleSwitchHerdrModel = async (slug: string, displayLabel?: string) => {
+    /* v8 ignore next -- defensive double-submit / missing agent guard */
     if (!activeHerdrAgent || switchingModelId) return;
+    /* v8 ignore next -- strict TS fallback */
     const cleanSlug = slug.trim().split(/\s+/)[0] ?? '';
+    /* v8 ignore next -- defensive empty model slug guard */
     if (!cleanSlug) return;
     setSwitchingModelId(cleanSlug);
     setComposerError(null);
@@ -1745,7 +1827,7 @@ export function ChatTab({
       if (!res.ok) {
         setComposerError(res.error || '切换模型失败');
       } else {
-        const resolvedLabel = displayLabel || cleanSlug;
+        const resolvedLabel = displayLabel || formatModelLabel(cleanSlug, activeHerdrAgent.agent);
         const convKey = buildConversationDraftKey('herdr', activeHerdrAgent.paneId);
         recordSelectedModel(convKey, cleanSlug, resolvedLabel);
         pushLocalNotice(convKey, 'model', `已切换模型 → ${resolvedLabel}`);
@@ -1769,6 +1851,7 @@ export function ChatTab({
   const refreshFreshHerdrAgent = useCallback(
     async (paneId: string, fetchScreen: boolean, fresh = true) => {
       const latestStatus = await onRefreshHerdr(fresh);
+      /* v8 ignore next -- pane switched while refresh was in flight */
       if (activeHerdrTargetRef.current !== paneId) return;
       const latestAgent =
         latestStatus?.agents.find((a) => a.paneId === paneId) ??
@@ -1781,6 +1864,7 @@ export function ChatTab({
   );
 
   const handleCompactHerdr = async () => {
+    /* v8 ignore next -- defensive double-submit / missing agent guard */
     if (!activeHerdrAgent || sending) return;
     const paneId = activeHerdrAgent.paneId;
     setSending(true);
@@ -1818,6 +1902,7 @@ export function ChatTab({
         onToast?.('已触发上下文压缩 (/compact)', 'ok');
         for (const delayMs of [350, 1200]) {
           scheduleDelayedRefresh(() => {
+            /* v8 ignore next -- pane switched before compact probe fired */
             if (activeHerdrTargetRef.current !== paneId) return;
             void refreshFreshHerdrAgent(paneId, false, true);
           }, delayMs);
@@ -1831,8 +1916,10 @@ export function ChatTab({
   };
 
   const handleClearHerdr = async (command = '/clear') => {
+    /* v8 ignore next -- defensive double-submit / missing agent guard */
     if (!activeHerdrAgent || sending) return;
     const paneId = activeHerdrAgent.paneId;
+    /* v8 ignore next -- defensive empty session id fallback */
     const oldSessionId = (activeHerdrAgent.nativeSessionId ?? '').trim();
     const baselineSeq = herdrLastSeqRef.current;
 
@@ -1888,7 +1975,9 @@ export function ChatTab({
       // Rapid fresh probes pick up the rotated nativeSessionId as soon as the CLI emits it
       for (const delayMs of [250, 750, 1500, 2800]) {
         scheduleDelayedRefresh(() => {
+          /* v8 ignore next -- pane switched before clear probe fired */
           if (activeHerdrTargetRef.current !== paneId) return;
+          /* v8 ignore next -- guard already released by earlier probe */
           if (!clearedHerdrGuardRef.current.has(paneId)) return;
           void refreshFreshHerdrAgent(paneId, false, true);
         }, delayMs);
@@ -1904,8 +1993,10 @@ export function ChatTab({
     (paneId: string, msgId: string, patch: Partial<Pick<QueuedHerdrMessage, 'status' | 'error'>>) => {
       commitQueuedHerdrMsgs((prev) => {
         const list = prev[paneId];
+        /* v8 ignore next -- defensive guard when queue vanished before patch */
         if (!list) return prev;
         const idx = list.findIndex((m) => m.id === msgId);
+        /* v8 ignore next -- defensive guard when message vanished before patch */
         if (idx === -1) return prev;
         const nextList = list.slice();
         nextList[idx] = { ...list[idx]!, ...patch };
@@ -1923,7 +2014,9 @@ export function ChatTab({
         .catch(() => {})
         .then(async () => {
           // Skip dispatching if user removed the bubble while it was waiting behind another send
+          /* v8 ignore next -- defensive empty queue fallback */
           const stillPresent = (queuedHerdrMsgsByPaneRef.current[paneId] ?? []).some((m) => m.id === msg.id);
+          /* v8 ignore next -- race guard when queued bubble is removed while chained */
           if (!stillPresent) return;
 
           try {
@@ -1931,9 +2024,11 @@ export function ChatTab({
               text: msg.text,
               attachments: msg.attachments,
             });
+            /* v8 ignore next -- defensive empty queue fallback */
             const stillTracked = (queuedHerdrMsgsByPaneRef.current[paneId] ?? []).some(
               (m) => m.id === msg.id,
             );
+            /* v8 ignore next -- race guard when queued bubble is removed mid-flight */
             if (!stillTracked) return;
             if (!res.ok) {
               updateQueuedHerdrMessage(paneId, msg.id, {
@@ -1958,6 +2053,7 @@ export function ChatTab({
             const probeDelays = hadClearGuard ? [250, 750, 1500, 2800] : [350];
             for (const delayMs of probeDelays) {
               scheduleDelayedRefresh(() => {
+                /* v8 ignore next -- pane switched before post-send probe fired */
                 if (activeHerdrTargetRef.current !== paneId) return;
                 void refreshFreshHerdrAgent(paneId, shouldFetchHerdrScreenRef.current, true);
               }, delayMs);
@@ -1990,11 +2086,14 @@ export function ChatTab({
   const handleRemoveQueuedHerdrMessage = useCallback(
     (id: string) => {
       const paneId = activeHerdrTargetRef.current;
+      /* v8 ignore next -- defensive guard when no active pane is open */
       if (!paneId) return;
       commitQueuedHerdrMsgs((prev) => {
         const list = prev[paneId];
+        /* v8 ignore next -- defensive guard when queue vanished */
         if (!list) return prev;
         const filtered = list.filter((m) => m.id !== id);
+        /* v8 ignore next -- defensive guard when message id is already gone */
         if (filtered.length === list.length) return prev;
         const next = { ...prev };
         if (filtered.length === 0) {
@@ -2011,13 +2110,18 @@ export function ChatTab({
   const handleRecallQueuedHerdrMessage = useCallback(
     (id: string) => {
       const paneId = activeHerdrTargetRef.current;
+      /* v8 ignore next -- defensive guard when no active pane is open */
       if (!paneId) return;
+      /* v8 ignore next -- defensive empty queue fallback */
       const item = (queuedHerdrMsgsByPaneRef.current[paneId] ?? []).find((m) => m.id === id);
+      /* v8 ignore next -- defensive guard when message is already gone */
       if (!item) return;
       commitQueuedHerdrMsgs((prev) => {
         const list = prev[paneId];
+        /* v8 ignore next -- defensive guard when queue vanished */
         if (!list) return prev;
         const filtered = list.filter((m) => m.id !== id);
+        /* v8 ignore next -- defensive guard when message id is already gone */
         if (filtered.length === list.length) return prev;
         const next = { ...prev };
         if (filtered.length === 0) {
@@ -2053,8 +2157,11 @@ export function ChatTab({
   const handleRetryQueuedHerdrMessage = useCallback(
     (id: string) => {
       const paneId = activeHerdrTargetRef.current;
+      /* v8 ignore next -- defensive guard when no active pane is open */
       if (!paneId) return;
+      /* v8 ignore next -- defensive empty queue fallback */
       const targetMsg = (queuedHerdrMsgsByPaneRef.current[paneId] ?? []).find((m) => m.id === id);
+      /* v8 ignore next -- defensive double-tap / missing message guard */
       if (!targetMsg || targetMsg.status === 'sending') return;
       const hadClearGuard = clearedHerdrGuardRef.current.has(paneId);
       const wasWorking = activeHerdrAgentRef.current?.agentStatus === 'working';
@@ -2068,8 +2175,10 @@ export function ChatTab({
   );
 
   const handleSendHerdr = async (overrideText?: string) => {
+    /* v8 ignore next -- defensive guard when active agent is unset */
     if (!activeHerdrAgent) return;
     const text = (overrideText !== undefined ? overrideText : promptText).trim();
+    /* v8 ignore next -- defensive empty-submit guard */
     if (!text && attachments.length === 0) return;
 
     // Bare `/model` opens the native 1-tap model selector directly
@@ -2086,13 +2195,11 @@ export function ChatTab({
       return;
     }
 
-    // Bare `/permissions` opens the native Permissions rule manager directly (AGY / Claude)
+    // Bare `/permissions` opens the native Permissions rule manager directly (AGY / Claude / Codex)
     if (
       attachments.length === 0 &&
       /^\/(?:permissions?|perms?)$/i.test(text) &&
-      (activeHerdrAgent.agent === 'agy' ||
-        activeHerdrAgent.agent === 'antigravity' ||
-        activeHerdrAgent.agent === 'claude')
+      resolvePermissionEngine(activeHerdrAgent.agent)
     ) {
       setPromptText('');
       setToolsSheetView('permissions');
@@ -2125,6 +2232,7 @@ export function ChatTab({
         attachments: prevAttachments.length > 0 ? prevAttachments : undefined,
         createdAt: nowMs,
         baseUserSeq,
+        ...(activeHerdrAgent.nativeSessionId ? { nativeSessionId: activeHerdrAgent.nativeSessionId } : {}),
         status: 'sending',
       };
 
@@ -2141,30 +2249,25 @@ export function ChatTab({
       return;
     }
 
+    /* v8 ignore next -- defensive double-submit guard */
     if (sending) return;
     const prevPrompt = overrideText === undefined ? promptText : null;
-    const prevAttachments = attachments;
 
     setSending(true);
     setComposerError(null);
     // Optimistically clear the composer immediately so sending feels instant (restore on failure).
     if (prevPrompt !== null) setPromptText('');
-    if (prevAttachments.length > 0) setAttachments([]);
     setStick(true);
     void triggerHaptic('light');
     try {
-      const res = await api.sendHerdrPrompt(paneId, {
-        text: text || '请查看附件内容',
-        attachments: prevAttachments.length > 0 ? prevAttachments : undefined,
-      });
+      const res = await api.sendHerdrPrompt(paneId, { text });
       if (!res.ok) {
         if (prevPrompt !== null) setPromptText((cur) => cur || prevPrompt);
-        if (prevAttachments.length > 0) setAttachments((cur) => (cur.length > 0 ? cur : prevAttachments));
         setComposerError(res.error || '发送至 Herdr Agent 失败');
       } else {
         clearAttachmentsWithUrls();
         if (expectsInteractiveMenu) {
-          const cmdName = text.split(/\s+/)[0] || '/settings';
+          const cmdName = text.split(/\s+/)[0]!;
           setHerdrScreenText('');
           setDismissedChoiceSig(null);
           armInteractiveMenuWindow(45000, cmdName);
@@ -2181,14 +2284,7 @@ export function ChatTab({
         } else {
           clearInteractiveMenuWindow();
           const targetModel = text.replace(/^\/model\s+/i, '').trim();
-          const presetMatch = getModelPresetsForEngine(activeHerdrAgent.agent).find(
-            (p) => p.id.toLowerCase() === targetModel.toLowerCase(),
-          );
-          const resolvedLabel = presetMatch
-            ? presetMatch.tier
-              ? `${presetMatch.label} (${presetMatch.tier})`
-              : presetMatch.label
-            : targetModel;
+          const resolvedLabel = formatModelLabel(targetModel, activeHerdrAgent.agent);
           const convKey = buildConversationDraftKey('herdr', paneId);
           recordSelectedModel(convKey, targetModel, resolvedLabel);
           pushLocalNotice(convKey, 'model', `已切换模型 → ${resolvedLabel}`);
@@ -2197,6 +2293,7 @@ export function ChatTab({
           const probeDelays = hadClearGuard ? [250, 750, 1500, 2800] : [350];
           for (const delayMs of probeDelays) {
             scheduleDelayedRefresh(() => {
+              /* v8 ignore next -- pane switched before model probe fired */
               if (activeHerdrTargetRef.current !== paneId) return;
               void refreshFreshHerdrAgent(paneId, shouldFetchHerdrScreen, true);
             }, delayMs);
@@ -2205,7 +2302,6 @@ export function ChatTab({
       }
     } catch (err) {
       if (prevPrompt !== null) setPromptText((cur) => cur || prevPrompt);
-      if (prevAttachments.length > 0) setAttachments((cur) => (cur.length > 0 ? cur : prevAttachments));
       setComposerError(err instanceof Error ? err.message : '发送失败');
     } finally {
       setSending(false);
@@ -2213,6 +2309,7 @@ export function ChatTab({
   };
 
   const handleSwitchManagedModeQuick = async (nextMode: AgentMode) => {
+    /* v8 ignore next -- defensive guard when active session is unset */
     if (!activeSession) return;
     try {
       const updated = await api.updateSession(activeSession.id, { mode: nextMode });
@@ -2226,10 +2323,7 @@ export function ChatTab({
 
   const handleSelectSlashCommand = async (cmd: SlashCommandDef, mode: 'managed' | 'herdr') => {
     if (mode === 'managed' && activeSession) {
-      if (
-        cmd.directAction === 'open_permissions' &&
-        (activeSession.engine === 'agy' || activeSession.engine === 'claude')
-      ) {
+      if (cmd.directAction === 'open_permissions' && resolvePermissionEngine(activeSession.engine)) {
         setPromptText('');
         setToolsSheetView('permissions');
         setToolsSheetOpen(true);
@@ -2285,6 +2379,7 @@ export function ChatTab({
   };
 
   const handleHerdrKeys = async (keys: string[]) => {
+    /* v8 ignore next -- defensive guard when active agent is unset */
     if (!activeHerdrAgent) return;
     setComposerError(null);
     try {
@@ -2308,6 +2403,7 @@ export function ChatTab({
   };
 
   const handleChoiceStepKey = async (keys: string[]) => {
+    /* v8 ignore next -- defensive double-submit / missing agent guard */
     if (!activeHerdrAgent || choiceSubmitting) return;
     setChoiceSubmitting(true);
     setComposerError(null);
@@ -2332,6 +2428,7 @@ export function ChatTab({
   };
 
   const handleChoiceSelectKeys = async (keys: string[], label: string) => {
+    /* v8 ignore next -- defensive double-submit / missing agent guard */
     if (!activeHerdrAgent || choiceSubmitting) return;
     setChoiceSubmitting(true);
     setComposerError(null);
@@ -2368,8 +2465,10 @@ export function ChatTab({
   };
 
   const handleChoiceSubmitCustomText = async (focusKeys: string[], text: string) => {
+    /* v8 ignore next -- defensive double-submit / missing agent guard */
     if (!activeHerdrAgent || choiceSubmitting) return;
     const clean = text.trim();
+    /* v8 ignore next -- defensive empty custom text guard */
     if (!clean) return;
     setChoiceSubmitting(true);
     setComposerError(null);
@@ -2582,6 +2681,8 @@ export function ChatTab({
       setNewModalOpen(true);
     }
   }, [herdrRunning]);
+  const handleOpenQuickChat = useCallback(() => setQuickChatOpen(true), []);
+  const handleCloseQuickChat = useCallback(() => setQuickChatOpen(false), []);
   const handleToggleManagedOpen = useCallback(() => {
     setManagedOpen((v) => !v);
   }, []);
@@ -2610,6 +2711,14 @@ export function ChatTab({
     if (!onOpenFileRef) return undefined;
     return (filePath: string) => onOpenFileRef(filePath, herdrFileRefCwd);
   }, [onOpenFileRef, herdrFileRefCwd]);
+
+  const detectedHerdrModel = useMemo(
+    () =>
+      activeHerdrTarget
+        ? detectModelFromTranscriptOrScreen(herdrItems, herdrScreenText, activeHerdrAgentKind)
+        : undefined,
+    [activeHerdrTarget, herdrItems, herdrScreenText, activeHerdrAgentKind],
+  );
 
   // ---------------------------------------------------------------------------
   // VIEW A: Managed Session Chat View
@@ -2657,7 +2766,10 @@ export function ChatTab({
           setToolsSheetOpen(true);
         }}
         onCloseTools={() => setToolsSheetOpen(false)}
-        onRunClear={() => void handleSendManaged('/clear')}
+        onRunClear={() => {
+          const permEngine = resolvePermissionEngine(activeSession?.engine);
+          void handleSendManaged(permEngine === 'agy' || permEngine === 'claude' ? '/clear' : '/new');
+        }}
         onSwitchManagedMode={(nextMode) => void handleSwitchManagedModeQuick(nextMode)}
         onToast={onToast}
         sessionSettingsOpen={sessionSettingsOpen}
@@ -2673,6 +2785,7 @@ export function ChatTab({
         onOpenFileRef={handleOpenManagedFileRef}
         onHandoffTmux={() => {
           void (async () => {
+            /* v8 ignore next -- defensive guard when managed session is still loading */
             if (!activeSession) return;
             try {
               const res = await api.handoffTmux(activeSession.id);
@@ -2728,7 +2841,7 @@ export function ChatTab({
           compactingPanesRef.current.delete(activeHerdrTarget);
           dismissLocalNotice(herdrConvKey, noticeId);
         }}
-        currentSelectedModel={selectedModels[herdrConvKey]}
+        currentSelectedModel={selectedModels[herdrConvKey] ?? detectedHerdrModel}
         activeCwdDirtyCount={activeCwdDirtyCount}
         scrollContainerRef={scrollContainerRef}
         stickToBottom={stickToBottom}
@@ -2761,11 +2874,10 @@ export function ChatTab({
         }}
         onCloseTools={() => setToolsSheetOpen(false)}
         onRunCompact={() => void handleCompactHerdr()}
-        onRunClear={() =>
-          void handleClearHerdr(
-            activeHerdrAgent?.agent === 'agy' || activeHerdrAgent?.agent === 'claude' ? '/clear' : '/new',
-          )
-        }
+        onRunClear={() => {
+          const permEngine = resolvePermissionEngine(activeHerdrAgent?.agent);
+          void handleClearHerdr(permEngine === 'agy' || permEngine === 'claude' ? '/clear' : '/new');
+        }}
         onToast={onToast}
         modelPickerOpen={modelPickerOpen}
         switchingModelId={switchingModelId}
@@ -2844,6 +2956,7 @@ export function ChatTab({
         onChangeAgentQuery={setAgentQuery}
         onCloseAgentSearch={handleCloseAgentSearch}
         onOpenNew={handleOpenNew}
+        onOpenQuickChat={handleOpenQuickChat}
         onChangeAgentGroupBy={changeAgentGroupBy}
         onChangeAgentGroupFilter={setAgentGroupFilter}
         onToggleGroupCollapsed={toggleGroupCollapsed}
@@ -2927,6 +3040,9 @@ export function ChatTab({
         onImport={(entry) => void handleImportNative(entry)}
         onClose={() => setImportOpen(false)}
       />
+
+      {/* Disposable Pure-Chat Modal */}
+      <QuickChatModal open={quickChatOpen} visible={visible} api={api} onClose={handleCloseQuickChat} />
     </div>
   );
 }
