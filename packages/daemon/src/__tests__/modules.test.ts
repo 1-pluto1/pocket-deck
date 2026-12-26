@@ -8,15 +8,15 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { WebSocket } from 'ws';
 import { type DaemonConfig, DEFAULT_NOTIFY, DEFAULT_SNIPPETS, DEFAULT_USAGE } from '../config.js';
 import {
-  WorkspaceFileError,
   getGitStatus,
   inferMimeType,
   readFilePreview,
   resolveRawFile,
   saveUpload,
+  WorkspaceFileError,
 } from '../files.js';
 import { dispatchNotification } from '../notify.js';
-import { type PocketDeckServerHandle, createPocketDeckServer } from '../server.js';
+import { createPocketDeckServer, type PocketDeckServerHandle } from '../server.js';
 import { SessionStore } from '../store.js';
 import {
   discoverWorkspaces,

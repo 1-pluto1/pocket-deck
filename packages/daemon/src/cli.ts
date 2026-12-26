@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import QRCode from 'qrcode';
 import { getConfigPath, loadConfig, saveConfig } from './config.js';
-import { buildPairingInfo, createPocketDeckServer } from './server.js';
 import { resolveWebDistDir } from './server/static.js';
+import { buildPairingInfo, createPocketDeckServer } from './server.js';
 import { getServerInfo } from './system.js';
 import { DAEMON_VERSION } from './version.js';
 
@@ -174,9 +177,8 @@ async function runDoctor(flags: CliFlags): Promise<void> {
   console.log('');
   console.log('Agent Engines:');
   for (const eng of info.engines) {
-    console.log(
-      `  - ${eng.id.padEnd(7)} ${eng.available ? 'OK     ' : 'MISSING'} ${eng.version || eng.path || ''}`,
-    );
+    const detail = eng.version && eng.path ? `${eng.version} (${eng.path})` : eng.version || eng.path || '';
+    console.log(`  - ${eng.id.padEnd(9)} ${eng.available ? 'OK     ' : 'MISSING'} ${detail}`);
   }
   console.log('');
   console.log(
@@ -196,8 +198,8 @@ async function runDoctor(flags: CliFlags): Promise<void> {
   console.log(`Notify:       ${channels.length > 0 ? channels.join(', ') : '(no channels configured)'}`);
 }
 
-async function main(): Promise<void> {
-  const { command, flags } = parseArgs(process.argv.slice(2));
+export async function runCli(argv: string[] = process.argv.slice(2)): Promise<void> {
+  const { command, flags } = parseArgs(argv);
   if (flags.version || command === 'version') {
     console.log(DAEMON_VERSION);
     return;
@@ -283,7 +285,21 @@ async function main(): Promise<void> {
   throw new Error(`Unknown command: ${command}`);
 }
 
-main().catch((err) => {
-  console.error(`Error: ${(err as Error).message}`);
-  process.exit(1);
-});
+export function isCliEntrypoint(entry: string | undefined, moduleUrl: string): boolean {
+  if (!entry) return false;
+  const selfPath = fileURLToPath(moduleUrl);
+  try {
+    return fs.realpathSync(entry) === fs.realpathSync(selfPath);
+  } catch {
+    return path.resolve(entry) === selfPath;
+  }
+}
+
+/* v8 ignore start */
+if (isCliEntrypoint(process.argv[1], import.meta.url)) {
+  runCli(process.argv.slice(2)).catch((err) => {
+    console.error(`Error: ${(err as Error).message}`);
+    process.exit(1);
+  });
+}
+/* v8 ignore stop */

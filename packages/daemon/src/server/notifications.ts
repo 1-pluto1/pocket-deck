@@ -1,4 +1,4 @@
-import type { ChatSession } from '@pocket-deck/shared';
+import type { AgentEngine, ChatSession } from '@pocket-deck/shared';
 import {
   extractLatestTurnReply,
   readHerdrAgentOutput,
@@ -10,6 +10,41 @@ import { dispatchNotification } from '../notify.js';
 import { getNodeLabel } from './http-utils.js';
 
 export type NotifyPayload = Parameters<typeof dispatchNotification>[1];
+
+const SUPPORTED_HERDR_ENGINES = new Set<Exclude<AgentEngine, 'shell'>>([
+  'agy',
+  'claude',
+  'codex',
+  'opencode',
+  'pi',
+  'omp',
+  'zcode',
+]);
+
+function normalizeAgentEngine(raw: string): Exclude<AgentEngine, 'shell'> {
+  const lower = raw.trim().toLowerCase();
+  const normalized =
+    lower === 'antigravity' || lower === 'antigravity_cli'
+      ? 'agy'
+      : lower === 'claude-code' || lower === 'claude_code'
+        ? 'claude'
+        : lower === 'codex-cli' || lower === 'codex_cli'
+          ? 'codex'
+          : lower === 'oh-my-pi'
+            ? 'omp'
+            : lower;
+  return SUPPORTED_HERDR_ENGINES.has(normalized as Exclude<AgentEngine, 'shell'>)
+    ? (normalized as Exclude<AgentEngine, 'shell'>)
+    : 'agy';
+}
+
+function formatAgentLabel(raw: string): string {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'claude' || lower === 'claude-code' || lower === 'claude_code') return 'Claude Code';
+  if (lower === 'codex' || lower === 'codex-cli' || lower === 'codex_cli') return 'Codex';
+  return trimmed || 'agy';
+}
 
 export function notifySessionTurnComplete(
   config: DaemonConfig,
@@ -30,7 +65,7 @@ export function notifySessionTurnComplete(
       tags: ['warning', 'x'],
       status: 'error',
       host: getNodeLabel(config),
-      source: `${session.engine} · ${session.title}`,
+      source: `${formatAgentLabel(session.engine)} · ${session.title}`,
       cwd: session.cwd,
       durationMs: result.durationMs,
       preview: result.preview,
@@ -45,7 +80,7 @@ export function notifySessionTurnComplete(
       tags: ['white_check_mark'],
       status: 'complete',
       host: getNodeLabel(config),
-      source: `${session.engine} · ${session.title}`,
+      source: `${formatAgentLabel(session.engine)} · ${session.title}`,
       cwd: session.cwd,
       durationMs: result.durationMs,
       preview: result.preview,
@@ -69,17 +104,19 @@ export function startHerdrNotificationWatcher(config: DaemonConfig): () => void 
               .slice(-8)
               .join('\n')
           : undefined;
+        const agentLabel = formatAgentLabel(agent.agent);
+        const displayLabel = agent.workspaceLabel || agent.agentName || agentLabel;
         await dispatchNotification(config.notify, {
-          title: `Herdr 等待审批 · ${agent.workspaceLabel || agent.agentName || agent.agent}`,
-          body: `Pane ${agent.paneId} (${agent.agent}) 需要确认/审批`,
+          title: `Herdr 等待审批 · ${displayLabel}`,
+          body: `Pane ${agent.paneId} (${agentLabel}) 需要确认/审批`,
           priority: 'high',
           tags: ['rotating_light', 'herdr'],
           status: 'blocked',
           host: getNodeLabel(config),
-          source: `herdr · ${agent.agent} (${agent.paneId})`,
+          source: `herdr · ${agentLabel} (${agent.paneId})`,
           cwd: agent.cwd,
           paneId: agent.paneId,
-          workspaceLabel: agent.workspaceLabel || agent.agentName || agent.agent,
+          workspaceLabel: displayLabel,
           preview: previewLines,
         });
       })().catch(() => {});
@@ -92,9 +129,9 @@ export function startHerdrNotificationWatcher(config: DaemonConfig): () => void 
       config.notify.notifyOnComplete
     ) {
       void (async () => {
-        const normalizedAgent = agent.agent.toLowerCase();
-        const engine: 'agy' | 'claude' | 'codex' =
-          normalizedAgent === 'claude' || normalizedAgent === 'codex' ? normalizedAgent : 'agy';
+        const engine = normalizeAgentEngine(agent.agent);
+        const agentLabel = formatAgentLabel(agent.agent);
+        const displayLabel = agent.workspaceLabel || agent.agentName || agentLabel;
         let summaryText = '';
         let toolCount = 0;
         if (agent.nativeSessionId) {
@@ -120,19 +157,19 @@ export function startHerdrNotificationWatcher(config: DaemonConfig): () => void 
         }
         const cleanSummary = summaryText
           ? `${summaryText.trim().slice(0, 700)}${summaryText.trim().length > 700 ? '…' : ''}${toolCount > 0 ? `\n\n> 本轮调用 ${toolCount} 次工具` : ''}`
-          : `Pane ${agent.paneId} (${agent.agent}) 已完成当前任务（状态：${nextStatus}）`;
+          : `Pane ${agent.paneId} (${agentLabel}) 已完成当前任务（状态：${nextStatus}）`;
 
         await dispatchNotification(config.notify, {
-          title: `Herdr 已完成 · ${agent.workspaceLabel || agent.agentName || agent.agent}`,
+          title: `Herdr 已完成 · ${displayLabel}`,
           body: cleanSummary,
           priority: 'default',
           tags: ['white_check_mark', 'herdr'],
           status: 'complete',
           host: getNodeLabel(config),
-          source: `herdr · ${agent.agent} (${agent.paneId})`,
+          source: `herdr · ${agentLabel} (${agent.paneId})`,
           cwd: agent.cwd,
           paneId: agent.paneId,
-          workspaceLabel: agent.workspaceLabel || agent.agentName || agent.agent,
+          workspaceLabel: displayLabel,
           preview: fallbackPreview,
         });
       })().catch(() => {});

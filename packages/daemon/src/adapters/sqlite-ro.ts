@@ -66,12 +66,7 @@ function asNumber(val: unknown): number | undefined {
 
 function stringifyAny(val: unknown): string {
   if (typeof val === 'string') return val;
-  if (val === undefined || val === null) return '';
-  try {
-    return JSON.stringify(val, null, 2);
-  } catch {
-    return String(val);
-  }
+  return JSON.stringify(val, null, 2);
 }
 
 function parseJsonRecord(raw: unknown): Record<string, unknown> | null {
@@ -252,12 +247,12 @@ export function readSqliteTranscriptEvents(
       let turnCounter = 1;
       const fallbackTs = new Date().toISOString();
       const currentTurnId = () => `turn_${turnCounter}`;
-      const push = (ts: string | undefined, payload: ChatEventPayload) => {
+      const push = (ts: string, payload: ChatEventPayload) => {
         seq += 1;
         events.push({
           seq,
           sessionId: nativeSessionId,
-          timestamp: ts || fallbackTs,
+          timestamp: ts,
           payload,
         });
       };

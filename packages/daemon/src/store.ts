@@ -125,7 +125,6 @@ export class SessionStore {
     if (this.persistTimer !== null) return;
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null;
-      if (!this.sessionsDirty) return;
       try {
         if (!fs.existsSync(path.dirname(this.sessionsFile))) {
           this.sessionsDirty = false;

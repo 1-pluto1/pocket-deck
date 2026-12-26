@@ -17,15 +17,21 @@ const PROVIDER_PREFIXES = [
   'xai/',
   'deepseek/',
   'deepseek-ai/',
+  'group/',
 ];
 
 const SUFFIX_REGEXES: RegExp[] = [
   /:(free|extended)$/i,
+  /\[\d+[km]\]$/i,
   /-(tiered-high|xhigh|high|medium|low|minimal|thinking|fast|fp4)$/i,
   /-\d{8}$/,
 ];
 
 export const MODEL_ALIASES: Record<string, string> = {
+  sonnet: 'claude-sonnet-4-6',
+  opus: 'claude-opus-4-6',
+  haiku: 'claude-haiku-4-5',
+  fable: 'claude-fable-5-2',
   MODEL_PLACEHOLDER_M427: 'gemini-4-preview',
   'gemini-pro-orchestrator-argon': 'gemini-4-argon',
   'gemini-pro-orchestrator-carbon': 'gemini-4-carbon',
@@ -71,7 +77,6 @@ export function normalizeModelName(rawModel: string): string | null {
 
   if (Object.hasOwn(MODEL_ALIASES, s)) {
     s = MODEL_ALIASES[s]!.trim();
-    if (IGNORE_MODELS.has(s)) return null;
   }
 
   const lower = s.toLowerCase();
@@ -99,7 +104,7 @@ export function normalizeModelName(rawModel: string): string | null {
   }
   if (IGNORE_MODELS.has(s)) return null;
 
-  return s || null;
+  return s;
 }
 
 // Per-token USD pricing table (1e-6 = $1 / 1M tokens)
@@ -120,6 +125,7 @@ const MODEL_PRICING: Record<string, ModelRates> = {
   'claude-3-5-haiku': { input: 8e-7, cacheRead: 8e-8, cacheWrite: 1e-6, output: 4e-6 },
 
   // OpenAI GPT / Codex
+  'gpt-6.3-astra': { input: 1e-5, cacheRead: 1e-6, cacheWrite: 1.25e-5, output: 5e-5 },
   'gpt-6.1-sol': { input: 2e-6, cacheRead: 1e-7, cacheWrite: 2.5e-6, output: 1e-5 },
   'gpt-6.1-terra': { input: 1e-6, cacheRead: 5e-8, cacheWrite: 1.25e-6, output: 5e-6 },
   'gpt-6-sol': { input: 2e-6, cacheRead: 2e-7, cacheWrite: 2.5e-6, output: 1e-5 },
@@ -193,9 +199,6 @@ export function resolveModelRatesDetailed(model: string): { rates: ModelRates; e
 
   if (Object.hasOwn(MODEL_PRICING, norm)) {
     return { rates: MODEL_PRICING[norm]!, estimated: false };
-  }
-  if (raw && Object.hasOwn(MODEL_PRICING, raw)) {
-    return { rates: MODEL_PRICING[raw]!, estimated: false };
   }
 
   const lower = norm.toLowerCase();

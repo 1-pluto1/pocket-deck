@@ -36,23 +36,42 @@ describe('text-clean: UTF-8 boundary, ANSI escape, and AGY truncation sanitizati
     expect(trimIncompleteUtf8Tail(full.subarray(0, 7)).toString('utf8')).toBe('hello');
     // Complete 'hello中' (8 bytes) is preserved intact
     expect(trimIncompleteUtf8Tail(full.subarray(0, 8)).toString('utf8')).toBe('hello中');
+    // Empty buffer, 2-byte UTF-8 ('é' = C3 A9), and stray continuation bytes
+    expect(trimIncompleteUtf8Tail(Buffer.alloc(0)).length).toBe(0);
+    const twoByte = Buffer.from('é', 'utf8');
+    expect(trimIncompleteUtf8Tail(twoByte.subarray(0, 1)).length).toBe(0);
+    expect(trimIncompleteUtf8Tail(twoByte).toString('utf8')).toBe('é');
+    const strayCont = Buffer.from([0x80, 0x80, 0x80, 0x80]);
+    expect(trimIncompleteUtf8Tail(strayCont)).toEqual(strayCont);
+    // 4-byte emoji split at 1, 2, 3 bytes drops incomplete lead sequence
+    const emoji = Buffer.from('🚀', 'utf8');
+    expect(trimIncompleteUtf8Tail(emoji.subarray(0, 1)).length).toBe(0);
+    expect(trimIncompleteUtf8Tail(emoji.subarray(0, 2)).length).toBe(0);
+    expect(trimIncompleteUtf8Tail(emoji.subarray(0, 3)).length).toBe(0);
+    expect(trimIncompleteUtf8Tail(emoji).toString('utf8')).toBe('🚀');
   });
 
   it('strips CSI, OSC, DCS, 2-byte ESC, C0 control chars, and resolves carriage-return overwrites', () => {
+    expect(stripTerminalEscapes('')).toBe('');
     const messy = [
       '\x1b]0;Window Title\x07\x1b[?2026h\x1b[38;2;120;200;255mRunning tests...\x1b[0m\x1b(B',
       'Progress 10%\rProgress 50%\rProgress 100%',
+      '\r\r',
       'Done\x07\x1bPignored-dcs\x1b\\ ok',
     ].join('\r\n');
     const clean = stripTerminalEscapes(messy);
-    expect(clean).toBe('Running tests...\nProgress 100%\nDone ok');
+    expect(clean).toBe('Running tests...\nProgress 100%\n\nDone ok');
     expect(clean).not.toContain('\x1b');
     expect(clean).not.toContain('\r');
   });
 
   it('cleans both complete <truncated N bytes> and sliced truncated N bytes> fragments', () => {
+    expect(cleanTruncationMarkers('')).toBe('');
     expect(cleanTruncationMarkers('前面内容\n<truncated 2790 bytes>\n后面内容', 'pretty')).toBe(
       '前面内容\n…（已省略 2790 字节）…\n后面内容',
+    );
+    expect(cleanTruncationMarkers('部分截断 truncated 2790 bytes> 末尾', 'pretty')).toBe(
+      '部分截断 \n…（已省略 2790 字节）…\n 末尾',
     );
     expect(cleanTruncationMarkers('部分截断 truncated 2790 bytes> 末尾', 'strip')).toBe('部分截断   末尾');
     // Normal prose without angle brackets is untouched

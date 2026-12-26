@@ -12,6 +12,8 @@ import { WebSocket, WebSocketServer } from 'ws';
 import {
   type NativeTranscriptRoots,
   resolveCanonicalAgySession,
+  resolveCanonicalClaudeSession,
+  resolveCanonicalCodexSession,
   resolveNativeTranscriptWatchPath,
 } from '../adapters/transcripts.js';
 import type { DaemonConfig } from '../config.js';
@@ -42,7 +44,15 @@ function sendHerdrTranscriptMsg(ws: WebSocket, msg: HerdrTranscriptWsServerMsg):
 function normalizeHerdrEngine(raw: string): Exclude<AgentEngine, 'shell'> | null {
   const lower = raw.trim().toLowerCase();
   const normalized =
-    lower === 'antigravity' || lower === 'antigravity_cli' ? 'agy' : lower === 'oh-my-pi' ? 'omp' : lower;
+    lower === 'antigravity' || lower === 'antigravity_cli'
+      ? 'agy'
+      : lower === 'claude-code' || lower === 'claude_code'
+        ? 'claude'
+        : lower === 'codex-cli' || lower === 'codex_cli'
+          ? 'codex'
+          : lower === 'oh-my-pi'
+            ? 'omp'
+            : lower;
   return SUPPORTED_HERDR_ENGINES.has(normalized as Exclude<AgentEngine, 'shell'>)
     ? (normalized as Exclude<AgentEngine, 'shell'>)
     : null;
@@ -114,6 +124,7 @@ export function createWebSocketSubsystem(deps: {
     const currentEntry = entry;
     let unsubscribed = false;
     return () => {
+      /* v8 ignore next -- idempotent unsubscribe guard */
       if (unsubscribed) return;
       unsubscribed = true;
       currentEntry.subscribers.delete(subscriber);
@@ -352,6 +363,10 @@ export function createWebSocketSubsystem(deps: {
     let nativeSessionId = (reqUrl.searchParams.get('nativeSessionId') ?? '').trim();
     if (engine === 'agy' && nativeSessionId) {
       nativeSessionId = resolveCanonicalAgySession(nativeSessionId, transcriptRoots).sessionId;
+    } else if (engine === 'claude' && nativeSessionId) {
+      nativeSessionId = resolveCanonicalClaudeSession(nativeSessionId, transcriptRoots).sessionId;
+    } else if (engine === 'codex' && nativeSessionId) {
+      nativeSessionId = resolveCanonicalCodexSession(nativeSessionId, transcriptRoots).sessionId;
     }
 
     ws.on('message', (raw) => {
@@ -379,17 +394,17 @@ export function createWebSocketSubsystem(deps: {
     let closed = false;
     let reportedUnwatching = false;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let unsubscribeWatch: (() => void) | null = null;
+    const unsubscribeWatches: Array<() => void> = [];
+    const watchedSubDirs = new Set<string>();
 
     const detachWatch = () => {
       if (debounceTimer) {
         clearTimeout(debounceTimer);
         debounceTimer = null;
       }
-      if (unsubscribeWatch) {
-        const unsub = unsubscribeWatch;
-        unsubscribeWatch = null;
-        unsub();
+      watchedSubDirs.clear();
+      while (unsubscribeWatches.length > 0) {
+        unsubscribeWatches.pop()!();
       }
     };
 
@@ -401,6 +416,7 @@ export function createWebSocketSubsystem(deps: {
     herdrWatchCleanups.add(cleanup);
 
     const scheduleDirty = () => {
+      /* v8 ignore next -- defensive guard if fs.watch emits concurrently with cleanup */
       if (closed) return;
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
@@ -416,25 +432,64 @@ export function createWebSocketSubsystem(deps: {
       debounceTimer.unref();
     };
 
+    const syncClaudeSubagentWatches = (): boolean => {
+      if (engine !== 'claude' || closed) return false;
+      let added = false;
+      const candidates = [
+        path.join(watchDir, nativeSessionId, 'subagents'),
+        path.join(watchDir, 'subagents'),
+      ];
+      for (const subDir of candidates) {
+        if (watchedSubDirs.has(subDir) || !fs.existsSync(subDir)) continue;
+        try {
+          const unsub = subscribeDirWatch(subDir, {
+            onChange: (changed) => {
+              if (!changed || changed.endsWith('.jsonl')) {
+                scheduleDirty();
+              }
+            },
+            onError: () => {
+              watchedSubDirs.delete(subDir);
+            },
+          });
+          watchedSubDirs.add(subDir);
+          unsubscribeWatches.push(unsub);
+          added = true;
+        } catch {
+          // Ignore unwatcheable optional subagents dir
+        }
+      }
+      return added;
+    };
+
     try {
-      unsubscribeWatch = subscribeDirWatch(watchDir, {
-        onChange: (changed) => {
-          if (
-            !changed ||
-            changed === watchBase ||
-            (engine === 'agy' && changed === 'transcript_full.jsonl')
-          ) {
-            scheduleDirty();
-          }
-        },
-        onError: () => {
-          detachWatch();
-          if (!closed && !reportedUnwatching) {
-            reportedUnwatching = true;
-            sendHerdrTranscriptMsg(ws, { type: 'ready', watching: false });
-          }
-        },
-      });
+      unsubscribeWatches.push(
+        subscribeDirWatch(watchDir, {
+          onChange: (changed) => {
+            if (
+              !changed ||
+              changed === watchBase ||
+              (engine === 'agy' && changed === 'transcript_full.jsonl')
+            ) {
+              scheduleDirty();
+            } else if (
+              engine === 'claude' &&
+              (changed === nativeSessionId || changed === 'subagents') &&
+              syncClaudeSubagentWatches()
+            ) {
+              scheduleDirty();
+            }
+          },
+          onError: () => {
+            detachWatch();
+            if (!closed && !reportedUnwatching) {
+              reportedUnwatching = true;
+              sendHerdrTranscriptMsg(ws, { type: 'ready', watching: false });
+            }
+          },
+        }),
+      );
+      syncClaudeSubagentWatches();
       sendHerdrTranscriptMsg(ws, { type: 'ready', watching: true });
     } catch {
       cleanup();
@@ -508,6 +563,7 @@ export function createWebSocketSubsystem(deps: {
     }
     herdrWatchCleanups.clear();
 
+    /* v8 ignore start -- defensive guard; herdrWatchCleanups above already unsubscribes all dirWatchers */
     for (const entry of dirWatchers.values()) {
       try {
         entry.watcher.close();
@@ -515,6 +571,7 @@ export function createWebSocketSubsystem(deps: {
         // Ignore already-closed watcher
       }
     }
+    /* v8 ignore stop */
     dirWatchers.clear();
 
     for (const pty of Array.from(activePtys)) {

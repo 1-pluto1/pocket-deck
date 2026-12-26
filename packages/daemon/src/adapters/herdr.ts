@@ -21,6 +21,8 @@ import {
   type NativeTranscriptRoots,
   peekNativeTranscriptSummary,
   resolveCanonicalAgySession,
+  resolveCanonicalClaudeSession,
+  resolveCanonicalCodexSession,
   resolveZcodeNativeSessionId,
 } from './transcripts.js';
 
@@ -259,6 +261,16 @@ export function enrichHerdrSnapshotAgents(
         agent.nativeSessionId = resolved.sessionId;
       }
       hintedSubagentIds = resolved.subagentIds;
+    } else if (eng === 'claude') {
+      const resolved = resolveCanonicalClaudeSession(agent.nativeSessionId, roots);
+      if (resolved.wasSubagent) {
+        agent.nativeSessionId = resolved.sessionId;
+      }
+    } else if (eng === 'codex') {
+      const resolved = resolveCanonicalCodexSession(agent.nativeSessionId, roots);
+      if (resolved.wasSubagent) {
+        agent.nativeSessionId = resolved.sessionId;
+      }
     }
 
     const peek = peekNativeTranscriptSummary(eng, agent.nativeSessionId, roots);
@@ -683,7 +695,7 @@ export async function sendHerdrText(
   if (res.notFound) {
     return { ok: false, output: '', error: 'herdr CLI not available' };
   }
-  const jsonErr = extractJsonError(res.stdout);
+  const jsonErr = extractJsonError(res.stdout) ?? extractJsonError(res.stderr);
   if (!res.ok || jsonErr) {
     const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
     return { ok: false, output: res.stdout, error: err || 'herdr pane send-text failed' };
@@ -756,7 +768,7 @@ export async function spawnHerdrAgent(req: SpawnHerdrAgentRequest): Promise<Spaw
   if (createRes.notFound) {
     return { ok: false, error: 'herdr CLI not available' };
   }
-  const createJsonErr = extractJsonError(createRes.stdout);
+  const createJsonErr = extractJsonError(createRes.stdout) ?? extractJsonError(createRes.stderr);
   if (!createRes.ok || createJsonErr) {
     const createErr = createJsonErr || extractHerdrError(createRes.stdout, createRes.stderr, createRes.ok);
     return { ok: false, error: createErr || 'Failed to create Herdr workspace' };
@@ -835,9 +847,7 @@ export async function spawnHerdrAgent(req: SpawnHerdrAgentRequest): Promise<Spaw
   const startJsonErr = extractJsonError(startRes.stdout) ?? extractJsonError(startRes.stderr);
   const startErr = startJsonErr || extractHerdrError(startRes.stdout, startRes.stderr, startRes.ok);
   const isNotReady =
-    startRes.stdout.includes('agent_not_ready') ||
-    startRes.stderr.includes('agent_not_ready') ||
-    Boolean(startErr?.includes('agent_not_ready'));
+    startRes.stdout.includes('agent_not_ready') || startRes.stderr.includes('agent_not_ready');
   if ((!startRes.ok || startJsonErr) && !isNotReady) {
     return {
       ok: false,
@@ -871,7 +881,7 @@ export async function spawnHerdrShell(
   if (createRes.notFound) {
     return { ok: false, error: 'herdr CLI not available' };
   }
-  const createJsonErr = extractJsonError(createRes.stdout);
+  const createJsonErr = extractJsonError(createRes.stdout) ?? extractJsonError(createRes.stderr);
   if (!createRes.ok || createJsonErr) {
     const createErr = createJsonErr || extractHerdrError(createRes.stdout, createRes.stderr, createRes.ok);
     return { ok: false, error: createErr || 'Failed to create Herdr shell workspace' };
@@ -913,7 +923,7 @@ export async function closeHerdrPane(paneId: string): Promise<{ ok: boolean; err
   if (res.notFound) {
     return { ok: false, error: 'herdr CLI not available' };
   }
-  const jsonErr = extractJsonError(res.stdout);
+  const jsonErr = extractJsonError(res.stdout) ?? extractJsonError(res.stderr);
   if (!res.ok || jsonErr) {
     const err = jsonErr || extractHerdrError(res.stdout, res.stderr, res.ok);
     return { ok: false, error: err || 'herdr pane close failed' };

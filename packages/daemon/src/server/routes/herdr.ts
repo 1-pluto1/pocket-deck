@@ -11,6 +11,8 @@ import {
   readHerdrAgentOutput,
   readNativeTranscriptEvents,
   resolveCanonicalAgySession,
+  resolveCanonicalClaudeSession,
+  resolveCanonicalCodexSession,
   resolveHerdrZcodeSessionId,
   sendHerdrKeys,
   sendHerdrPrompt,
@@ -45,7 +47,7 @@ export const handleHerdrRoutes: ApiRouteHandler = async (req, res, reqUrl, metho
   const herdrTranscriptMatch = /^\/api\/herdr\/agents\/([^/]+)\/transcript$/.exec(pathname);
   if (herdrTranscriptMatch?.[1] && method === 'GET') {
     const target = assertValidHerdrTarget(herdrTranscriptMatch[1]);
-    const explicitEngine = reqUrl.searchParams.get('engine')?.trim();
+    const explicitEngine = reqUrl.searchParams.get('engine')?.trim().toLowerCase() || '';
     const afterSeqRaw = Number(reqUrl.searchParams.get('afterSeq') ?? '0');
     const afterSeq = Number.isFinite(afterSeqRaw) && afterSeqRaw >= 0 ? Math.floor(afterSeqRaw) : 0;
     const beforeSeqRaw = Number(reqUrl.searchParams.get('beforeSeq') ?? '0');
@@ -90,9 +92,13 @@ export const handleHerdrRoutes: ApiRouteHandler = async (req, res, reqUrl, metho
     const normalizedDetected =
       detectedAgentName === 'antigravity' || detectedAgentName === 'antigravity_cli'
         ? 'agy'
-        : detectedAgentName === 'oh-my-pi'
-          ? 'omp'
-          : detectedAgentName;
+        : detectedAgentName === 'claude-code' || detectedAgentName === 'claude_code'
+          ? 'claude'
+          : detectedAgentName === 'codex-cli' || detectedAgentName === 'codex_cli'
+            ? 'codex'
+            : detectedAgentName === 'oh-my-pi'
+              ? 'omp'
+              : detectedAgentName;
     const engine: Exclude<AgentEngine, 'shell'> = SUPPORTED_TRANSCRIPT_ENGINES.has(
       normalizedDetected as Exclude<AgentEngine, 'shell'>,
     )
@@ -101,6 +107,10 @@ export const handleHerdrRoutes: ApiRouteHandler = async (req, res, reqUrl, metho
 
     if (engine === 'agy' && nativeSessionId) {
       nativeSessionId = resolveCanonicalAgySession(nativeSessionId).sessionId;
+    } else if (engine === 'claude' && nativeSessionId) {
+      nativeSessionId = resolveCanonicalClaudeSession(nativeSessionId).sessionId;
+    } else if (engine === 'codex' && nativeSessionId) {
+      nativeSessionId = resolveCanonicalCodexSession(nativeSessionId).sessionId;
     } else if (engine === 'zcode' && !nativeSessionId) {
       nativeSessionId = (await resolveHerdrZcodeSessionId(target, matchedCwd)) ?? '';
     }

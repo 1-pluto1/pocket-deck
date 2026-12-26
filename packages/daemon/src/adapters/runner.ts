@@ -102,6 +102,28 @@ function mapCodexSandbox(mode: AgentMode): 'read-only' | 'workspace-write' | und
   }
 }
 
+const CODEX_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const;
+const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+function splitModelEffort(
+  raw: string | undefined,
+  allowed: readonly string[],
+): { model: string | undefined; effort: string | undefined } {
+  if (!raw) return { model: undefined, effort: undefined };
+  const idx = raw.lastIndexOf(':');
+  if (idx > 0) {
+    const base = raw.slice(0, idx).trim();
+    const suffix = raw
+      .slice(idx + 1)
+      .trim()
+      .toLowerCase();
+    if (base && allowed.includes(suffix)) {
+      return { model: base, effort: suffix };
+    }
+  }
+  return { model: raw, effort: undefined };
+}
+
 function killProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
   if (child.pid && process.platform !== 'win32') {
     try {
@@ -163,7 +185,7 @@ export class AgentRunner {
     const nativeSessionId = assertSafeNativeSessionId(session.nativeSessionId);
 
     if (session.engine === 'agy') {
-      const args = ['--print', '--output-format', 'stream-json'];
+      const args = ['--output-format', 'stream-json'];
       if (nativeSessionId) {
         args.push('--conversation', nativeSessionId);
       }
@@ -175,10 +197,7 @@ export class AgentRunner {
         args.push('--model', model);
       }
       const promptText = `${req.text}${formatAttachmentsBlock(attachments)}`.trim();
-      if (promptText.startsWith('-')) {
-        args.push('--');
-      }
-      args.push(promptText);
+      args.push(`--print=${promptText}`);
       return { cmd: 'agy', args, isShell: false };
     }
 
@@ -191,8 +210,12 @@ export class AgentRunner {
       if (permMode) {
         args.push('--permission-mode', permMode);
       }
-      if (model) {
-        args.push('--model', model);
+      const { model: claudeModel, effort: claudeEffort } = splitModelEffort(model, CLAUDE_EFFORTS);
+      if (claudeModel) {
+        args.push('--model', claudeModel);
+      }
+      if (claudeEffort) {
+        args.push('--effort', claudeEffort);
       }
       const promptText = `${req.text}${formatAttachmentsBlock(attachments)}`.trim();
       if (promptText.startsWith('-')) {
@@ -274,18 +297,26 @@ export class AgentRunner {
     // codex
     const imagePaths = attachments.filter(isImageAttachment).map((a) => a.path);
     const otherAttachments = attachments.filter((a) => !isImageAttachment(a));
-    const promptText = `${req.text}${formatAttachmentsBlock(otherAttachments)}`.trim();
+    const rawPrompt = `${req.text}${formatAttachmentsBlock(otherAttachments)}`.trim();
+    const promptText = rawPrompt || 'Please inspect the attached images.';
     const sandbox = mapCodexSandbox(mode);
+    const { model: codexModel, effort: codexEffort } = splitModelEffort(model, CODEX_EFFORTS);
 
     if (nativeSessionId) {
-      // Note: codex exec expects -s before the `resume` subcommand
+      // Note: codex-cli 0.179.0 expects -s and -c before the `resume` subcommand
       const args = ['exec'];
       if (sandbox) {
         args.push('-s', sandbox);
       }
+      if (mode === 'auto') {
+        args.push('-c', 'approval_policy="on-request"');
+      }
+      if (codexEffort) {
+        args.push('-c', `model_reasoning_effort="${codexEffort}"`);
+      }
       args.push('resume', '--json', '--skip-git-repo-check');
-      if (model) {
-        args.push('-m', model);
+      if (codexModel) {
+        args.push('-m', codexModel);
       }
       for (const imgPath of imagePaths) {
         args.push('-i', imgPath);
@@ -298,13 +329,20 @@ export class AgentRunner {
     if (sandbox) {
       args.push('-s', sandbox);
     }
-    if (model) {
-      args.push('-m', model);
+    if (mode === 'auto') {
+      args.push('-c', 'approval_policy="on-request"');
+    }
+    if (codexModel) {
+      args.push('-m', codexModel);
+    }
+    if (codexEffort) {
+      args.push('-c', `model_reasoning_effort="${codexEffort}"`);
     }
     for (const imgPath of imagePaths) {
       args.push('-i', imgPath);
     }
-    if (promptText.startsWith('-')) {
+    // Always terminate options when -i is present because codex exec defines -i/--image as variadic <FILE>...
+    if (imagePaths.length > 0 || promptText.startsWith('-')) {
       args.push('--');
     }
     args.push(promptText);
@@ -594,8 +632,12 @@ export class AgentRunner {
       if (permMode) {
         parts.push('--permission-mode', permMode);
       }
-      if (session.model) {
-        parts.push('--model', shellQuote(session.model));
+      const { model: claudeModel, effort: claudeEffort } = splitModelEffort(session.model, CLAUDE_EFFORTS);
+      if (claudeModel) {
+        parts.push('--model', shellQuote(claudeModel));
+      }
+      if (claudeEffort) {
+        parts.push('--effort', claudeEffort);
       }
       return parts.join(' ');
     }
@@ -644,8 +686,12 @@ export class AgentRunner {
     if (sandbox) {
       parts.push('-s', sandbox);
     }
-    if (session.model) {
-      parts.push('-m', shellQuote(session.model));
+    const { model: codexModel, effort: codexEffort } = splitModelEffort(session.model, CODEX_EFFORTS);
+    if (codexEffort) {
+      parts.push('-c', shellQuote(`model_reasoning_effort="${codexEffort}"`));
+    }
+    if (codexModel) {
+      parts.push('-m', shellQuote(codexModel));
     }
     if (nativeSessionId) {
       parts.push(shellQuote(nativeSessionId));

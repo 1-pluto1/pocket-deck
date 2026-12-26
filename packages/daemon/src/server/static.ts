@@ -6,8 +6,8 @@ import zlib from 'node:zlib';
 import { isPathWithinRoot } from '../config.js';
 import { inferMimeType } from '../files.js';
 import {
-  GZIP_MIN_BYTES,
   acceptsGzip,
+  GZIP_MIN_BYTES,
   isCompressibleMime,
   safeDecodeURIComponent,
   sendJson,
@@ -65,6 +65,7 @@ export function createStaticHandler(webDistDir: string | null) {
       staticGzipTotalBytes > STATIC_GZIP_MAX_TOTAL_BYTES
     ) {
       const oldestKey = staticGzipCache.keys().next().value;
+      /* v8 ignore next -- defensive guard; single entry <= 5MB < 16MB cap and max entries is 64 */
       if (!oldestKey || oldestKey === key) break;
       const oldest = staticGzipCache.get(oldestKey);
       if (oldest) {

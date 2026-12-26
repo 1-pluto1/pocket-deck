@@ -46,15 +46,11 @@ export function resolveActionUrl(config: NotifyConfig, payload: NotificationPayl
   const raw = (payload.actionUrl || config.actionBaseUrl || '').trim();
   if (!raw || !isSafeHttpUrl(raw)) return undefined;
   if (!payload.paneId) return raw;
-  try {
-    const u = new URL(raw);
-    if (!u.searchParams.has('agent')) {
-      u.searchParams.set('agent', payload.paneId);
-    }
-    return u.toString();
-  } catch {
-    return undefined;
+  const u = new URL(raw);
+  if (!u.searchParams.has('agent')) {
+    u.searchParams.set('agent', payload.paneId);
   }
+  return u.toString();
 }
 
 function encodeRfc2047Header(value: string): string {
@@ -127,11 +123,8 @@ async function postJson(
 }
 
 async function sendNtfy(config: NotifyConfig, payload: NotificationPayload): Promise<NotifyResult> {
-  const baseUrl = config.ntfyUrl?.trim();
-  const topic = config.ntfyTopic?.trim();
-  if (!baseUrl || !topic) {
-    return { channel: 'ntfy', ok: false, detail: 'missing ntfy url or topic' };
-  }
+  const baseUrl = config.ntfyUrl!.trim();
+  const topic = config.ntfyTopic!.trim();
   const url = `${baseUrl.replace(/\/+$/, '')}/${encodeURIComponent(topic)}`;
   const headers: Record<string, string> = {
     'Content-Type': 'text/plain; charset=utf-8',
@@ -173,8 +166,7 @@ async function sendNtfy(config: NotifyConfig, payload: NotificationPayload): Pro
 }
 
 async function sendServerChan(config: NotifyConfig, payload: NotificationPayload): Promise<NotifyResult> {
-  const key = config.serverChanKey?.trim();
-  if (!key) return { channel: 'serverchan', ok: false, detail: 'missing serverChanKey' };
+  const key = config.serverChanKey!.trim();
   const url = `https://sctapi.ftqq.com/${encodeURIComponent(key)}.send`;
   const actionUrl = resolveActionUrl(config, payload);
   const desp = [
@@ -204,9 +196,6 @@ async function sendServerChan(config: NotifyConfig, payload: NotificationPayload
 }
 
 async function sendGenericWebhook(config: NotifyConfig, payload: NotificationPayload): Promise<NotifyResult> {
-  if (!config.webhookUrl?.trim()) {
-    return { channel: 'webhook', ok: false, detail: 'missing webhookUrl' };
-  }
   const built = buildGenericWebhookPayload(config, payload);
   try {
     const res = await postJson(built.url, built.body);

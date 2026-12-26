@@ -15,6 +15,8 @@ import {
   peekNativeTranscriptSummary,
   readNativeTranscriptEvents,
   resolveCanonicalAgySession,
+  resolveCanonicalClaudeSession,
+  resolveCanonicalCodexSession,
   resolveZcodeNativeSessionId,
   startHerdrWatcher,
 } from '../adapters/index.js';
@@ -1067,5 +1069,577 @@ describe('Pi/OMP/OpenCode/ZCode transcripts & Claude/Codex subagents', () => {
     expect(agents[0]?.activeTool).toBe('子代理 · Bash');
     expect(agents[1]?.agentStatus).toBe('working');
     expect(agents[1]?.activeTool).toBe('子代理 · exec_command');
+  });
+
+  it('supports Claude Code 2.1.x ai-title, system records, meta.json finished guard, and canonical subagent resolution', async () => {
+    const root = makeTempDir('pd-claude21-');
+    const claudeDir = path.join(root, '.claude');
+    const projDir = path.join(claudeDir, 'projects', '-ws-claude');
+    const parentId = 'claude-21-parent';
+    const subActiveId = 'agent-active01';
+    const subFinishedId = 'agent-finished02';
+    const bigSessionId = 'claude-21-big';
+    const parentFile = path.join(projDir, `${parentId}.jsonl`);
+    const bigFile = path.join(projDir, `${bigSessionId}.jsonl`);
+    const subActiveFile = path.join(projDir, parentId, 'subagents', `${subActiveId}.jsonl`);
+    const subFinishedFile = path.join(projDir, parentId, 'subagents', `${subFinishedId}.jsonl`);
+    const subFinishedMeta = path.join(projDir, parentId, 'subagents', `${subFinishedId}.meta.json`);
+    const flatSubFile = path.join(projDir, 'subagents', 'agent-flat03.jsonl');
+
+    fs.mkdirSync(path.dirname(subActiveFile), { recursive: true });
+    fs.mkdirSync(path.dirname(flatSubFile), { recursive: true });
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    fs.writeFileSync(
+      parentFile,
+      [
+        JSON.stringify({ type: 'mode', mode: 'auto', sessionId: parentId }),
+        JSON.stringify({ type: 'permission-mode', permissionMode: 'default', sessionId: parentId }),
+        JSON.stringify({ type: 'attachment', attachment: { type: 'snapshot' }, sessionId: parentId }),
+        JSON.stringify({ type: 'tools-used', tools: ['Read'], sessionId: parentId }),
+        JSON.stringify({ type: 'cost-state', totalCostUSD: 0.12, sessionId: parentId }),
+        JSON.stringify({
+          type: 'user',
+          sessionId: parentId,
+          cwd: '/workspace/claude',
+          message: { role: 'user', content: 'Long raw first prompt text' },
+          timestamp: '2026-12-20T01:00:00Z',
+        }),
+        JSON.stringify({ type: 'ai-title', aiTitle: 'Auto Claude Title', sessionId: parentId }),
+        JSON.stringify({
+          type: 'assistant',
+          sessionId: parentId,
+          message: {
+            id: 'msg_1',
+            model: 'claude-test',
+            content: [
+              { type: 'thinking', thinking: 'Checking MCP tool' },
+              { type: 'tool_use', id: 'tu_mcp', name: 'mcp__kb-ro__bm_search', input: { q: 'hi' } },
+            ],
+            usage: {
+              input_tokens: 100,
+              cache_read_input_tokens: 20,
+              cache_creation_input_tokens: 10,
+              output_tokens: 40,
+            },
+          },
+          timestamp: '2026-12-20T01:00:01Z',
+        }),
+        JSON.stringify({
+          type: 'assistant',
+          sessionId: parentId,
+          message: {
+            id: 'msg_1',
+            model: 'claude-test',
+            content: [{ type: 'text', text: 'Found answer.' }],
+            usage: {
+              input_tokens: 100,
+              cache_read_input_tokens: 20,
+              cache_creation_input_tokens: 10,
+              output_tokens: 55,
+            },
+          },
+          timestamp: '2026-12-20T01:00:02Z',
+        }),
+        JSON.stringify({
+          type: 'system',
+          subtype: 'compact_boundary',
+          compactMetadata: { preTokens: 120000 },
+          timestamp: '2026-12-20T01:00:03Z',
+        }),
+        JSON.stringify({
+          type: 'system',
+          subtype: 'microcompact_boundary',
+          content: 'trimmed old outputs',
+          timestamp: '2026-12-20T01:00:04Z',
+        }),
+        JSON.stringify({
+          type: 'system',
+          subtype: 'local_command',
+          content: 'ignored local cmd',
+          timestamp: '2026-12-20T01:00:05Z',
+        }),
+        JSON.stringify({
+          type: 'system',
+          subtype: 'turn_duration',
+          durationMs: 2500,
+          timestamp: '2026-12-20T01:00:06Z',
+        }),
+      ].join('\n'),
+    );
+
+    // >512KB file where ai-title only appears in the tail
+    const filler = JSON.stringify({ type: 'attachment', pad: 'x'.repeat(2000), sessionId: bigSessionId });
+    const bigLines = [
+      JSON.stringify({
+        type: 'user',
+        sessionId: bigSessionId,
+        message: { role: 'user', content: 'Initial user prompt' },
+      }),
+      ...Array.from({ length: 280 }, () => filler),
+      'not-json-line-with-"ai-title"',
+      JSON.stringify({ type: 'ai-title', aiTitle: 'Tail AI Title', sessionId: bigSessionId }),
+    ];
+    fs.writeFileSync(bigFile, bigLines.join('\n'));
+
+    fs.writeFileSync(
+      subActiveFile,
+      [
+        JSON.stringify({
+          type: 'assistant',
+          agentId: subActiveId,
+          message: {
+            content: [{ type: 'tool_use', name: 'mcp__memory-rw__bm_search' }],
+            stop_reason: 'tool_use',
+          },
+        }),
+      ].join('\n'),
+    );
+    fs.utimesSync(subActiveFile, nowSec - 2, nowSec - 2);
+
+    fs.writeFileSync(
+      subFinishedFile,
+      [
+        JSON.stringify({
+          type: 'assistant',
+          sessionId: parentId,
+          message: { content: [{ type: 'tool_use', name: 'Bash' }], stop_reason: 'tool_use' },
+        }),
+      ].join('\n'),
+    );
+    fs.writeFileSync(subFinishedMeta, JSON.stringify({ agentType: 'explore', finished: true }));
+    fs.utimesSync(subFinishedFile, nowSec - 1, nowSec - 1);
+
+    fs.writeFileSync(
+      flatSubFile,
+      JSON.stringify({
+        type: 'user',
+        sessionId: parentId,
+        message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] },
+      }),
+    );
+    fs.utimesSync(flatSubFile, nowSec - 3, nowSec - 3);
+
+    const roots = { geminiDir: path.join(root, '.gemini'), claudeDirs: [claudeDir], codexDirs: [] };
+    const sessions = await discoverNativeSessions(10, roots);
+    expect(sessions.find((s) => s.nativeSessionId === parentId)?.title).toBe('Auto Claude Title');
+    expect(sessions.find((s) => s.nativeSessionId === bigSessionId)?.title).toBe('Tail AI Title');
+
+    const events = await readNativeTranscriptEvents('claude', parentId, 0, roots);
+    expect(events.map((e) => e.payload.type)).toEqual([
+      'user_message',
+      'thinking_delta',
+      'tool_start',
+      'text_delta',
+      'system_note',
+      'system_note',
+      'turn_end',
+    ]);
+    expect(events[4]?.payload).toMatchObject({
+      type: 'system_note',
+      level: 'info',
+      text: '[上下文已压缩] 压缩前 120000 tokens',
+    });
+    expect(events[5]?.payload).toMatchObject({
+      type: 'system_note',
+      level: 'info',
+      text: '[上下文已微压缩] trimmed old outputs',
+    });
+    expect(events[6]?.payload).toMatchObject({
+      type: 'turn_end',
+      status: 'completed',
+      durationMs: 2500,
+      usage: {
+        inputTokens: 100,
+        cacheReadTokens: 20,
+        cacheWriteTokens: 10,
+        outputTokens: 55,
+        model: 'claude-test',
+      },
+    });
+
+    // finished:true meta.json skips subFinishedId; subActiveId and flatSubFile stay active
+    const active = detectActiveClaudeSubagents(parentId, { roots, nowMs: nowSec * 1000 });
+    expect(active.activeCount).toBe(2);
+    expect(active.activeTool).toBe('bm_search');
+
+    // Canonical resolution for Claude subagents (nested & flat) + herdr enrichment
+    expect(resolveCanonicalClaudeSession(subActiveId, roots)).toEqual({
+      sessionId: parentId,
+      wasSubagent: true,
+      subagentIds: [subActiveId],
+    });
+    expect(resolveCanonicalClaudeSession('agent-flat03', roots)).toEqual({
+      sessionId: parentId,
+      wasSubagent: true,
+      subagentIds: ['agent-flat03'],
+    });
+    expect(resolveCanonicalClaudeSession(parentId, roots)).toEqual({
+      sessionId: parentId,
+      wasSubagent: false,
+      subagentIds: [],
+    });
+
+    const agents: HerdrAgentInfo[] = [
+      {
+        paneId: 'w1:p1',
+        workspaceId: 'w1',
+        tabId: 'w1:t1',
+        agent: 'claude',
+        agentStatus: 'done',
+        cwd: '/workspace/claude',
+        focused: false,
+        nativeSessionId: subActiveId,
+      },
+    ];
+    enrichHerdrSnapshotAgents(agents, [], [], { roots, nowMs: nowSec * 1000 });
+    expect(agents[0]?.nativeSessionId).toBe(parentId);
+    expect(agents[0]?.agentStatus).toBe('working');
+    expect(agents[0]?.activeTool).toBe('子代理(2) · bm_search');
+  });
+
+  it('supports Codex 0.179.0 rollout records, subagent filtering, canonical resolution, and peek summaries', async () => {
+    const root = makeTempDir('pd-codex179-');
+    const codexDir = path.join(root, '.codex');
+    const sessDir = path.join(codexDir, 'sessions', '2026', '12', '25');
+    fs.mkdirSync(sessDir, { recursive: true });
+
+    const parentId = 'codex-179-parent';
+    const childId = 'codex-179-child';
+    const eventOnlyId = 'codex-179-events';
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const parentFile = path.join(sessDir, `rollout-${parentId}.jsonl`);
+    fs.writeFileSync(
+      parentFile,
+      [
+        JSON.stringify({
+          type: 'session_meta',
+          payload: { id: parentId, cwd: '/workspace/codex', source: 'cli' },
+        }),
+        JSON.stringify({
+          type: 'turn_context',
+          payload: { model: 'gpt-5-codex', cwd: '/workspace/codex', approval_policy: 'on-request' },
+        }),
+        JSON.stringify({ type: 'world_state', payload: { full: true, state: {} } }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'sys' }] },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_text', text: 'Refactor module' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'reasoning',
+            summary: [{ type: 'summary_text', text: 'Planning patch' }, 'Verify tests'],
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'custom_tool_call',
+            call_id: 'ct_1',
+            name: 'apply_patch',
+            input: '*** Begin Patch',
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'custom_tool_call_output', call_id: 'ct_1', output: 'Success.' },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'web_search_call',
+            call_id: 'ws_1',
+            status: 'completed',
+            action: { type: 'search', query: 'pocket-deck codex' },
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'web_search_call',
+            call_id: 'ws_2',
+            status: 'failed',
+            action: { type: 'search', queries: ['q1', 'q2'] },
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'web_search_call',
+            call_id: 'ws_3',
+            status: 'in_progress',
+            action: { type: 'find_in_page', url: 'https://example.com', pattern: 'foo' },
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'tool_search_call',
+            call_id: 'ts_1',
+            arguments: { query: 'files' },
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'tool_search_output',
+            call_id: 'ts_1',
+            status: 'completed',
+            tools: [{ name: 'read' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'compacted',
+          payload: { message: 'Earlier turns summarized' },
+        }),
+        JSON.stringify({
+          type: 'token_usage_record',
+          payload: {
+            model: 'gpt-5-codex',
+            usage: {
+              input_tokens: 200,
+              cached_input_tokens: 50,
+              cache_write_input_tokens: 5,
+              output_tokens: 80,
+            },
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: { type: 'item_completed', item: { type: 'ContextCompaction', id: 'cc1' } },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: { type: 'task_complete', duration_ms: 1500, last_agent_message: 'Done refactoring.' },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'token_count',
+            info: {
+              last_token_usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 4 },
+            },
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: { type: 'turn_aborted', duration_ms: 300, reason: 'interrupted' },
+        }),
+      ].join('\n'),
+    );
+    fs.utimesSync(parentFile, nowSec - 10, nowSec - 10);
+
+    const childFile = path.join(sessDir, `rollout-${childId}.jsonl`);
+    fs.writeFileSync(
+      childFile,
+      [
+        JSON.stringify({
+          type: 'session_meta',
+          payload: {
+            id: childId,
+            parent_thread_id: parentId,
+            source: { subagent: { thread_spawn: { parent_thread_id: parentId } } },
+          },
+        }),
+        JSON.stringify({ type: 'event_msg', payload: { type: 'task_started' } }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: { type: 'web_search_call', status: 'in_progress' },
+        }),
+      ].join('\n'),
+    );
+    fs.utimesSync(childFile, nowSec - 2, nowSec - 2);
+
+    const eventOnlyFile = path.join(sessDir, `rollout-${eventOnlyId}.jsonl`);
+    fs.writeFileSync(
+      eventOnlyFile,
+      [
+        JSON.stringify({ type: 'session_meta', payload: { id: eventOnlyId, cwd: '/ws/ev' } }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            item: { type: 'UserMessage', content: [{ type: 'text', text: 'Event-only prompt' }] },
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            item: { type: 'Reasoning', summary_text: ['Thinking step'] },
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            item: {
+              type: 'CommandExecution',
+              id: 'ce1',
+              command: 'ls',
+              status: 'completed',
+              aggregated_output: 'a.ts',
+              exit_code: 0,
+            },
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            item: {
+              type: 'McpToolCall',
+              id: 'mt1',
+              server: 'srv',
+              tool: 'lookup',
+              arguments: { k: 1 },
+              status: 'completed',
+              result: 'val',
+            },
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            item: {
+              type: 'FileChange',
+              id: 'fc1',
+              changes: [{ path: 'a.ts' }],
+              status: 'failed',
+              stderr: 'err',
+            },
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            item: { type: 'WebSearch', id: 'ws1', action: { type: 'open_page', url: 'https://example.com' } },
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: { type: 'item_completed', item: { type: 'ContextCompaction', id: 'cc2' } },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            item: { type: 'AgentMessage', content: [{ type: 'text', text: 'Event-only reply' }] },
+          },
+        }),
+        JSON.stringify({
+          type: 'event_msg',
+          payload: { type: 'task_complete', duration_ms: 800, error: { message: 'boom' } },
+        }),
+      ].join('\n'),
+    );
+    fs.utimesSync(eventOnlyFile, nowSec - 20, nowSec - 20);
+
+    const roots = { geminiDir: path.join(root, '.gemini'), claudeDirs: [], codexDirs: [codexDir] };
+
+    // Subagent rollout is excluded from discoverNativeSessions
+    const sessions = await discoverNativeSessions(10, roots);
+    expect(sessions.map((s) => s.nativeSessionId)).toEqual([parentId, eventOnlyId]);
+    expect(sessions[1]?.title).toBe('Event-only prompt');
+
+    // Canonical resolution + herdr enrichment
+    expect(resolveCanonicalCodexSession(childId, roots)).toEqual({
+      sessionId: parentId,
+      wasSubagent: true,
+      subagentIds: [childId],
+    });
+    const agents: HerdrAgentInfo[] = [
+      {
+        paneId: 'w2:p1',
+        workspaceId: 'w2',
+        tabId: 'w2:t1',
+        agent: 'codex',
+        agentStatus: 'done',
+        cwd: '/workspace/codex',
+        focused: false,
+        nativeSessionId: childId,
+      },
+    ];
+    enrichHerdrSnapshotAgents(agents, [], [], { roots, nowMs: nowSec * 1000 });
+    expect(agents[0]?.nativeSessionId).toBe(parentId);
+    expect(agents[0]?.agentStatus).toBe('working');
+    expect(agents[0]?.activeTool).toBe('子代理 · web_search');
+    expect(agents[0]?.lastPreview).toBe('Done refactoring.');
+
+    const parentEvents = await readNativeTranscriptEvents('codex', parentId, 0, roots);
+    expect(parentEvents.map((e) => e.payload.type)).toEqual([
+      'user_message',
+      'thinking_delta',
+      'tool_start',
+      'tool_result',
+      'tool_start',
+      'tool_result',
+      'tool_start',
+      'tool_result',
+      'tool_start',
+      'tool_start',
+      'tool_result',
+      'system_note',
+      'turn_end',
+      'turn_end',
+    ]);
+    expect(parentEvents[1]?.payload).toMatchObject({
+      type: 'thinking_delta',
+      text: 'Planning patch\nVerify tests',
+    });
+    expect(parentEvents[12]?.payload).toMatchObject({
+      type: 'turn_end',
+      status: 'completed',
+      durationMs: 1500,
+      usage: {
+        inputTokens: 200,
+        cacheReadTokens: 50,
+        cacheWriteTokens: 5,
+        outputTokens: 80,
+        model: 'gpt-5-codex',
+      },
+    });
+    expect(parentEvents[13]?.payload).toMatchObject({
+      type: 'turn_end',
+      status: 'aborted',
+      durationMs: 300,
+      error: 'interrupted',
+      usage: { inputTokens: 10, cacheReadTokens: 2, outputTokens: 4, model: 'gpt-5-codex' },
+    });
+
+    const evOnlyEvents = await readNativeTranscriptEvents('codex', eventOnlyId, 0, roots);
+    expect(evOnlyEvents.map((e) => e.payload.type)).toEqual([
+      'user_message',
+      'thinking_delta',
+      'tool_start',
+      'tool_result',
+      'tool_start',
+      'tool_result',
+      'tool_start',
+      'tool_result',
+      'tool_start',
+      'tool_result',
+      'system_note',
+      'text_delta',
+      'turn_end',
+    ]);
+    expect(evOnlyEvents.at(-1)?.payload).toMatchObject({
+      type: 'turn_end',
+      status: 'error',
+      exitCode: 1,
+      error: 'boom',
+    });
   });
 });

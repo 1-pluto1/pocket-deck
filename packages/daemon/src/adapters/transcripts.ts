@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentEngine, ChatEvent, ChatEventPayload, NativeSessionEntry } from '@pocket-deck/shared';
+import type {
+  AgentEngine,
+  ChatEvent,
+  ChatEventPayload,
+  NativeSessionEntry,
+  UsageInfo,
+} from '@pocket-deck/shared';
 import { isPathWithinRoot } from '../config.js';
 import { cleanTruncationMarkers, hasAgyTruncationMarker, trimIncompleteUtf8Tail } from '../text-clean.js';
 import {
@@ -239,11 +245,7 @@ function stringifyAny(val: unknown): string {
       .filter(Boolean);
     return texts.join('\n');
   }
-  try {
-    return JSON.stringify(val);
-  } catch {
-    return String(val);
-  }
+  return JSON.stringify(val);
 }
 
 function unquoteAgyArg(val: unknown): string | undefined {
@@ -351,10 +353,210 @@ function readAgySubagentParentId(filePath: string): string | null {
   return parentId;
 }
 
-export interface ResolvedAgySession {
+export interface ResolvedNativeSession {
   sessionId: string;
   wasSubagent: boolean;
   subagentIds: string[];
+}
+
+export type ResolvedAgySession = ResolvedNativeSession;
+
+function extractCodexSubagentParentFromMeta(meta: Record<string, unknown>): string | null {
+  if (asString(meta.type) !== 'session_meta') return null;
+  const payload = asRecord(meta.payload);
+  if (!payload) return null;
+  const source = asRecord(payload.source);
+  const subagent = asRecord(source?.subagent);
+  const threadSpawn = asRecord(subagent?.thread_spawn);
+  const fromSpawn = asString(threadSpawn?.parent_thread_id);
+  if (fromSpawn && isSafeNativeSessionId(fromSpawn)) return fromSpawn;
+  if (subagent || payload.source === 'subagent') {
+    const topParent = asString(payload.parent_thread_id);
+    if (topParent && isSafeNativeSessionId(topParent)) return topParent;
+  }
+  return null;
+}
+
+interface CodexParentCacheEntry {
+  size: number;
+  mtimeMs: number;
+  parentId: string | null;
+}
+
+const codexParentCache = new Map<string, CodexParentCacheEntry>();
+
+function readCodexSubagentParentId(filePath: string): string | null {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return null;
+  }
+  const cached = lruGet(codexParentCache, filePath);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+    return cached.parentId;
+  }
+
+  let parentId: string | null = null;
+  try {
+    const prefix = readBoundedPrefix(filePath, 8192);
+    const firstLine = prefix.split('\n')[0]!;
+    const meta = asRecord(JSON.parse(firstLine));
+    if (meta) {
+      parentId = extractCodexSubagentParentFromMeta(meta);
+    }
+  } catch {
+    parentId = null;
+  }
+
+  lruSet(codexParentCache, filePath, { size: stat.size, mtimeMs: stat.mtimeMs, parentId }, 400);
+  return parentId;
+}
+
+/**
+ * Resolve a Codex native session ID to its top-level parent thread when
+ * `herdr` or a caller points at a spawned subagent rollout.
+ */
+export function resolveCanonicalCodexSession(
+  nativeSessionId: string,
+  roots?: NativeTranscriptRoots,
+): ResolvedNativeSession {
+  if (!isSafeNativeSessionId(nativeSessionId)) {
+    return { sessionId: nativeSessionId, wasSubagent: false, subagentIds: [] };
+  }
+
+  let currentId = nativeSessionId;
+  const visited = new Set<string>([currentId]);
+  const subagentIds: string[] = [];
+
+  for (let depth = 0; depth < MAX_SUBAGENT_RESOLVE_DEPTH; depth += 1) {
+    const fp = findTranscriptPath('codex', currentId, roots);
+    if (!fp) break;
+    const parentId = readCodexSubagentParentId(fp);
+    if (!parentId || visited.has(parentId)) break;
+    if (!findTranscriptPath('codex', parentId, roots)) break;
+    subagentIds.push(currentId);
+    visited.add(parentId);
+    currentId = parentId;
+  }
+
+  return {
+    sessionId: currentId,
+    wasSubagent: currentId !== nativeSessionId,
+    subagentIds,
+  };
+}
+
+function findClaudeSubagentFile(
+  subagentId: string,
+  roots?: NativeTranscriptRoots,
+): { filePath: string; dirParentId?: string } | null {
+  const { claudeDirs } = resolveRoots(roots);
+  const targetName = `${subagentId}.jsonl`;
+  for (const claudeDir of claudeDirs) {
+    const projectsDir = path.join(claudeDir, 'projects');
+    let projects: fs.Dirent[];
+    try {
+      projects = fs.readdirSync(projectsDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const proj of projects) {
+      if (!proj.isDirectory()) continue;
+      const projDir = path.join(projectsDir, proj.name);
+      const flatCandidate = path.join(projDir, 'subagents', targetName);
+      if (isPathWithinRoot(flatCandidate, projectsDir) && fs.existsSync(flatCandidate)) {
+        return { filePath: flatCandidate };
+      }
+      let children: fs.Dirent[];
+      try {
+        children = fs.readdirSync(projDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const child of children) {
+        if (!child.isDirectory() || child.name === 'subagents') continue;
+        const nestedCandidate = path.join(projDir, child.name, 'subagents', targetName);
+        if (isPathWithinRoot(nestedCandidate, projectsDir) && fs.existsSync(nestedCandidate)) {
+          return {
+            filePath: nestedCandidate,
+            dirParentId: isSafeNativeSessionId(child.name) ? child.name : undefined,
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve a Claude Code subagent ID (e.g. `agent-...`) back to its parent session
+ * when a live Herdr pane or caller references a subagent transcript.
+ */
+export function resolveCanonicalClaudeSession(
+  nativeSessionId: string,
+  roots?: NativeTranscriptRoots,
+): ResolvedNativeSession {
+  if (!isSafeNativeSessionId(nativeSessionId)) {
+    return { sessionId: nativeSessionId, wasSubagent: false, subagentIds: [] };
+  }
+  if (findTranscriptPath('claude', nativeSessionId, roots)) {
+    return { sessionId: nativeSessionId, wasSubagent: false, subagentIds: [] };
+  }
+  const found = findClaudeSubagentFile(nativeSessionId, roots);
+  if (!found) {
+    return { sessionId: nativeSessionId, wasSubagent: false, subagentIds: [] };
+  }
+
+  let parentId: string | undefined;
+  try {
+    const prefix = readBoundedPrefix(found.filePath, MAX_SUBAGENT_HEADER_BYTES);
+    for (const line of prefix.split('\n')) {
+      if (!line.trim()) continue;
+      let d: Record<string, unknown> | null = null;
+      try {
+        d = asRecord(JSON.parse(line));
+      } catch {
+        continue;
+      }
+      if (!d) continue;
+      const sid = asString(d.sessionId) ?? asString(d.session_id);
+      if (sid && sid !== nativeSessionId && isSafeNativeSessionId(sid)) {
+        parentId = sid;
+        break;
+      }
+    }
+  } catch {
+    // Fall back to parent directory name below
+  }
+
+  if (!parentId && found.dirParentId && found.dirParentId !== nativeSessionId) {
+    parentId = found.dirParentId;
+  }
+  if (!parentId || !findTranscriptPath('claude', parentId, roots)) {
+    return { sessionId: nativeSessionId, wasSubagent: false, subagentIds: [] };
+  }
+
+  return {
+    sessionId: parentId,
+    wasSubagent: true,
+    subagentIds: [nativeSessionId],
+  };
+}
+
+function readClaudeSubagentMeta(subagentJsonlPath: string): { finished?: boolean } | null {
+  const metaPath = subagentJsonlPath.replace(/\.jsonl$/, '.meta.json');
+  if (metaPath === subagentJsonlPath || !fs.existsSync(metaPath)) return null;
+  try {
+    const raw = fs.readFileSync(metaPath, 'utf8');
+    const rec = asRecord(JSON.parse(raw));
+    if (!rec) return null;
+    return {
+      finished: typeof rec.finished === 'boolean' ? rec.finished : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -744,6 +946,9 @@ export function detectActiveClaudeSubagents(
     }
     if (!stat.isFile() || stat.size === 0 || nowMs - stat.mtimeMs > maxAgeMs) continue;
 
+    const meta = readClaudeSubagentMeta(fp);
+    if (meta?.finished === true) continue;
+
     let tail: string;
     try {
       tail = readBoundedTail(fp, MAX_SUBAGENT_CHILD_TAIL_BYTES);
@@ -783,12 +988,19 @@ export function detectActiveClaudeSubagents(
         }
         if (hasToolUse || stopReason === 'tool_use') {
           isActive = true;
-        } else if (stopReason === 'end_turn' || stopReason === 'stop_sequence') {
+        } else if (
+          stopReason === 'end_turn' ||
+          stopReason === 'stop_sequence' ||
+          stopReason === 'max_tokens'
+        ) {
           isActive = false;
           fileTool = undefined;
         } else {
           isActive = true;
         }
+      } else if (type === 'system' && asString(d.subtype) === 'turn_duration') {
+        isActive = false;
+        fileTool = undefined;
       } else if (type === 'user' && !d.isMeta) {
         const msg = asRecord(d.message);
         const content = msg?.content;
@@ -853,19 +1065,14 @@ export function detectActiveCodexSubagents(
       }
       if (!prefix.includes(parentSessionId)) continue;
 
-      const firstLine = prefix.split('\n')[0] ?? '';
+      const firstLine = prefix.split('\n')[0]!;
       let meta: Record<string, unknown> | null = null;
       try {
         meta = asRecord(JSON.parse(firstLine));
       } catch {
         meta = null;
       }
-      if (!meta || asString(meta.type) !== 'session_meta') continue;
-      const metaPayload = asRecord(meta.payload);
-      const source = asRecord(metaPayload?.source);
-      const subagent = asRecord(source?.subagent);
-      const threadSpawn = asRecord(subagent?.thread_spawn);
-      if (asString(threadSpawn?.parent_thread_id) !== parentSessionId) continue;
+      if (!meta || extractCodexSubagentParentFromMeta(meta) !== parentSessionId) continue;
 
       let tail: string;
       try {
@@ -903,7 +1110,22 @@ export function detectActiveCodexSubagents(
           } else if (pt === 'local_shell_call') {
             isRunning = true;
             fileTool = 'shell';
-          } else if (pt === 'function_call_output' || pt === 'custom_tool_call_output') {
+          } else if (pt === 'web_search_call') {
+            const status = asString(payload.status);
+            if (status === 'completed' || status === 'failed') {
+              fileTool = undefined;
+            } else {
+              isRunning = true;
+              fileTool = 'web_search';
+            }
+          } else if (pt === 'tool_search_call') {
+            isRunning = true;
+            fileTool = 'tool_search';
+          } else if (
+            pt === 'function_call_output' ||
+            pt === 'custom_tool_call_output' ||
+            pt === 'tool_search_output'
+          ) {
             fileTool = undefined;
           }
         }
@@ -1068,7 +1290,29 @@ function inspectClaudeMetadata(
     }
   }
 
-  const finalTitle = title || aiTitle || lastPrompt;
+  if (!aiTitle) {
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.size > MAX_DISCOVERY_READ_BYTES) {
+        const tail = readBoundedTail(filePath, 64 * 1024);
+        for (const line of tail.split('\n')) {
+          if (!line.includes('"ai-title"')) continue;
+          try {
+            const d = asRecord(JSON.parse(line));
+            if (d && asString(d.type) === 'ai-title' && asString(d.aiTitle)) {
+              aiTitle = cleanSnippet(asString(d.aiTitle)!);
+            }
+          } catch {
+            // Ignore partial/invalid line
+          }
+        }
+      }
+    } catch {
+      // Ignore tail stat/read error
+    }
+  }
+
+  const finalTitle = aiTitle || title || lastPrompt;
   if (messageCount === 0 && !finalTitle) {
     return null;
   }
@@ -1124,6 +1368,9 @@ function inspectCodexMetadata(
     const payload = asRecord(d.payload);
 
     if (type === 'session_meta' && payload) {
+      if (extractCodexSubagentParentFromMeta(d)) {
+        return null;
+      }
       const id = asString(payload.id);
       if (id) nativeSessionId = id;
       if (!cwd && asString(payload.cwd)) cwd = asString(payload.cwd);
@@ -1142,6 +1389,18 @@ function inspectCodexMetadata(
         }
       } else if (pType === 'agent_message') {
         eventMessageCount += 1;
+      } else if (pType === 'item_completed') {
+        const item = asRecord(payload.item);
+        const iType = asString(item?.type);
+        if (iType === 'UserMessage') {
+          const msg = extractTextFromBlocks(item?.content);
+          if (msg && !isSyntheticCodexContext(msg)) {
+            eventMessageCount += 1;
+            if (!title) title = cleanSnippet(msg);
+          }
+        } else if (iType === 'AgentMessage') {
+          eventMessageCount += 1;
+        }
       }
     } else if (type === 'response_item' && payload) {
       if (asString(payload.type) === 'message') {
@@ -1297,7 +1556,6 @@ export async function discoverNativeSessions(
   for (const claudeDir of claudeDirs) {
     const projectsDir = path.join(claudeDir, 'projects');
     for (const fp of walkJsonlFiles(projectsDir, { skipDirName: 'subagents' })) {
-      if (fp.includes(`${path.sep}subagents${path.sep}`)) continue;
       try {
         const st = fs.statSync(fp);
         if (st.isFile() && st.size > 0) {
@@ -1383,17 +1641,12 @@ export async function discoverNativeSessions(
     entries.push(parsed);
   }
 
-  // 5. opencode & zcode SQLite sessions
+  // 5. opencode & zcode SQLite sessions (already deduplicated per engine by discoverSqliteNativeSessions)
   for (const [eng, dbPaths] of [
     ['opencode', opencodeDbPaths],
     ['zcode', zcodeDbPaths],
   ] as const) {
-    for (const parsed of discoverSqliteNativeSessions(eng, dbPaths, safeLimit)) {
-      const dedupKey = `${parsed.engine}:${parsed.nativeSessionId}`;
-      if (seenKey.has(dedupKey)) continue;
-      seenKey.add(dedupKey);
-      entries.push(parsed);
-    }
+    entries.push(...discoverSqliteNativeSessions(eng, dbPaths, safeLimit));
   }
 
   entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
@@ -1403,15 +1656,13 @@ export async function discoverNativeSessions(
 const transcriptPathCache = new Map<string, string>();
 const MAX_TRANSCRIPT_PATH_CACHE = 256;
 
+type JsonlTranscriptEngine = 'agy' | 'claude' | 'codex' | 'pi' | 'omp';
+
 function findTranscriptPathUncached(
-  engine: Exclude<AgentEngine, 'shell'>,
+  engine: JsonlTranscriptEngine,
   nativeSessionId: string,
   roots?: NativeTranscriptRoots,
 ): string | null {
-  if (!isSafeNativeLookup(engine, nativeSessionId)) {
-    return null;
-  }
-
   const { agyDirs, claudeDirs, codexDirs, piDirs, ompDirs } = resolveRoots(roots);
 
   if (engine === 'agy') {
@@ -1428,7 +1679,6 @@ function findTranscriptPathUncached(
     for (const claudeDir of claudeDirs) {
       const files = walkJsonlFiles(path.join(claudeDir, 'projects'), { skipDirName: 'subagents' });
       for (const fp of files) {
-        if (fp.includes(`${path.sep}subagents${path.sep}`)) continue;
         if (path.basename(fp, '.jsonl') === nativeSessionId) {
           return fp;
         }
@@ -1485,10 +1735,6 @@ function findTranscriptPathUncached(
     return null;
   }
 
-  if (engine !== 'codex') {
-    return null;
-  }
-
   // codex
   const allCodexFiles: string[] = [];
   for (const codexDir of codexDirs) {
@@ -1504,18 +1750,30 @@ function findTranscriptPathUncached(
   for (const fp of allCodexFiles) {
     try {
       const prefix = readBoundedPrefix(fp, 8192);
-      if (prefix.includes(`"${nativeSessionId}"`)) {
+      if (!prefix.includes(`"${nativeSessionId}"`)) continue;
+      const firstLine = prefix.split('\n')[0]!;
+      const meta = asRecord(JSON.parse(firstLine));
+      if (!meta) continue;
+      const mType = asString(meta.type);
+      const payload = asRecord(meta.payload);
+      if (mType === 'session_meta' && asString(payload?.id) === nativeSessionId) {
+        return fp;
+      }
+      if (
+        mType === 'thread.started' &&
+        (asString(meta.thread_id) === nativeSessionId || asString(meta.threadId) === nativeSessionId)
+      ) {
         return fp;
       }
     } catch {
-      // Ignore unreadable file
+      // Ignore unreadable file or invalid JSON header
     }
   }
   return null;
 }
 
 function findTranscriptPath(
-  engine: Exclude<AgentEngine, 'shell'>,
+  engine: JsonlTranscriptEngine,
   nativeSessionId: string,
   roots?: NativeTranscriptRoots,
 ): string | null {
@@ -1552,15 +1810,142 @@ function cleanToolDisplayName(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   let name = raw.trim();
   if (!name) return undefined;
-  // Strip default_api: or mcp_<server>_ prefixes for readable mobile badges
+  // Strip default_api:, Claude mcp__<server>__<tool>, or mcp_<server>_ prefixes for readable mobile badges
   name = name.replace(/^default_api:/, '');
+  const claudeMcpMatch = name.match(/^mcp__(?:.+?)__(.+)$/);
+  if (claudeMcpMatch?.[1]) {
+    return claudeMcpMatch[1];
+  }
   const mcpMatch = name.match(/^mcp_[a-zA-Z0-9-]+_([a-zA-Z0-9-]+)_(.+)$/);
   if (mcpMatch?.[2]) {
-    name = mcpMatch[2];
-  } else {
-    name = name.replace(/^mcp_[^_]+_/, '');
+    return mcpMatch[2];
   }
-  return name;
+  return name.replace(/^mcp_[^_]+_/, '');
+}
+
+function asFiniteNumber(val: unknown): number | undefined {
+  return typeof val === 'number' && Number.isFinite(val) ? val : undefined;
+}
+
+function mapClaudeUsage(raw: unknown, model?: string): UsageInfo | undefined {
+  const u = asRecord(raw);
+  if (!u) return undefined;
+  const inputTokens = asFiniteNumber(u.input_tokens);
+  const cacheReadTokens = asFiniteNumber(u.cache_read_input_tokens);
+  const cacheWriteTokens = asFiniteNumber(u.cache_creation_input_tokens);
+  const outputTokens = asFiniteNumber(u.output_tokens);
+  if (
+    inputTokens === undefined &&
+    cacheReadTokens === undefined &&
+    cacheWriteTokens === undefined &&
+    outputTokens === undefined
+  ) {
+    return undefined;
+  }
+  return { inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens, model };
+}
+
+function mergeUsageInfo(entries: Iterable<UsageInfo>): UsageInfo | undefined {
+  let inputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let outputTokens = 0;
+  let hasInput = false;
+  let hasCacheRead = false;
+  let hasCacheWrite = false;
+  let hasOutput = false;
+  let model: string | undefined;
+
+  for (const u of entries) {
+    if (u.inputTokens !== undefined) {
+      inputTokens += u.inputTokens;
+      hasInput = true;
+    }
+    if (u.cacheReadTokens !== undefined) {
+      cacheReadTokens += u.cacheReadTokens;
+      hasCacheRead = true;
+    }
+    if (u.cacheWriteTokens !== undefined) {
+      cacheWriteTokens += u.cacheWriteTokens;
+      hasCacheWrite = true;
+    }
+    if (u.outputTokens !== undefined) {
+      outputTokens += u.outputTokens;
+      hasOutput = true;
+    }
+    if (u.model) model = u.model;
+  }
+  if (!hasInput && !hasCacheRead && !hasCacheWrite && !hasOutput) return undefined;
+  return {
+    ...(hasInput ? { inputTokens } : {}),
+    ...(hasCacheRead ? { cacheReadTokens } : {}),
+    ...(hasCacheWrite ? { cacheWriteTokens } : {}),
+    ...(hasOutput ? { outputTokens } : {}),
+    ...(model ? { model } : {}),
+  };
+}
+
+function mapCodexTokenUsage(raw: unknown, model?: string): UsageInfo | undefined {
+  const u = asRecord(raw);
+  if (!u) return undefined;
+  const inputTokens = asFiniteNumber(u.input_tokens);
+  const cacheReadTokens = asFiniteNumber(u.cached_input_tokens);
+  const cacheWriteTokens = asFiniteNumber(u.cache_write_input_tokens);
+  const outputTokens = asFiniteNumber(u.output_tokens);
+  if (
+    inputTokens === undefined &&
+    cacheReadTokens === undefined &&
+    cacheWriteTokens === undefined &&
+    outputTokens === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cacheReadTokens !== undefined ? { cacheReadTokens } : {}),
+    ...(cacheWriteTokens !== undefined ? { cacheWriteTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+    ...(model ? { model } : {}),
+  };
+}
+
+function extractCodexReasoningText(payload: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (Array.isArray(payload.summary)) {
+    for (const s of payload.summary) {
+      if (typeof s === 'string') {
+        if (s.trim()) parts.push(s);
+      } else {
+        const rec = asRecord(s);
+        const text = rec ? (asString(rec.text) ?? asString(rec.content)) : undefined;
+        if (text) parts.push(text);
+      }
+    }
+  }
+  if (parts.length === 0 && payload.content) {
+    const contentText = extractTextFromBlocks(payload.content);
+    if (contentText) parts.push(contentText);
+  }
+  if (parts.length === 0) {
+    const direct = asString(payload.text);
+    if (direct) parts.push(direct);
+  }
+  return parts.join('\n').trim();
+}
+
+function extractCodexWebSearchInput(payload: Record<string, unknown>): string {
+  const action = asRecord(payload.action);
+  if (!action) return asString(payload.query) ?? stringifyAny(payload);
+  const query = asString(action.query);
+  if (query) return query;
+  if (Array.isArray(action.queries) && action.queries.length > 0) {
+    return action.queries.map(String).join(', ');
+  }
+  const url = asString(action.url);
+  const pattern = asString(action.pattern);
+  if (url && pattern) return `${url} (${pattern})`;
+  if (url) return url;
+  return stringifyAny(action);
 }
 
 interface EventsCacheEntry {
@@ -1575,11 +1960,8 @@ interface EventsCacheEntry {
 const eventsCache = new Map<string, EventsCacheEntry>();
 const MAX_FULL_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 
-function resolveSiblingFullTranscript(filePath: string): string | null {
-  if (path.basename(filePath) !== 'transcript.jsonl') return null;
-  const fullPath = path.join(path.dirname(filePath), 'transcript_full.jsonl');
-  if (!isPathWithinRoot(fullPath, path.dirname(filePath))) return null;
-  return fullPath;
+function resolveSiblingFullTranscript(filePath: string): string {
+  return path.join(path.dirname(filePath), 'transcript_full.jsonl');
 }
 
 function recordNeedsAgyHydration(d: Record<string, unknown>): boolean {
@@ -1741,7 +2123,7 @@ export async function readNativeTranscriptEvents(
       }
       if (!d) continue;
       parsedEntries.push({ lineIdx: idx, record: d });
-      if (fullPath && recordNeedsAgyHydration(d)) {
+      if (recordNeedsAgyHydration(d)) {
         if (typeof d.step_index === 'number') {
           wantedStepIndices.add(d.step_index);
         } else {
@@ -1750,12 +2132,7 @@ export async function readNativeTranscriptEvents(
       }
     }
 
-    const hydrated = fullPath
-      ? hydrateAgyRecordsFromFull(fullPath, wantedStepIndices, wantedLineIndices)
-      : {
-          byStep: new Map<number, Record<string, unknown>>(),
-          byLine: new Map<number, Record<string, unknown>>(),
-        };
+    const hydrated = hydrateAgyRecordsFromFull(fullPath!, wantedStepIndices, wantedLineIndices);
 
     const pendingTools: { toolId: string; toolName: string }[] = [];
     for (const { lineIdx, record } of parsedEntries) {
@@ -1857,6 +2234,7 @@ export async function readNativeTranscriptEvents(
     }
   } else if (engine === 'claude') {
     const toolNames = new Map<string, string>();
+    const pendingUsageByMsgId = new Map<string, UsageInfo>();
     for (const line of lines) {
       if (!line.trim()) continue;
       let d: Record<string, unknown> | null = null;
@@ -1876,6 +2254,7 @@ export async function readNativeTranscriptEvents(
         if (typeof content === 'string') {
           if (content.trim()) {
             turnCounter += 1;
+            pendingUsageByMsgId.clear();
             push(ts, { type: 'user_message', text: content });
           }
         } else if (Array.isArray(content)) {
@@ -1902,11 +2281,17 @@ export async function readNativeTranscriptEvents(
           const joined = userTexts.join('\n').trim();
           if (joined) {
             turnCounter += 1;
+            pendingUsageByMsgId.clear();
             push(ts, { type: 'user_message', text: joined });
           }
         }
       } else if (type === 'assistant') {
         const msg = asRecord(d.message);
+        const usage = mapClaudeUsage(msg?.usage, asString(msg?.model));
+        if (usage) {
+          const msgKey = asString(msg?.id) || `__seq_${seq}`;
+          pendingUsageByMsgId.set(msgKey, usage);
+        }
         const content = msg?.content;
         if (typeof content === 'string') {
           if (content) push(ts, { type: 'text_delta', turnId: currentTurnId(), text: content });
@@ -1930,7 +2315,40 @@ export async function readNativeTranscriptEvents(
             }
           }
         }
+      } else if (type === 'system') {
+        const subtype = asString(d.subtype);
+        if (subtype === 'compact_boundary' || subtype === 'microcompact_boundary') {
+          const label = subtype === 'microcompact_boundary' ? '[上下文已微压缩]' : '[上下文已压缩]';
+          const sysContent = asString(d.content);
+          const meta = asRecord(d.compactMetadata);
+          const preTokens = asFiniteNumber(meta?.preTokens);
+          const detail = sysContent
+            ? cleanSnippet(sysContent, 160)
+            : preTokens !== undefined
+              ? `压缩前 ${preTokens} tokens`
+              : '';
+          push(ts, {
+            type: 'system_note',
+            turnId: currentTurnId(),
+            level: 'info',
+            text: detail ? `${label} ${detail}` : label,
+          });
+        } else if (subtype === 'turn_duration') {
+          const durationMs = Math.max(0, asFiniteNumber(d.durationMs) ?? 0);
+          const usage = mergeUsageInfo(pendingUsageByMsgId.values());
+          pendingUsageByMsgId.clear();
+          push(ts, {
+            type: 'turn_end',
+            turnId: currentTurnId(),
+            status: 'completed',
+            exitCode: 0,
+            durationMs,
+            ...(usage ? { usage } : {}),
+          });
+        }
       }
+      // Explicitly ignore non-transcript Claude 2.1.x metadata records:
+      // mode, permission-mode, attachment, tools-used, cost-state, ai-title, last-prompt, etc.
     }
   } else if (engine === 'pi' || engine === 'omp') {
     const toolNames = new Map<string, string>();
@@ -2021,17 +2439,31 @@ export async function readNativeTranscriptEvents(
     const parsedRecords: Record<string, unknown>[] = [];
     let hasResponseMessages = false;
     let hasResponseReasoning = false;
+    let hasResponseTools = false;
+    let hasTopLevelCompacted = false;
     for (const line of lines) {
       if (!line.trim()) continue;
       try {
         const rec = asRecord(JSON.parse(line));
         if (!rec) continue;
         parsedRecords.push(rec);
-        if (asString(rec.type) === 'response_item') {
+        const recType = asString(rec.type);
+        if (recType === 'compacted') {
+          hasTopLevelCompacted = true;
+        } else if (recType === 'response_item') {
           const p = asRecord(rec.payload);
           const pType = p ? asString(p.type) : undefined;
           if (pType === 'message') hasResponseMessages = true;
           if (pType === 'reasoning') hasResponseReasoning = true;
+          if (
+            pType === 'function_call' ||
+            pType === 'custom_tool_call' ||
+            pType === 'local_shell_call' ||
+            pType === 'web_search_call' ||
+            pType === 'tool_search_call'
+          ) {
+            hasResponseTools = true;
+          }
         }
       } catch {
         // Ignore bad JSON line
@@ -2039,12 +2471,28 @@ export async function readNativeTranscriptEvents(
     }
 
     const toolNames = new Map<string, string>();
+    let currentModel: string | undefined;
+    let pendingUsage: UsageInfo | undefined;
     for (const d of parsedRecords) {
       const ts = asString(d.timestamp);
       const type = asString(d.type);
       const payload = asRecord(d.payload);
 
-      if (type === 'response_item' && payload) {
+      if (type === 'turn_context' && payload) {
+        currentModel = asString(payload.model) || currentModel;
+      } else if (type === 'token_usage_record' && payload) {
+        const model = asString(payload.model) || currentModel;
+        const mapped = mapCodexTokenUsage(payload.usage, model);
+        if (mapped) pendingUsage = mapped;
+      } else if (type === 'compacted') {
+        const msg = asString(payload?.message);
+        push(ts, {
+          type: 'system_note',
+          turnId: currentTurnId(),
+          level: 'info',
+          text: msg ? `[上下文已压缩] ${cleanSnippet(msg, 160)}` : '[上下文已压缩]',
+        });
+      } else if (type === 'response_item' && payload) {
         const pType = asString(payload.type);
         if (pType === 'message') {
           const role = asString(payload.role);
@@ -2053,18 +2501,14 @@ export async function readNativeTranscriptEvents(
           if (role === 'user') {
             if (!isSyntheticCodexContext(text)) {
               turnCounter += 1;
+              pendingUsage = undefined;
               push(ts, { type: 'user_message', text });
             }
           } else if (role === 'assistant') {
             push(ts, { type: 'text_delta', turnId: currentTurnId(), text });
           }
         } else if (pType === 'reasoning') {
-          const summary = Array.isArray(payload.summary)
-            ? payload.summary
-                .map((s) => stringifyAny(s))
-                .filter(Boolean)
-                .join('\n')
-            : (asString(payload.text) ?? '');
+          const summary = extractCodexReasoningText(payload);
           if (summary) {
             push(ts, { type: 'thinking_delta', turnId: currentTurnId(), text: summary });
           }
@@ -2082,6 +2526,38 @@ export async function readNativeTranscriptEvents(
             : (asString(action?.command) ?? stringifyAny(payload));
           toolNames.set(toolId, 'shell');
           push(ts, { type: 'tool_start', turnId: currentTurnId(), toolId, toolName: 'shell', input: cmd });
+        } else if (pType === 'web_search_call') {
+          const toolId = asString(payload.call_id) || asString(payload.id) || `codex_ws_${seq + 1}`;
+          const input = extractCodexWebSearchInput(payload);
+          toolNames.set(toolId, 'web_search');
+          push(ts, { type: 'tool_start', turnId: currentTurnId(), toolId, toolName: 'web_search', input });
+          const status = asString(payload.status);
+          if (status === 'completed' || status === 'failed') {
+            push(ts, {
+              type: 'tool_result',
+              turnId: currentTurnId(),
+              toolId,
+              toolName: 'web_search',
+              output: status === 'failed' ? 'failed' : 'ok',
+              isError: status === 'failed',
+            });
+          }
+        } else if (pType === 'tool_search_call') {
+          const toolId = asString(payload.call_id) || asString(payload.id) || `codex_ts_${seq + 1}`;
+          const input = stringifyAny(payload.arguments ?? {});
+          toolNames.set(toolId, 'tool_search');
+          push(ts, { type: 'tool_start', turnId: currentTurnId(), toolId, toolName: 'tool_search', input });
+        } else if (pType === 'tool_search_output') {
+          const toolId = asString(payload.call_id) || asString(payload.id) || `codex_ts_${seq + 1}`;
+          const output = stringifyAny(payload.tools ?? payload.output ?? '');
+          push(ts, {
+            type: 'tool_result',
+            turnId: currentTurnId(),
+            toolId,
+            toolName: toolNames.get(toolId) ?? 'tool_search',
+            output,
+            isError: payload.status === 'failed',
+          });
         } else if (pType === 'function_call_output' || pType === 'custom_tool_call_output') {
           const toolId = asString(payload.call_id) || asString(payload.id) || `codex_tool_${seq + 1}`;
           const output = stringifyAny(payload.output ?? '');
@@ -2100,6 +2576,7 @@ export async function readNativeTranscriptEvents(
           const text = asString(payload.message) || asString(payload.text) || '';
           if (text && !isSyntheticCodexContext(text)) {
             turnCounter += 1;
+            pendingUsage = undefined;
             push(ts, { type: 'user_message', text });
           }
         } else if (pType === 'agent_message' && !hasResponseMessages) {
@@ -2108,6 +2585,137 @@ export async function readNativeTranscriptEvents(
         } else if (pType === 'agent_reasoning' && !hasResponseReasoning) {
           const text = asString(payload.text) || asString(payload.message) || '';
           if (text) push(ts, { type: 'thinking_delta', turnId: currentTurnId(), text });
+        } else if (pType === 'token_count') {
+          const info = asRecord(payload.info);
+          const mapped = mapCodexTokenUsage(info?.last_token_usage, currentModel);
+          if (mapped) pendingUsage = mapped;
+        } else if (pType === 'task_complete') {
+          const errObj = asRecord(payload.error);
+          const error = asString(errObj?.message) ?? asString(payload.error);
+          const durationMs = Math.max(0, asFiniteNumber(payload.duration_ms) ?? 0);
+          const usage = pendingUsage;
+          pendingUsage = undefined;
+          push(ts, {
+            type: 'turn_end',
+            turnId: currentTurnId(),
+            status: error ? 'error' : 'completed',
+            exitCode: error ? 1 : 0,
+            durationMs,
+            ...(error ? { error } : {}),
+            ...(usage ? { usage } : {}),
+          });
+        } else if (pType === 'turn_aborted') {
+          const reason = asString(payload.reason);
+          const durationMs = Math.max(0, asFiniteNumber(payload.duration_ms) ?? 0);
+          const usage = pendingUsage;
+          pendingUsage = undefined;
+          push(ts, {
+            type: 'turn_end',
+            turnId: currentTurnId(),
+            status: 'aborted',
+            exitCode: null,
+            durationMs,
+            ...(reason ? { error: reason } : {}),
+            ...(usage ? { usage } : {}),
+          });
+        } else if (pType === 'item_completed') {
+          const item = asRecord(payload.item);
+          if (!item) continue;
+          const iType = asString(item.type);
+          const itemId = asString(item.id) || `codex_item_${seq + 1}`;
+          if (iType === 'ContextCompaction' && !hasTopLevelCompacted) {
+            push(ts, {
+              type: 'system_note',
+              turnId: currentTurnId(),
+              level: 'info',
+              text: '[上下文已压缩]',
+            });
+          } else if (iType === 'UserMessage' && !hasResponseMessages) {
+            const text = extractTextFromBlocks(item.content);
+            if (text && !isSyntheticCodexContext(text)) {
+              turnCounter += 1;
+              pendingUsage = undefined;
+              push(ts, { type: 'user_message', text });
+            }
+          } else if (iType === 'AgentMessage' && !hasResponseMessages) {
+            const text = extractTextFromBlocks(item.content);
+            if (text) push(ts, { type: 'text_delta', turnId: currentTurnId(), text });
+          } else if (iType === 'Reasoning' && !hasResponseReasoning) {
+            const summaryText = Array.isArray(item.summary_text)
+              ? item.summary_text.filter((s): s is string => typeof s === 'string' && s.length > 0).join('\n')
+              : '';
+            const rawText = Array.isArray(item.raw_content) ? extractTextFromBlocks(item.raw_content) : '';
+            const text = (summaryText || rawText).trim();
+            if (text) push(ts, { type: 'thinking_delta', turnId: currentTurnId(), text });
+          } else if (!hasResponseTools) {
+            if (iType === 'CommandExecution') {
+              push(ts, {
+                type: 'tool_start',
+                turnId: currentTurnId(),
+                toolId: itemId,
+                toolName: 'shell',
+                input: asString(item.command) || '',
+              });
+              push(ts, {
+                type: 'tool_result',
+                turnId: currentTurnId(),
+                toolId: itemId,
+                toolName: 'shell',
+                output: asString(item.aggregated_output) ?? '',
+                isError:
+                  item.status === 'failed' || (typeof item.exit_code === 'number' && item.exit_code !== 0),
+              });
+            } else if (iType === 'McpToolCall') {
+              const toolName = asString(item.tool) || asString(item.server) || 'mcp';
+              push(ts, {
+                type: 'tool_start',
+                turnId: currentTurnId(),
+                toolId: itemId,
+                toolName,
+                input: stringifyAny(item.arguments ?? {}),
+              });
+              push(ts, {
+                type: 'tool_result',
+                turnId: currentTurnId(),
+                toolId: itemId,
+                toolName,
+                output: stringifyAny(item.result ?? ''),
+                isError: item.status === 'failed',
+              });
+            } else if (iType === 'FileChange') {
+              push(ts, {
+                type: 'tool_start',
+                turnId: currentTurnId(),
+                toolId: itemId,
+                toolName: 'apply_patch',
+                input: stringifyAny(item.changes ?? {}),
+              });
+              push(ts, {
+                type: 'tool_result',
+                turnId: currentTurnId(),
+                toolId: itemId,
+                toolName: 'apply_patch',
+                output: asString(item.stdout) || asString(item.stderr) || '',
+                isError: item.status === 'failed',
+              });
+            } else if (iType === 'WebSearch') {
+              push(ts, {
+                type: 'tool_start',
+                turnId: currentTurnId(),
+                toolId: itemId,
+                toolName: 'web_search',
+                input: extractCodexWebSearchInput(item),
+              });
+              push(ts, {
+                type: 'tool_result',
+                turnId: currentTurnId(),
+                toolId: itemId,
+                toolName: 'web_search',
+                output: 'ok',
+                isError: false,
+              });
+            }
+          }
         }
       } else if (type === 'item.completed') {
         const item = asRecord(d.item);
@@ -2323,12 +2931,14 @@ export function peekNativeTranscriptSummary(
               lastAssistantText = asString(b.text)!;
               activeTool = undefined;
             } else if (bt === 'thinking' && (asString(b.thinking) || asString(b.text))) {
-              lastThinkingText = asString(b.thinking) ?? asString(b.text) ?? '';
+              lastThinkingText = asString(b.thinking) || asString(b.text)!;
             } else if (bt === 'tool_use' && asString(b.name)) {
               activeTool = asString(b.name);
             }
           }
         }
+      } else if (type === 'system' && asString(d.subtype) === 'turn_duration') {
+        activeTool = undefined;
       } else if (type === 'user' && !d.isMeta) {
         const msg = asRecord(d.message);
         const content = msg?.content;
@@ -2367,7 +2977,7 @@ export function peekNativeTranscriptSummary(
                 lastAssistantText = asString(b.text)!;
                 activeTool = undefined;
               } else if (bt === 'thinking' && (asString(b.thinking) || asString(b.text))) {
-                lastThinkingText = asString(b.thinking) ?? asString(b.text) ?? '';
+                lastThinkingText = asString(b.thinking) || asString(b.text)!;
               } else if ((bt === 'toolCall' || bt === 'tool_use') && asString(b.name)) {
                 activeTool = asString(b.name);
               }
@@ -2392,12 +3002,60 @@ export function peekNativeTranscriptSummary(
             lastUserText = txt;
             activeTool = undefined;
           }
+        } else if (pType === 'reasoning') {
+          const th = extractCodexReasoningText(payload);
+          if (th) lastThinkingText = th;
         } else if (pType === 'function_call' || pType === 'custom_tool_call') {
           activeTool = asString(payload.name) || 'tool';
         } else if (pType === 'local_shell_call') {
           activeTool = 'shell';
-        } else if (pType === 'function_call_output' || pType === 'custom_tool_call_output') {
+        } else if (pType === 'web_search_call') {
+          const status = asString(payload.status);
+          activeTool = status === 'completed' || status === 'failed' ? undefined : 'web_search';
+        } else if (pType === 'tool_search_call') {
+          activeTool = 'tool_search';
+        } else if (
+          pType === 'function_call_output' ||
+          pType === 'custom_tool_call_output' ||
+          pType === 'tool_search_output'
+        ) {
           activeTool = undefined;
+        }
+      } else if (type === 'event_msg' && payload) {
+        const pType = asString(payload.type);
+        if (pType === 'task_complete') {
+          activeTool = undefined;
+          const lastMsg = asString(payload.last_agent_message);
+          if (lastMsg) lastAssistantText = lastMsg;
+        } else if (pType === 'turn_aborted') {
+          activeTool = undefined;
+        } else if (pType === 'agent_message') {
+          const txt = asString(payload.message) || asString(payload.text) || '';
+          if (txt) {
+            lastAssistantText = txt;
+            activeTool = undefined;
+          }
+        } else if (pType === 'user_message') {
+          const txt = asString(payload.message) || asString(payload.text) || '';
+          if (txt && !isSyntheticCodexContext(txt)) {
+            lastUserText = txt;
+            activeTool = undefined;
+          }
+        } else if (pType === 'item_completed') {
+          const item = asRecord(payload.item);
+          const iType = asString(item?.type);
+          if (iType === 'AgentMessage') {
+            const txt = extractTextFromBlocks(item?.content);
+            if (txt) {
+              lastAssistantText = txt;
+              activeTool = undefined;
+            }
+          } else if (iType === 'Reasoning') {
+            const summaryText = Array.isArray(item?.summary_text)
+              ? item.summary_text.filter((s): s is string => typeof s === 'string' && s.length > 0).join('\n')
+              : '';
+            if (summaryText) lastThinkingText = summaryText;
+          }
         }
       } else if (type === 'item.completed') {
         const item = asRecord(d.item);

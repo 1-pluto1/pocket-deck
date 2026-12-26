@@ -12,7 +12,13 @@ function readJson(relPath: string): Record<string, unknown> {
 function walkSourceFiles(dir: string, out: string[] = []): string[] {
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'android') continue;
+    if (
+      entry.name === 'node_modules' ||
+      entry.name === 'dist' ||
+      entry.name === 'android' ||
+      entry.name === 'coverage'
+    )
+      continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walkSourceFiles(full, out);

@@ -14,6 +14,8 @@ vi.mock('../adapters/index.js', () => ({
   readNativeTranscriptEvents: (engine: string, nativeSessionId: string, afterSeq = 0) =>
     mockReadNativeTranscriptEvents(engine, nativeSessionId, afterSeq),
   resolveCanonicalAgySession: (sessionId: string) => ({ sessionId }),
+  resolveCanonicalClaudeSession: (sessionId: string) => ({ sessionId }),
+  resolveCanonicalCodexSession: (sessionId: string) => ({ sessionId }),
   resolveHerdrZcodeSessionId: vi.fn(async () => null),
   sendHerdrKeys: vi.fn(),
   sendHerdrPrompt: vi.fn(),

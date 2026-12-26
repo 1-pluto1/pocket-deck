@@ -7,8 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { resolveNativeTranscriptWatchPath } from '../adapters/transcripts.js';
 import { type DaemonConfig, DEFAULT_NOTIFY, DEFAULT_SNIPPETS, DEFAULT_USAGE } from '../config.js';
-import { createPocketDeckServer, type PocketDeckServerHandle } from '../server.js';
 import { createWebSocketSubsystem } from '../server/ws.js';
+import { createPocketDeckServer, type PocketDeckServerHandle } from '../server.js';
 import { SessionStore } from '../store.js';
 
 function createWsClient(url: string): {

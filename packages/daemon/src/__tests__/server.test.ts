@@ -14,11 +14,11 @@ import type {
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { type DaemonConfig, DEFAULT_NOTIFY, DEFAULT_SNIPPETS, DEFAULT_USAGE } from '../config.js';
-import { WorkspaceFileError, saveUpload } from '../files.js';
+import { saveUpload, WorkspaceFileError } from '../files.js';
 import { dispatchNotification } from '../notify.js';
-import { type PocketDeckServerHandle, createPocketDeckServer } from '../server.js';
-import { DAEMON_VERSION } from '../version.js';
+import { createPocketDeckServer, type PocketDeckServerHandle } from '../server.js';
 import { resolvePtyCommand } from '../terminal.js';
+import { DAEMON_VERSION } from '../version.js';
 
 function openWs(url: string, onMessage?: (raw: WebSocket.RawData) => void): Promise<WebSocket> {
   return new Promise((resolve, reject) => {

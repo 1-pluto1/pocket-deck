@@ -202,25 +202,148 @@ function writeSettingsJsonAtomic(target: ResolvedPermissionsTarget, data: Record
   writeTextFileAtomic(target, `${JSON.stringify(data, null, 2)}\n`);
 }
 
+function readQuotedToken(text: string, start: number): { value: string; end: number } | null {
+  const quote = text[start];
+  if (quote !== '"' && quote !== "'") return null;
+  let value = '';
+  for (let i = start + 1; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === '\\' && i + 1 < text.length) {
+      i += 1;
+      const esc = text[i]!;
+      value += esc === 'n' ? '\n' : esc === 't' ? '\t' : esc;
+      continue;
+    }
+    if (ch === quote) {
+      return { value, end: i + 1 };
+    }
+    value += ch;
+  }
+  return null;
+}
+
+function splitTopLevel(text: string, sep: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let depthParen = 0;
+  let depthBracket = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === '"' || ch === "'") {
+      const q = readQuotedToken(text, i);
+      if (!q) return [];
+      i = q.end - 1;
+      continue;
+    }
+    if (ch === '(') depthParen += 1;
+    else if (ch === ')') depthParen -= 1;
+    else if (ch === '[') depthBracket += 1;
+    else if (ch === ']') depthBracket -= 1;
+    else if (ch === sep && depthParen === 0 && depthBracket === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function parseStarlarkStringList(raw: string): string[] | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) return null;
+  const inner = trimmed.slice(1, -1).trim();
+  if (!inner) return [];
+  const parts = splitTopLevel(inner, ',');
+  const out: string[] = [];
+  for (const part of parts) {
+    const item = part.trim();
+    if (!item) continue;
+    const q = readQuotedToken(item, 0);
+    if (!q || q.end !== item.length) return null;
+    if (q.value.length > 0) out.push(q.value);
+  }
+  return out;
+}
+
+function parseCodexPrefixRuleLine(line: string): { kind: CliPermissionKind; label: string } | null {
+  const startMatch = /^\s*prefix_rule\s*\(/.exec(line);
+  if (!startMatch) return null;
+  const openIdx = startMatch[0].length - 1;
+  let depth = 0;
+  let closeIdx = -1;
+  for (let i = openIdx; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (ch === '"' || ch === "'") {
+      const q = readQuotedToken(line, i);
+      if (!q) return null;
+      i = q.end - 1;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        closeIdx = i;
+        break;
+      }
+    }
+  }
+  if (closeIdx < 0) return null;
+  const trailing = line.slice(closeIdx + 1).trim();
+  if (trailing && !trailing.startsWith('#')) return null;
+
+  const args = splitTopLevel(line.slice(openIdx + 1, closeIdx), ',');
+  let tokens: string[] | null = null;
+  let decision: string | null = null;
+
+  for (const arg of args) {
+    const trimmed = arg.trim();
+    if (!trimmed) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx <= 0) return null;
+    const key = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim();
+    if (key === 'pattern') {
+      tokens = parseStarlarkStringList(val);
+    } else if (key === 'decision') {
+      const q = readQuotedToken(val, 0);
+      if (q && q.end === val.length) {
+        decision = q.value;
+      }
+    }
+    // Optional Starlark kwargs (justification, match, not_match, etc.) are preserved verbatim.
+  }
+
+  if (!tokens || tokens.length === 0) return null;
+  if (decision !== 'allow' && decision !== 'forbidden') return null;
+
+  return {
+    kind: decision === 'forbidden' ? 'deny' : 'allow',
+    label: formatCodexRuleLabel(tokens),
+  };
+}
+
 function tokenizeCodexCommand(rule: string): string[] {
   const trimmed = rule.trim();
-  if (!trimmed) return [];
-  const rawMatch = trimmed.match(/^prefix_rule\(\s*pattern\s*=\s*(\[[^\]]*\])/);
-  if (rawMatch?.[1]) {
-    try {
-      const parsed = JSON.parse(rawMatch[1]);
-      if (Array.isArray(parsed)) {
-        return parsed.filter((x): x is string => typeof x === 'string' && x.length > 0);
+  if (/^prefix_rule\s*\(/.test(trimmed)) {
+    const openIdx = trimmed.indexOf('(');
+    const closeIdx = trimmed.lastIndexOf(')');
+    if (closeIdx > openIdx) {
+      for (const arg of splitTopLevel(trimmed.slice(openIdx + 1, closeIdx), ',')) {
+        const t = arg.trim();
+        const eq = t.indexOf('=');
+        if (eq > 0 && t.slice(0, eq).trim() === 'pattern') {
+          const parsed = parseStarlarkStringList(t.slice(eq + 1));
+          if (parsed) return parsed;
+        }
       }
-    } catch {
-      // fall through to whitespace tokenization
     }
   }
   const tokens: string[] = [];
   const re = /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)'|(\S+)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(trimmed)) !== null) {
-    const tok = m[1] !== undefined ? m[1].replace(/\\"/g, '"') : (m[2] ?? m[3] ?? '');
+    const tok = m[1] !== undefined ? m[1].replace(/\\"/g, '"') : (m[2] ?? m[3]!);
     if (tok) tokens.push(tok);
   }
   return tokens;
@@ -239,24 +362,11 @@ function parseCodexRulesText(raw: string): {
     lines.pop();
   }
   const entries: Array<{ lineIdx: number; kind: CliPermissionKind; label: string }> = [];
-  const ruleRe =
-    /^\s*prefix_rule\(\s*pattern\s*=\s*(\[[^\]]*\])\s*,\s*decision\s*=\s*"(allow|forbidden)"\s*\)\s*(?:#.*)?$/;
 
   for (let i = 0; i < lines.length; i += 1) {
-    const m = lines[i]!.match(ruleRe);
-    if (!m?.[1] || !m[2]) continue;
-    try {
-      const arr = JSON.parse(m[1]);
-      if (!Array.isArray(arr) || arr.length === 0) continue;
-      const tokens = arr.filter((x): x is string => typeof x === 'string' && x.length > 0);
-      if (tokens.length === 0) continue;
-      entries.push({
-        lineIdx: i,
-        kind: m[2] === 'forbidden' ? 'deny' : 'allow',
-        label: formatCodexRuleLabel(tokens),
-      });
-    } catch {
-      // Ignore malformed line
+    const parsed = parseCodexPrefixRuleLine(lines[i]!);
+    if (parsed) {
+      entries.push({ lineIdx: i, ...parsed });
     }
   }
   return { lines, entries };

@@ -332,7 +332,7 @@ function parseAntigravityFile(
           AGY_MODEL_SELECT_RE.lastIndex = 0;
           let m: RegExpExecArray | null;
           while ((m = AGY_MODEL_SELECT_RE.exec(val)) !== null) {
-            const slug = normalizeAgyDisplayModel(m[1] ?? '');
+            const slug = normalizeAgyDisplayModel(m[1]!);
             if (slug) selectedModel = slug;
           }
         }
@@ -687,13 +687,81 @@ function parseCodexFile(
     return { usageRecords: [], speedSamples: [] };
   }
 
-  const usageRecords: ParsedUsageRecord[] = [];
-  const speedSamples: ValidatedSpeedSample[] = [];
+  const recordUsage: ParsedUsageRecord[] = [];
+  const recordSpeed: ValidatedSpeedSample[] = [];
+  const countUsage: ParsedUsageRecord[] = [];
+  const countSpeed: ValidatedSpeedSample[] = [];
+  const seenResponseIds = new Set<string>();
 
   let currentModel = 'unknown';
   let prevTot: [number, number, number, number] = [0, 0, 0, 0];
-  let lastTsMs: number | null = null;
-  let stepStartTsMs: number | null = null;
+  let cntLastTsMs: number | null = null;
+  let cntStepStartTsMs: number | null = null;
+  let recLastTsMs: number | null = null;
+  let recStepStartTsMs: number | null = null;
+
+  const pushCodexEntry = (
+    targetUsage: ParsedUsageRecord[],
+    targetSpeed: ValidatedSpeedSample[],
+    rawModel: string,
+    dIn: number,
+    dCr: number,
+    dCw: number,
+    dOut: number,
+    tsMs: number | null,
+    lastTsMs: number | null,
+    stepStartTsMs: number | null,
+  ) => {
+    const normModel = normalizeModelName(rawModel);
+    if (!normModel) return;
+    // Codex input_tokens includes cached_input_tokens.
+    const uncachedIn = Math.max(0, dIn - dCr);
+    const eventTsMs = tsMs ?? lastTsMs ?? fileMtimeMs;
+    const costUsd = estimateCostUsd(normModel, uncachedIn, dCr, dCw, dOut);
+
+    targetUsage.push({
+      date: toShanghaiDate(eventTsMs),
+      tsMs: eventTsMs,
+      harness: 'Codex',
+      model: normModel,
+      sessionId,
+      inputTokens: uncachedIn,
+      cacheReadTokens: dCr,
+      cacheWriteTokens: dCw,
+      outputTokens: dOut,
+      costUsd,
+      turns: 1,
+    });
+
+    if (tsMs !== null) {
+      let durationMs: number | null = null;
+      if (stepStartTsMs !== null) {
+        const dt = tsMs - stepStartTsMs;
+        if (dt >= SPEED_FILTER_RULE.minDurationMs && dt <= SPEED_FILTER_RULE.maxDurationMs) {
+          durationMs = dt;
+        }
+      }
+      if (durationMs === null && lastTsMs !== null) {
+        const dt = tsMs - lastTsMs;
+        if (dt >= SPEED_FILTER_RULE.minDurationMs && dt <= SPEED_FILTER_RULE.maxDurationMs) {
+          durationMs = dt;
+        }
+      }
+      if (durationMs !== null) {
+        const sample = buildValidatedSpeedSample({
+          tsMs,
+          harness: 'Codex',
+          model: normModel,
+          outputTokens: dOut,
+          durationMs,
+          source: 'local-log',
+        });
+        if (sample) {
+          targetSpeed.push(sample);
+        }
+      }
+    }
+  };
 
   for (const line of rawText.split('\n')) {
     const trimmed = line.trim();
@@ -710,22 +778,49 @@ function parseCodexFile(
     const otype = asNonEmptyString(obj.type) ?? '';
     const payload = asRecord(obj.payload);
 
-    if (otype === 'session_meta') {
+    if (otype === 'session_meta' || otype === 'turn_context') {
       const m = payload ? asNonEmptyString(payload.model) : undefined;
       if (m) currentModel = m;
       if (tsMs !== null) {
-        stepStartTsMs = tsMs;
-        lastTsMs = tsMs;
+        cntStepStartTsMs = tsMs;
+        cntLastTsMs = tsMs;
+        recStepStartTsMs = tsMs;
+        recLastTsMs = tsMs;
       }
       continue;
     }
 
-    if (otype === 'turn_context') {
-      const m = payload ? asNonEmptyString(payload.model) : undefined;
-      if (m) currentModel = m;
+    if (otype === 'token_usage_record' && payload) {
+      const responseId = asNonEmptyString(payload.response_id);
+      if (responseId) {
+        if (seenResponseIds.has(responseId)) continue;
+        seenResponseIds.add(responseId);
+      }
+      const usageObj = asRecord(payload.usage);
+      if (usageObj) {
+        const dIn = nonNegInt(usageObj.input_tokens);
+        const dCr = nonNegInt(usageObj.cached_input_tokens);
+        const dCw = nonNegInt(usageObj.cache_write_input_tokens);
+        const dOut = nonNegInt(usageObj.output_tokens);
+        if (dIn + dCr + dCw + dOut > 0) {
+          const recModel = asNonEmptyString(payload.model) ?? currentModel;
+          pushCodexEntry(
+            recordUsage,
+            recordSpeed,
+            recModel,
+            dIn,
+            dCr,
+            dCw,
+            dOut,
+            tsMs,
+            recLastTsMs,
+            recStepStartTsMs,
+          );
+        }
+      }
       if (tsMs !== null) {
-        stepStartTsMs = tsMs;
-        lastTsMs = tsMs;
+        recStepStartTsMs = tsMs;
+        recLastTsMs = tsMs;
       }
       continue;
     }
@@ -765,62 +860,24 @@ function parseCodexFile(
         prevTot = cur;
 
         if (dIn + dCr + dCw + dOut > 0) {
-          const normModel = normalizeModelName(currentModel);
-          if (normModel) {
-            // Codex input_tokens includes cached_input_tokens.
-            const uncachedIn = Math.max(0, dIn - dCr);
-            const eventTsMs = tsMs ?? lastTsMs ?? fileMtimeMs;
-            const costUsd = estimateCostUsd(normModel, uncachedIn, dCr, dCw, dOut);
-
-            usageRecords.push({
-              date: toShanghaiDate(eventTsMs),
-              tsMs: eventTsMs,
-              harness: 'Codex',
-              model: normModel,
-              sessionId,
-              inputTokens: uncachedIn,
-              cacheReadTokens: dCr,
-              cacheWriteTokens: dCw,
-              outputTokens: dOut,
-              costUsd,
-              turns: 1,
-            });
-
-            if (tsMs !== null) {
-              let durationMs: number | null = null;
-              if (stepStartTsMs !== null) {
-                const dt = tsMs - stepStartTsMs;
-                if (dt >= SPEED_FILTER_RULE.minDurationMs && dt <= SPEED_FILTER_RULE.maxDurationMs) {
-                  durationMs = dt;
-                }
-              }
-              if (durationMs === null && lastTsMs !== null) {
-                const dt = tsMs - lastTsMs;
-                if (dt >= SPEED_FILTER_RULE.minDurationMs && dt <= SPEED_FILTER_RULE.maxDurationMs) {
-                  durationMs = dt;
-                }
-              }
-              if (durationMs !== null) {
-                const sample = buildValidatedSpeedSample({
-                  tsMs,
-                  harness: 'Codex',
-                  model: normModel,
-                  outputTokens: dOut,
-                  durationMs,
-                  source: 'local-log',
-                });
-                if (sample) {
-                  speedSamples.push(sample);
-                }
-              }
-            }
-          }
+          pushCodexEntry(
+            countUsage,
+            countSpeed,
+            currentModel,
+            dIn,
+            dCr,
+            dCw,
+            dOut,
+            tsMs,
+            cntLastTsMs,
+            cntStepStartTsMs,
+          );
         }
       }
 
       if (tsMs !== null) {
-        stepStartTsMs = tsMs;
-        lastTsMs = tsMs;
+        cntStepStartTsMs = tsMs;
+        cntLastTsMs = tsMs;
       }
       continue;
     }
@@ -830,14 +887,18 @@ function parseCodexFile(
       ((otype === 'event_msg' && (payload?.type === 'user_message' || payload?.type === 'task_started')) ||
         (otype === 'response_item' && payload?.type === 'function_call_output'))
     ) {
-      stepStartTsMs = tsMs;
+      cntStepStartTsMs = tsMs;
+      recStepStartTsMs = tsMs;
     }
     if (tsMs !== null) {
-      lastTsMs = tsMs;
+      cntLastTsMs = tsMs;
+      recLastTsMs = tsMs;
     }
   }
 
-  return { usageRecords, speedSamples };
+  return recordUsage.length > 0
+    ? { usageRecords: recordUsage, speedSamples: recordSpeed }
+    : { usageRecords: countUsage, speedSamples: countSpeed };
 }
 
 function parseManagedEventsFile(
@@ -1390,11 +1451,8 @@ function buildSpeedSummary(
         .filter((v): v is number => v !== undefined)
         .sort((a, b) => a - b);
 
-      const hTotals = modelHarnessTokenTotals.get(`${model}\0${harness}`) ?? createEmptyTotals();
-      const hOutputTokens =
-        hTotals.outputTokens > 0
-          ? hTotals.outputTokens
-          : hSamples.reduce((acc, s) => acc + s.outputTokens, 0);
+      const hTotals = modelHarnessTokenTotals.get(`${model}\0${harness}`)!;
+      const hOutputTokens = hTotals.outputTokens;
       const hTotalTokens =
         hTotals.inputTokens + hTotals.cacheReadTokens + hTotals.cacheWriteTokens + hOutputTokens;
       const hPromptDenom = hTotals.inputTokens + hTotals.cacheReadTokens + hTotals.cacheWriteTokens;
@@ -1426,13 +1484,12 @@ function buildSpeedSummary(
       (a, b) => b.samples - a.samples || b.p50Tps - a.p50Tps || a.harness.localeCompare(b.harness),
     );
 
-    const totals = modelTokenTotals.get(model) ?? createEmptyTotals();
-    const outputTokens =
-      totals.outputTokens > 0 ? totals.outputTokens : mSamples.reduce((acc, s) => acc + s.outputTokens, 0);
+    const totals = modelTokenTotals.get(model)!;
+    const outputTokens = totals.outputTokens;
     const totalTokens = totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens + outputTokens;
     const promptDenom = totals.inputTokens + totals.cacheReadTokens + totals.cacheWriteTokens;
     const cacheHitRate = promptDenom > 0 ? round4(totals.cacheReadTokens / promptDenom) : 0;
-    const outputShare = totalTokens > 0 ? round4(outputTokens / totalTokens) : 0;
+    const outputShare = round4(outputTokens / totalTokens);
     const costUsd = round4(totals.costUsd);
     const usdPer1MOut =
       outputTokens > 0 && totals.costUsd > 0
@@ -1464,7 +1521,7 @@ function buildSpeedSummary(
       outputShare,
       costUsd,
       ...(usdPer1MOut !== undefined ? { usdPer1MOut } : {}),
-      lastSeenAt: new Date(lastSeenMs || nowMs).toISOString(),
+      lastSeenAt: new Date(lastSeenMs).toISOString(),
       harnesses,
     });
   }
@@ -1504,7 +1561,7 @@ function buildSpeedSummary(
           ? { avgTtftMs: Math.round(dTtfts.reduce((a, b) => a + b, 0) / dTtfts.length) }
           : {}),
         outputTokens,
-        ...(topModel ? { topModel } : {}),
+        topModel: topModel!,
       };
     });
 
@@ -1803,6 +1860,7 @@ export class UsageAnalyticsService {
         throw new Error(`HTTP ${response.status}`);
       }
       const raw = (await response.json()) as unknown;
+      clearTimeout(timer);
       const unpacked = unpackRemoteUsageFeed(raw, new Date(this.now()).toISOString());
       if (!unpacked) {
         throw new Error('Invalid usage feed payload (expected schema_version: 1)');
@@ -1820,6 +1878,7 @@ export class UsageAnalyticsService {
         ...unpacked,
       };
     } catch (err) {
+      clearTimeout(timer);
       const reason =
         err instanceof Error
           ? err.name === 'AbortError'
@@ -1836,8 +1895,6 @@ export class UsageAnalyticsService {
         };
       }
       return this.buildLocalFeed(localRows, scannedAt, true, reason);
-    } finally {
-      clearTimeout(timer);
     }
   }
 

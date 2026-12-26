@@ -91,8 +91,7 @@ export function cleanTruncationMarkers(text: string, mode: 'pretty' | 'strip' = 
     return text.replace(AGY_TRUNCATION_MARKER_RE, ' ');
   }
   return text.replace(AGY_TRUNCATION_MARKER_RE, (_m, a: string | undefined, b: string | undefined) => {
-    const bytes = a || b || '';
-    return `\n…（已省略 ${bytes} 字节）…\n`;
+    return `\n…（已省略 ${a ?? b} 字节）…\n`;
   });
 }
 

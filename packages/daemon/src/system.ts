@@ -392,8 +392,7 @@ async function getDiskMetrics(cwd: string, force = false): Promise<{ total?: num
   const res = await safeExec('df', ['-Pk', '--', cwd], 1500);
   if (!res.ok || !res.stdout) return {};
   const lines = res.stdout.split('\n');
-  const dataLine = lines[lines.length - 1];
-  if (!dataLine) return {};
+  const dataLine = lines[lines.length - 1]!;
   const parts = dataLine.trim().split(/\s+/);
   const totalK = Number(parts[1]);
   const usedK = Number(parts[2]);

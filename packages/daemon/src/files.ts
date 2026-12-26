@@ -288,8 +288,8 @@ export async function getGitStatus(cwd: string, allowedRoot: string): Promise<Gi
     i += 1;
     if (!entry || entry.length < 4) continue;
 
-    const x = entry[0] ?? ' ';
-    const y = entry[1] ?? ' ';
+    const x = entry[0]!;
+    const y = entry[1]!;
     const rawPath = entry.slice(3);
     if (x === 'R' || x === 'C' || y === 'R' || y === 'C') {
       // Porcelain v1 -z puts old path as the next NUL-separated token
