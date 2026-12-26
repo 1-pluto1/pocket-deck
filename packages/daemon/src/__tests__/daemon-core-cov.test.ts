@@ -65,12 +65,12 @@ describe('version.ts coverage', () => {
       throw new Error('ENOENT');
     });
     const fallbackErr = await import('../version.js');
-    expect(fallbackErr.DAEMON_VERSION).toBe('0.3.2');
+    expect(fallbackErr.DAEMON_VERSION).toBe('0.4.0');
 
     vi.resetModules();
     vi.spyOn(fs, 'readFileSync').mockReturnValueOnce(JSON.stringify({ version: '   ' }));
     const fallbackEmpty = await import('../version.js');
-    expect(fallbackEmpty.DAEMON_VERSION).toBe('0.3.2');
+    expect(fallbackEmpty.DAEMON_VERSION).toBe('0.4.0');
   });
 });
 

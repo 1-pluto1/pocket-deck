@@ -10,7 +10,7 @@ function readPackageVersion(): string {
   } catch {
     // Fallback if package.json is unavailable in a custom bundle layout
   }
-  return '0.3.2';
+  return '0.4.0';
 }
 
 export const DAEMON_VERSION = readPackageVersion();

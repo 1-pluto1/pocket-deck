@@ -2,6 +2,23 @@
 
 All notable changes to PocketDeck are documented here.
 
+## [v0.4.0] - 2026-12-26
+
+### Added
+- **Quick Chat ("随口聊聊") — Zero-Persistence Casual AI Chat**:
+  - Open Quick Chat from the conversation list header to brainstorm, translate, or ask questions without creating a workspace project, persisting server session files, or touching repository files.
+  - Streams text deltas over `POST /api/quick-chat/stream` across native `agy` (`--mode plan`), `claude` (`--tools '' --strict-mcp-config --no-session-persistence`), and `codex` (`exec --ephemeral --sandbox read-only --no-subagents`), with inline engine/model switching, 1-tap Stop, and local-only browser thread history (`localStorage`, capped at 30 threads × 100 messages; isolated in Live Demo mode).
+- **Mobile HiDPI PDF Reader in Projects (`PdfPreviewView`)**:
+  - Tap any `.pdf` file in **Projects → Files** (or a `file://` chip in Chat) to preview pages directly inside PocketDeck without leaving the app.
+  - Lazy-loaded `pdfjs-dist` bundle + local Web Worker (`0 KB` added to initial startup chunk), crisp HiDPI canvas rendering with a 16.7M-pixel mobile GPU memory cap, smooth 60fps two-finger pinch-to-zoom, stationary double-tap `100% ↔ 200%` zoom (filtering out pan flicks and `touchcancel`), fit-to-width reset, and 1-tap open/download fallback.
+- **Live Transcript Push, History Paging, Queued Bubbles & Multi-Engine Subagent Resolution**:
+  - Added authenticated `/ws/herdr-transcript` `fs.watch` push notifications (including dynamic Claude `subagents/` directory watching), upward history pagination (`beforeSeq` / `limit`), reconcilable queued message bubbles (`herdr-queue.ts`), and full-screen image attachment lightbox in Chat.
+  - Extended canonical parent-session & active-subagent status resolution from AGY to **Claude Code** and **Codex**, plus expanded `NdjsonStreamParser` and `apply_patch` tool-diff previews across `agy`, `claude`, `codex`, `opencode`, `pi`, `omp`, and `zcode`.
+- **In-Chat Quick Tools Sheet & Native Permissions Rule Manager**:
+  - Manage Allow / Deny permission rules directly from mobile for `agy` (`~/.gemini/antigravity-cli/settings.json`), `claude` (global & project `.claude/settings.local.json`), and `codex` (global & project Starlark `.codex/rules/default.rules` `prefix_rule(...)`).
+- **100% V8 Test Coverage Gate Across Daemon & Web**:
+  - Enforced strict **100% statements, 100% branches, 100% functions, and 100% lines** V8 coverage thresholds across both `@pocket-deck/daemon` (18 suites, 171 tests) and `@pocket-deck/web` (28 suites, 318 tests) — 489 automated tests total.
+
 ## [v0.3.2] - 2026-12-08
 
 ### Added

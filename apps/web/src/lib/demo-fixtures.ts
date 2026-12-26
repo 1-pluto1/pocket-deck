@@ -1136,7 +1136,7 @@ export function createInitialDemoState(): DemoState {
   return {
     alias: 'Dev Box (Demo)',
     hostname: 'tokyo-demo-box',
-    version: '0.3.2',
+    version: '0.4.0',
     herdr,
     agentStates,
     nextPaneNum: 4,
